@@ -6005,6 +6005,698 @@ async function readPlaces(url, needles, blocks) {
   }
 }
 
+// ---------- Coloured text ----------
+//
+// Pandoc's `style` attribute writes a colour on a div, a heading, a span, a
+// link or a code span, and the page draws it as CSS does: whatever is inside
+// inherits it unless the page's stylesheet gives it a colour of its own (a
+// heading, a quote, a callout, a caption, code, a link, a list's bullet), the
+// innermost colour wins, a value that is no colour is dropped, and a
+// heading's colours its whole section, which Pandoc opens with the heading
+// and closes at the next heading of its level or above, or at the end of the
+// div it is in (and only at the top of the document or in a div). The
+// editor draws the same (option A, the owner, 2026-11-26): every part of
+// this document is in one colour on both surfaces, measured part by part.
+// A span that holds a link is not here: the editor reads none (Pending
+// INKP2 in tests/README.md).
+const INKED =
+  "Plain paragraph before, in the page's ink.\n" +
+  "\n" +
+  "::: {style=\"color: #b03030\"}\n" +
+  "A paragraph in the div, with **bold words**, a [link in it](https://example.org), `code in it`, $x^2$ and [a highlight]{.mark}.\n" +
+  "\n" +
+  "## A heading in the div\n" +
+  "\n" +
+  "- an item in the div\n" +
+  "- [ ] a task in the div\n" +
+  "\n" +
+  "> A quote in the div.\n" +
+  "\n" +
+  "| Head of the table | Other |\n" +
+  "|---|---|\n" +
+  "| a cell in the div | [a teal cell span]{style=\"color: teal\"} |\n" +
+  "\n" +
+  ": A caption of the table\n" +
+  "\n" +
+  "$$\n" +
+  "E = mc^2\n" +
+  "$$\n" +
+  "\n" +
+  "***\n" +
+  "\n" +
+  "```python\n" +
+  "print(\"code in the div\")\n" +
+  "```\n" +
+  "\n" +
+  "::: {.callout-note}\n" +
+  "A callout in the div.\n" +
+  ":::\n" +
+  "\n" +
+  "```abc\n" +
+  "X:1\n" +
+  "T:A tune in the div\n" +
+  "K:C\n" +
+  "CDEF|\n" +
+  "```\n" +
+  ":::\n" +
+  "\n" +
+  "A span in teal: [teal words with **teal bold** and `teal code`]{style=\"color: teal\"}, [red and bold]{style=\"color: red; font-weight: bold\"}, [not a colour]{style=\"color: notacolour\"}, [an important red]{style=\"color: red !important\"} and [the last of two]{style=\"color: red; color: blue\"}.\n" +
+  "\n" +
+  "A [red link](https://example.org){style=\"color: red\"} and `red code`{style=\"color: red\"}.\n" +
+  "\n" +
+  "::: {style=\"color: navy\"}\n" +
+  "Outer navy.\n" +
+  "\n" +
+  "::: {style=\"color: darkorange\"}\n" +
+  "Inner orange.\n" +
+  ":::\n" +
+  "\n" +
+  "::: {style=\"color: notacolour\"}\n" +
+  "Still navy.\n" +
+  ":::\n" +
+  "\n" +
+  "Navy again.\n" +
+  ":::\n" +
+  "\n" +
+  "## A purple heading {style=\"color: purple\"}\n" +
+  "\n" +
+  "Under the purple heading, with a note.[^n]\n" +
+  "\n" +
+  "[^n]: A note defined in the purple section.\n" +
+  "\n" +
+  "### A sub-heading in the purple section\n" +
+  "\n" +
+  "Under the sub-heading.\n" +
+  "\n" +
+  "> A quote in the purple section.\n" +
+  "\n" +
+  "> ::: {style=\"color: red\"}\n" +
+  "> A red div inside a quote.\n" +
+  "> :::\n" +
+  "\n" +
+  "::: {.callout-warning style=\"color: green\"}\n" +
+  "A green callout's body.\n" +
+  ":::\n" +
+  "\n" +
+  "A setext heading {style=\"color: olive\"}\n" +
+  "---------------------------------------\n" +
+  "\n" +
+  "Under the setext heading.\n" +
+  "\n" +
+  "## The next heading ends the purple section\n" +
+  "\n" +
+  "Ink again.\n" +
+  "\n" +
+  "::: {style=\"color: teal\"}\n" +
+  "### A heading with its own colour inside a div {style=\"color: purple\"}\n" +
+  "\n" +
+  "Purple inside the div.\n" +
+  ":::\n" +
+  "\n" +
+  "Ink after the div.\n" +
+  "\n" +
+  "::: {style=\"color: teal\"}\n" +
+  "A setext heading in a div {style=\"color: maroon\"}\n" +
+  "-------------------------------------------------\n" +
+  "\n" +
+  "Maroon under it.\n" +
+  ":::\n" +
+  "\n" +
+  "> ## A heading in a quote {style=\"color: purple\"}\n" +
+  ">\n" +
+  "> The rest of the quote.\n" +
+  "\n" +
+  "Plain prose first.\n" +
+  "\n" +
+  "::: {style=\"color: red\"}\n" +
+  "Outer red paragraph.\n" +
+  "\n" +
+  "::: {style=\"color: inherit\"}\n" +
+  "R4a inherit div.\n" +
+  ":::\n" +
+  "\n" +
+  "::: {style=\"color: currentColor\"}\n" +
+  "R4b currentcolor div.\n" +
+  ":::\n" +
+  "\n" +
+  "A [R4c inherit link](https://example.org){style=\"color: inherit\"} and `R4d inherit code`{style=\"color: inherit\"}.\n" +
+  "\n" +
+  "::: {.callout-note style=\"color: inherit\"}\n" +
+  "R4f callout that inherits.\n" +
+  ":::\n" +
+  "\n" +
+  "## R4g heading that inherits {style=\"color: inherit\"}\n" +
+  "\n" +
+  "R4g under it.\n" +
+  ":::\n" +
+  "\n" +
+  "::: {style=\"color: initial\"}\n" +
+  "R4e initial div.\n" +
+  ":::\n" +
+  "\n" +
+  "> ::: {.box}\n" +
+  "> ## R2a quoted div heading {style=\"color: purple\"}\n" +
+  ">\n" +
+  "> R2a body in the quoted div.\n" +
+  "> :::\n" +
+  "\n" +
+  "- An item.\n" +
+  "\n" +
+  "  ::: {.box}\n" +
+  "  ### R2b item div heading {style=\"color: purple\"}\n" +
+  "\n" +
+  "  R2b body in the item div.\n" +
+  "  :::\n" +
+  "\n" +
+  "::: {.callout-note}\n" +
+  "## R3a callout title {style=\"color: purple\"}\n" +
+  "\n" +
+  "R3a callout body.\n" +
+  ":::\n" +
+  "\n" +
+  "::: {.callout-note style=\"color: green\"}\n" +
+  "## R3b callout title {style=\"color: purple\"}\n" +
+  "\n" +
+  "R3b green callout body.\n" +
+  ":::\n" +
+  "\n" +
+  "## R1 section {style=\"color: purple\"}\n" +
+  "\n" +
+  "R1 in the section.\n" +
+  "\n" +
+  "::: {.box}\n" +
+  "## R1 div heading\n" +
+  "\n" +
+  "R1 in the div that opens with a heading.\n" +
+  ":::\n" +
+  "\n" +
+  "R1 after that div.\n" +
+  "\n" +
+  "## R5 section {style=\"color: teal\"}\n" +
+  "\n" +
+  "::: {.callout-note}\n" +
+  "## R5 callout title\n" +
+  "\n" +
+  "R5 callout body.\n" +
+  ":::\n" +
+  "\n" +
+  "R5 after the callout.\n";
+
+// [what, the text it holds or the selectors of it in the editor and on the
+// page, and "background" where the colour is the ground's (the rule)].
+const INK_NEEDLES = [
+  ["prose before", "Plain paragraph before"],
+  ["div paragraph", "A paragraph in the div"],
+  ["bold in the div", "bold words"],
+  ["link in the div", "link in it"],
+  ["code in the div", "code in it"],
+  ["highlight in the div", "a highlight"],
+  ["inline maths in the div", ["#app .mdm-math:not(.mdm-math--block) .katex", "p .katex"]],
+  ["heading in the div", "A heading in the div"],
+  ["item in the div", "an item in the div"],
+  ["task in the div", "a task in the div"],
+  ["quote in the div", "A quote in the div"],
+  ["table head in the div", "Head of the table"],
+  ["table cell in the div", "a cell in the div"],
+  ["teal span in a cell", "a teal cell span"],
+  ["table caption in the div", "A caption of the table"],
+  ["display maths in the div", ["#app .mdm-math--block .katex", ".katex-display .katex"]],
+  ["rule in the div", ["#app .mdm-hr", "main hr"], "background"],
+  ["code block in the div", "code in the div"],
+  ["callout in the div", "A callout in the div"],
+  ["score title in the div", "A tune in the div"],
+  ["score notes in the div", ["#app svg .abcjs-note", "main svg .abcjs-note"]],
+  ["score staff in the div", ["#app svg .abcjs-staff", "main svg .abcjs-staff"]],
+  ["teal span", "teal words with"],
+  ["bold in the teal span", "teal bold"],
+  ["code in the teal span", "teal code"],
+  ["red span with a weight", "red and bold"],
+  ["span with no colour", "not a colour"],
+  ["important colour", "an important red"],
+  ["last of two colours", "the last of two"],
+  ["red link", "red link"],
+  ["red code", "red code"],
+  ["outer div", "Outer navy"],
+  ["inner div", "Inner orange"],
+  ["invalid colour inside a div", "Still navy"],
+  ["outer div after the inner", "Navy again"],
+  ["purple heading", "A purple heading"],
+  ["under the purple heading", "Under the purple heading"],
+  ["note defined in the section", "A note defined in the purple section"],
+  ["sub-heading in the section", "A sub-heading in the purple section"],
+  ["under the sub-heading", "Under the sub-heading"],
+  ["quote in the section", "A quote in the purple section"],
+  ["red div inside a quote", "A red div inside a quote"],
+  ["callout with its own colour", "A green callout"],
+  ["setext heading", "A setext heading"],
+  ["under the setext heading", "Under the setext heading"],
+  ["after the next heading", "Ink again"],
+  ["heading with a colour in a div", "A heading with its own colour inside a div"],
+  ["section in the div", "Purple inside the div"],
+  ["after the div", "Ink after the div"],
+  ["setext heading in a div", "A setext heading in a div"],
+  ["under the setext heading in a div", "Maroon under it"],
+  ["heading in a quote", "A heading in a quote"],
+  ["after the heading in a quote", "The rest of the quote"],
+  ["outer red", "Outer red paragraph"],
+  ["R4a inherit div", "R4a inherit div"],
+  ["R4b currentColor div", "R4b currentcolor div"],
+  ["R4c inherit link", "R4c inherit link"],
+  ["R4d inherit code", "R4d inherit code"],
+  ["R4f callout that inherits", "R4f callout that inherits"],
+  ["R4g heading that inherits", "R4g heading that inherits"],
+  ["R4g under it", "R4g under it"],
+  ["R4e initial div", "R4e initial div"],
+  ["R2a heading", "R2a quoted div heading"],
+  ["R2a body", "R2a body in the quoted div"],
+  ["R2b heading", "R2b item div heading"],
+  ["R2b body", "R2b body in the item div"],
+  ["R3a title", "R3a callout title"],
+  ["R3a body", "R3a callout body"],
+  ["R3b title", "R3b callout title"],
+  ["R3b body", "R3b green callout body"],
+  ["R1 heading", "R1 section"],
+  ["R1 body", "R1 in the section"],
+  ["R1 div heading", "R1 div heading"],
+  ["R1 div body", "R1 in the div that opens"],
+  ["R1 after the div", "R1 after that div"],
+  ["R5 callout title", "R5 callout title"],
+  ["R5 callout body", "R5 callout body"],
+  ["R5 after the callout", "R5 after the callout"]
+];
+
+const INK_READ = function (arg) {
+  const root = document.querySelector(arg.root);
+  const holder = function (needle) {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walk.nextNode()); ) {
+      if (n.data.indexOf(needle) < 0) continue;
+      const el = n.parentElement;
+      // Not the page's copy of a score's source, kept for a browser with no
+      // script, nor anything not drawn.
+      if (el.closest("pre.mdm-src, [hidden]")) continue;
+      const box = el.getBoundingClientRect();
+      if (box.width === 0 && box.height === 0) continue;
+      return el;
+    }
+    return null;
+  };
+  const out = {};
+  arg.needles.forEach(function (n) {
+    const el = typeof n[1] === "string" ? holder(n[1]) : root.querySelector(n[1][arg.side]);
+    if (!el) out[n[0]] = "missing";
+    else if (n[2] === "background") out[n[0]] = getComputedStyle(el).backgroundColor;
+    else out[n[0]] = el instanceof SVGElement ? "fill " + getComputedStyle(el).fill : getComputedStyle(el).color;
+  });
+  return out;
+};
+
+test("a colour a style writes is drawn in the editor as on the page: on a div's lines and the blocks drawn in it, a heading's section, a span, a link and a code span, and what keeps a colour of its own on the page keeps it", { skip }, async () => {
+  fs.writeFileSync(
+    path.join(DIR, "inked.mdm"),
+    "---\nformat:\n  html:\n    embed-resources: true\nfilters:\n  - mdm\n---\n\n" + INKED
+  );
+  const look = ["-M", "mdm-text-font:roman", "-M", "mdm-look:light"];
+  const r = spawnSync(MDM, ["render", "inked.mdm", "--to", "html"].concat(look), { cwd: DIR, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const { open: openEditor } = require("./webview/helpers.js");
+  const h = await openEditor({ text: INKED, scores: 1, seed: { settings: { textFont: "roman", theme: "light" } } });
+  let editor;
+  try {
+    // Tall enough for CodeMirror to draw every line of it.
+    await h.page.setViewport({ width: SIDE_BY_SIDE_WIDTH, height: 6000 });
+    await h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await new Promise((r) => setTimeout(r, 500));
+    editor = await h.page.evaluate(
+      (fn, arg) => eval("(" + fn + ")")(arg),
+      INK_READ.toString(),
+      { root: "#app .cm-content", side: 0, needles: INK_NEEDLES }
+    );
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+  const browser = await puppeteer.launch({
+    executablePath: CHROME,
+    args: ["--no-sandbox", "--allow-file-access-from-files"],
+    defaultViewport: { width: SIDE_BY_SIDE_WIDTH, height: 6000 },
+  });
+  OPEN_BROWSERS.add(browser);
+  let page;
+  try {
+    const p = await browser.newPage();
+    await p.goto("file://" + path.join(DIR, "inked.html"), { waitUntil: "networkidle0" });
+    await p.evaluate(() => document.fonts.ready);
+    await p.waitForSelector("main svg .abcjs-note");
+    page = await p.evaluate(
+      (fn, arg) => eval("(" + fn + ")")(arg),
+      INK_READ.toString(),
+      { root: "main", side: 1, needles: INK_NEEDLES }
+    );
+  } finally {
+    await browser.close();
+    OPEN_BROWSERS.delete(browser);
+  }
+  for (const [what] of INK_NEEDLES) {
+    assert.notEqual(editor[what], "missing", "not found in the editor: " + what);
+    assert.equal(editor[what], page[what], what + ": editor " + editor[what] + ", page " + page[what]);
+  }
+  // And the colours are the ones written, not two surfaces agreeing on none.
+  assert.equal(editor["div paragraph"], "rgb(176, 48, 48)");
+  assert.equal(editor["score notes in the div"], "fill rgb(176, 48, 48)");
+  assert.equal(editor["teal span in a cell"], "rgb(0, 128, 128)");
+  assert.equal(editor["under the sub-heading"], "rgb(128, 0, 128)");
+  assert.equal(editor["red div inside a quote"], "rgb(255, 0, 0)");
+  assert.equal(editor["invalid colour inside a div"], "rgb(0, 0, 128)");
+  assert.equal(editor["heading in the div"], editor["prose before"]);
+  assert.equal(editor["after the div"], editor["prose before"]);
+});
+
+// ---------- The colour a class is given ----------
+//
+// A class whose rule in the document's own CSS names a colour colours what
+// carries it, on the page as CSS does and in the editor the same (the owner,
+// 2026-11-26, on `::: blue` under a header that includes `<style>.blue {
+// color: #0000FF; }</style>`: "haz que salga en el editor"). The first
+// document is INKED with every style made a class whose rule is that
+// style's declarations: the page draws it as it draws INKED, but for inline
+// code and a callout, whose own rules in mdm-look.css are more specific
+// than one class (measured, tests/tmp/ink-class), and the editor draws what
+// the page draws, part for part. The second holds what the first does not:
+// where the page reads the CSS from and in what order, the cascade between
+// a class and a style and between two classes, an at-rule and a style for
+// print, a class on a span Pandoc makes an element of, the code and the
+// callout a class reaches only when marked `!important`, a section, a cell,
+// a caption and a title, and a `<style>` written in the body, at the top,
+// in a quote and in a raw block. Each is read with the header in the text
+// and kept out of it, which are two places the editor reads it from.
+function classedOf(text) {
+  const classes = new Map();
+  const body = text.replace(/style="([^"]*)"/g, function (all, declarations) {
+    if (!classes.has(declarations)) classes.set(declarations, "ink" + (classes.size + 1));
+    return "." + classes.get(declarations);
+  });
+  const rules = Array.from(classes)
+    .map(([declarations, name]) => "    ." + name + " { " + declarations + "; }")
+    .join("\n");
+  return "include-in-header:\n  text: |\n    <style>\n" + rules + "\n    </style>\n---\n\n" + body;
+}
+
+const CLASSED_MORE = `---
+title: "C9 a title with [classed title words]{.blue}"
+format:
+  html:
+    embed-resources: true
+    include-in-header:
+      text: |
+        <style>.c3 { color: purple; } .c5 { color: purple; } .c8 { color: purple; }</style>
+filters:
+  - mdm
+include-in-header:
+  - text: |
+      <style>
+      .blue { color: #0000FF; }
+      .c1 { color: red; } .c2 { color: red; } .c4 { color: red; } .c6 { color: red; } .c8 { color: red; }
+      .l1, .l2 { color: olive; }
+      @media screen { .m1 { color: teal; } }
+      @media print { .m2 { color: teal; } }
+      .imp { color: teal !important; }
+      .plain { color: teal; }
+      .first { color: purple !important; }
+      .later { color: olive; }
+      .hd { color: maroon; }
+      .cell { color: teal; }
+      </style>
+  - text: |
+      <style>.c1 { color: blue; }</style>
+  - text: '<style media="print">.m3 { color: teal; }</style>'
+header-includes: |
+  <style>.c2 { color: green; } .c3 { color: green; } .c4 { color: green; }</style>
+---
+
+Plain paragraph first.
+
+::: blue
+C0 a class named bare.
+:::
+
+::: blue :::
+C7 a bare class with colons after it.
+:::
+
+::: c1
+C1 the later item of the list.
+:::
+
+::: c2
+C2 header-includes after include-in-header.
+:::
+
+::: c3
+C3 header-includes after the format.
+:::
+
+::: c5
+C5 the format alone.
+:::
+
+::: c8
+C8 the format after the top.
+:::
+
+::: {.c4 .c1}
+C4 the rule written last and not the class.
+:::
+
+::: c6
+C6 the body after the head.
+:::
+
+::: l2
+L2 a list of selectors.
+:::
+
+::: m1
+M1 an at-rule for the screen.
+:::
+
+::: m2
+M2 an at-rule for print.
+:::
+
+::: m3
+M3 a style for print.
+:::
+
+::: {style="color: red !important; color: blue"}
+S1 important then plain in a style.
+:::
+
+::: {.imp style="color: red"}
+S2 an important class against a style.
+:::
+
+::: {.plain style="color: red"}
+S3 a style against a class.
+:::
+
+::: {.plain .imp}
+S4 important against a later plain one.
+:::
+
+::: {.later .first}
+S5 an important rule against a plain one written after it.
+:::
+
+[K1 a highlight]{.mark .plain}, [K2 an underline]{.underline .plain}, [K3 small capitals]{.smallcaps .plain}, [K4 a link](https://example.org){.plain}, \`K5 plain code\`{.plain} and \`K6 important code\`{.imp}.
+
+::: {.callout-note .plain}
+K7 a plain callout.
+:::
+
+::: {.callout-note .imp}
+K8 an important callout.
+:::
+
+## H1 a heading with a class {.hd}
+
+H2 under the heading with a class.
+
+## H3 the next heading
+
+H4 after it.
+
+| Head |
+|---|
+| [T1 a span with a class]{.cell} |
+| T2 a plain cell |
+| \`K9 code in a cell\`{.plain} |
+
+: T3 a caption with [T4 a span with a class]{.cell}
+
+> ::: plain
+> Q1 a div with a class in a quote.
+> :::
+
+> <style>
+> .q2 { color: teal; }
+> </style>
+
+::: q2
+Q2 a style written in a quote.
+:::
+
+<style>
+.b1 { color: teal; }
+.c6 { color: navy; }
+</style>
+
+\`\`\`{=html}
+<style>.b2 { color: teal; }</style>
+\`\`\`
+
+::: b1
+B1 a style in the body.
+:::
+
+::: b2
+B2 a style in a raw block.
+:::
+
+<div>
+<style>.b3 { color: teal; }</style>
+</div>
+
+::: b3
+B3 a style inside a block of HTML.
+:::
+`;
+
+// [what, the words it opens with, and what it has to be drawn in, where
+// the colour is the point and not only that the two surfaces agree].
+const BLUE = "rgb(0, 0, 255)";
+const TEAL = "rgb(0, 128, 128)";
+const PROSE = "prose";
+const CLASSED_NEEDLES = [
+  ["prose", "Plain paragraph first"],
+  ["C9", ["#app .mdm-title-block .mdm-title span", "h1.title span"], BLUE],
+  ["C0", "C0 a class named", BLUE],
+  ["C7", "C7 a bare class", BLUE],
+  ["C1", "C1 the later item", BLUE],
+  ["C2", "C2 header", "rgb(0, 128, 0)"],
+  ["C3", "C3 header", "rgb(0, 128, 0)"],
+  ["C5", "C5 the format alone", "rgb(128, 0, 128)"],
+  ["C8", "C8 the format after", "rgb(128, 0, 128)"],
+  ["C4", "C4 the rule written", "rgb(0, 128, 0)"],
+  ["C6", "C6 the body after", "rgb(0, 0, 128)"],
+  ["L2", "L2 a list of", "rgb(128, 128, 0)"],
+  ["M1", "M1 an at", TEAL],
+  ["M2", "M2 an at", PROSE],
+  ["M3", "M3 a style for", PROSE],
+  ["S1", "S1 important then plain", "rgb(255, 0, 0)"],
+  ["S2", "S2 an important class", TEAL],
+  ["S3", "S3 a style against", "rgb(255, 0, 0)"],
+  ["S4", "S4 important against a", TEAL],
+  ["S5", "S5 an important rule", "rgb(128, 0, 128)"],
+  ["K1", "K1 a highlight", TEAL],
+  ["K2", "K2 an underline", TEAL],
+  ["K3", "K3 small capitals", TEAL],
+  ["K4", "K4 a link", TEAL],
+  ["K5", "K5 plain code"],
+  ["K6", "K6 important code", TEAL],
+  ["K7", "K7 a plain callout", PROSE],
+  ["K8", "K8 an important callout", TEAL],
+  ["H1", "H1 a heading with", "rgb(128, 0, 0)"],
+  ["H2", "H2 under the heading", "rgb(128, 0, 0)"],
+  ["H3", "H3 the next heading"],
+  ["H4", "H4 after it", PROSE],
+  ["T1", "T1 a span with", TEAL],
+  ["T2", "T2 a plain cell", PROSE],
+  ["K9", "K9 code in a cell"],
+  ["T3", "T3 a caption with"],
+  ["T4", "T4 a span with", TEAL],
+  ["Q1", "Q1 a div with", TEAL],
+  ["Q2", "Q2 a style written", TEAL],
+  ["B1", "B1 a style in the body", TEAL],
+  ["B2", "B2 a style in a raw", TEAL],
+  ["B3", "B3 a style inside", TEAL],
+];
+
+test("a colour a class is given in the document's own CSS is drawn in the editor as on the page: read where the page reads it, in its order and by its cascade, a callout and inline code reached only by an important one, with the header in the text and kept out of it", { skip }, async () => {
+  const { frontMatter } = require("../vscode-mdm/transforms.js");
+  const { open: openEditor } = require("./webview/helpers.js");
+  const head = "---\nformat:\n  html:\n    embed-resources: true\nfilters:\n  - mdm\n";
+  const docs = [
+    { name: "classed", text: head + classedOf(INKED), needles: INK_NEEDLES, scores: 1 },
+    { name: "classed-more", text: CLASSED_MORE, needles: CLASSED_NEEDLES, scores: 0, expect: true },
+  ];
+  const look = ["-M", "mdm-text-font:roman", "-M", "mdm-look:light"];
+  for (const doc of docs) {
+    fs.writeFileSync(path.join(DIR, doc.name + ".mdm"), doc.text);
+    const r = spawnSync(MDM, ["render", doc.name + ".mdm", "--to", "html"].concat(look), { cwd: DIR, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const browser = await puppeteer.launch({
+      executablePath: CHROME,
+      args: ["--no-sandbox", "--allow-file-access-from-files"],
+      defaultViewport: { width: SIDE_BY_SIDE_WIDTH, height: 6000 },
+    });
+    OPEN_BROWSERS.add(browser);
+    let page;
+    try {
+      const p = await browser.newPage();
+      await p.goto("file://" + path.join(DIR, doc.name + ".html"), { waitUntil: "networkidle0" });
+      await p.evaluate(() => document.fonts.ready);
+      if (doc.scores) await p.waitForSelector("main svg .abcjs-note");
+      page = await p.evaluate((fn, arg) => eval("(" + fn + ")")(arg), INK_READ.toString(), { root: "main", side: 1, needles: doc.needles });
+    } finally {
+      await browser.close();
+      OPEN_BROWSERS.delete(browser);
+    }
+    for (const kept of [false, true]) {
+      const h = await openEditor({
+        text: doc.text,
+        scores: doc.scores,
+        withFrontMatter: !kept,
+        frontMatter: kept ? frontMatter(doc.text) : undefined,
+        seed: { settings: { textFont: "roman", theme: "light" } },
+      });
+      let editor;
+      try {
+        await h.page.setViewport({ width: SIDE_BY_SIDE_WIDTH, height: 6000 });
+        await h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+        await new Promise((r) => setTimeout(r, 500));
+        editor = await h.page.evaluate((fn, arg) => eval("(" + fn + ")")(arg), INK_READ.toString(), {
+          root: "#app .cm-content",
+          side: 0,
+          needles: doc.needles,
+        });
+        assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+        assert.deepEqual(h.errors, []);
+      } finally {
+        await h.close();
+      }
+      const where = doc.name + (kept ? ", the header kept out" : ", the header in the text") + ": ";
+      for (const [what, , want] of doc.needles) {
+        assert.notEqual(editor[what], "missing", where + "not found in the editor: " + what);
+        assert.equal(editor[what], page[what], where + what + ": editor " + editor[what] + ", page " + page[what]);
+        if (doc.expect && want) assert.equal(editor[what], want === PROSE ? editor.prose : want, where + what);
+      }
+    }
+    // The page draws the classes as it draws the styles, but for inline code
+    // and a callout, which keep their own colour there.
+    if (doc.name === "classed") {
+      assert.equal(page["div paragraph"], "rgb(176, 48, 48)");
+      assert.equal(page["red link"], "rgb(255, 0, 0)");
+      assert.equal(page["under the purple heading"], "rgb(128, 0, 128)");
+      assert.notEqual(page["red code"], "rgb(255, 0, 0)");
+      assert.notEqual(page["callout with its own colour"], "rgb(0, 128, 0)");
+    } else {
+      assert.notEqual(page.K5, TEAL);
+      assert.notEqual(page.K9, TEAL);
+    }
+  }
+});
+
 // ---------- Addresses ----------
 //
 // An address printed as it is written, a link whose words are its own

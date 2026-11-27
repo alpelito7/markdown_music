@@ -2032,7 +2032,7 @@ body {
    grey of .mdm-mark. */
 #app .mdm-link,
 #app .mdm-link *:not(.mdm-mark) {
-  color: var(--mdm-link);
+  color: var(--mdm-link-ink, var(--mdm-link));
 }
 #app .mdm-link {
   text-decoration: none;
@@ -2198,7 +2198,7 @@ body {
    bibliography has not got prints as "(key?)" in bold, on the page too;
    here it is underlined as an equation that does not compile is. */
 #app .mdm-cited {
-  color: var(--mdm-ink);
+  color: inherit;
   white-space: normal;
 }
 #app .mdm-cited .mdm-cite-link {
@@ -2625,7 +2625,18 @@ body {
   animation: mdm-math-unfold 0.15s ease-out;
 }
 #app .cm-line.mdm-quote {
-  color: color-mix(in srgb, var(--mdm-ink) 72%, transparent);
+  color: var(--mdm-text-ink, color-mix(in srgb, var(--mdm-ink) 72%, transparent));
+}
+/* A line in a div, a section or a callout whose style names a colour
+   (inkLevel in main.js): the colour, through a rule that every rule naming a
+   colour for a line outranks, so that the lines the page keeps in a colour
+   of their own (a card of code or of source, a caption, a note, raw source,
+   a mark) keep theirs here, as an element on the page keeps its own over
+   what it inherits. The quote's, above, gives way to it, because a
+   coloured div inside a quote is in its colour on the page; the walk does
+   not colour a quote inside a coloured div. */
+#app :where(.cm-line.mdm-inked) {
+  color: var(--mdm-text-ink);
 }
 /* ---------- The frame a line stands in ----------
 
@@ -2805,7 +2816,7 @@ body {
 #app .mdm-inline-code {
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: 0.88em;
-  color: var(--mdm-syn-base);
+  color: var(--mdm-code-ink, var(--mdm-syn-base));
   background: var(--mdm-syn-card);
   border: 1px solid var(--mdm-syn-edge);
   border-radius: 3px;

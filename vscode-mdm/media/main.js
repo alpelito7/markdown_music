@@ -5095,16 +5095,18 @@
   // The list of works cited, where the page sets it: in the document's
   // `::: {#refs}` when it has one, and at its end when not.
   class RefsWidget extends WidgetType {
-    constructor(refs) {
+    constructor(refs, ink) {
       super();
       this.refs = refs;
+      this.ink = ink || "";
     }
     eq(other) {
-      return other.refs === this.refs;
+      return other.refs === this.refs && other.ink === this.ink;
     }
     toDOM() {
       const el = document.createElement("div");
       el.className = "mdm-refs";
+      if (this.ink) el.style.color = this.ink;
       if (this.refs.title) {
         const title = document.createElement("div");
         title.className = "mdm-refs-title";
@@ -6312,6 +6314,77 @@
     return attr && isAttribute(attr[1]) ? attr[1] : null;
   }
 
+  // A heading's style colours the heading and, on the page, all of its
+  // section: Pandoc writes the attribute on the <section> the heading opens
+  // as well as on the heading (Quarto's section-divs), so the colour runs on
+  // to the next heading of its level or above, or to the end of the div it
+  // is in, the headings inside keeping the page's ink. Pandoc makes sections
+  // at the top of the document and inside a div; a heading in a quote or an
+  // item is coloured alone. All measured on Quarto 1.11.9.
+  function levelOfHeading(node) {
+    const m = /^(?:ATXHeading([1-6])|SetextHeading([12]))$/.exec(node.name);
+    return m ? Number(m[1] || m[2]) : 0;
+  }
+  // The lines of a heading's section after its own: up to the next heading
+  // of its level or above beside it, or to the end of what holds it (a div's
+  // closing fence apart).
+  function sectionInkBody(doc, node) {
+    const level = levelOfHeading(node);
+    let end = null;
+    for (let s = node.nextSibling; s && end === null; s = s.nextSibling) {
+      const l = levelOfHeading(s) || divHeadingLevel(doc, s);
+      if ((l && l <= level) || s.name === "CalloutMark") end = doc.lineAt(s.from).number - 1;
+    }
+    if (end === null) end = doc.lineAt(node.parent.to).number;
+    return [doc.lineAt(node.to).number + 1, end];
+  }
+  // The level of the heading a div opens with, or 0: Pandoc ends a section
+  // at a div whose first block is a heading of its level or above, or a div
+  // that opens so (headerLtEq), as at a heading. Not at a callout: Quarto has
+  // made the heading its title by then (measured, a callout opened by a
+  // heading leaves the section going on).
+  function divHeadingLevel(doc, div) {
+    if (div.name !== "Callout") return 0;
+    const fence = div.getChild("CalloutMark");
+    if (!fence || CM.calloutKind(doc.sliceString(fence.from, fence.to))) return 0;
+    let first = fence.nextSibling;
+    while (first && /Mark$/.test(first.name)) first = first.nextSibling;
+    if (!first) return 0;
+    return levelOfHeading(first) || divHeadingLevel(doc, first);
+  }
+  // The sections coloured at the top of the document, by line: these run
+  // across blocks, where a part rebuild (rebuilt) takes the blocks it
+  // changed alone, so they are read here off the whole tree and laid under
+  // whatever the walk finds, and their key rebuilds the whole document when
+  // one is coloured, moved or ended otherwise, as a section numbered
+  // otherwise does.
+  const sectionInksByTree = new WeakMap();
+  function sectionInkIndex(state) {
+    const tree = CM.syntaxTree(state);
+    // A header kept out of the text changes no tree: the rules it writes
+    // are part of what an index was read under. This is also where a
+    // drawing reads them, at its head and before any colour is taken
+    // (buildDecorations), since attributeInk reads the rules read last.
+    const classes = classInks(state);
+    const held = sectionInksByTree.get(tree);
+    if (held && held.classes === classes) return held;
+    const doc = state.doc;
+    const sections = [];
+    for (let c = tree.topNode.firstChild; c; c = c.nextSibling) {
+      if (!levelOfHeading(c)) continue;
+      const color = attributeInk(headingAttribute(state, c));
+      // Inherited at the top of the document is the page's own ink.
+      if (!color || color === INHERIT_INK) continue;
+      // A setext heading's text is the lines over its underline.
+      const mark = /^Setext/.test(c.name) ? c.getChild("HeaderMark") : null;
+      const last = mark ? doc.lineAt(mark.from).number - 1 : doc.lineAt(c.to).number;
+      sections.push({ color: color, heading: [doc.lineAt(c.from).number, last], body: sectionInkBody(doc, c) });
+    }
+    const index = { sections: sections, key: JSON.stringify(sections), classes: classes };
+    sectionInksByTree.set(tree, index);
+    return index;
+  }
+
   // The number of every heading that has one, by where the heading starts.
   // Only the nodes that hold blocks are entered: the count is taken again
   // for every tree, and the tree of a paragraph is most of a document's.
@@ -6478,7 +6551,11 @@
         from.number === this.number &&
         (from.tail ? from.tail.key : "") === (this.tail ? this.tail.key : "") &&
         (from.tail ? from.tip : "") === (this.tail ? this.tip : "") &&
-        from.cited === this.cited
+        from.cited === this.cited &&
+        // The frame is part of the drawing: the equation taken into a quote
+        // is drawn again, a div's colour typed over is taken where it stands
+        // (reframed).
+        reframed(dom, from.frame, this.frame)
       ) {
         const chrome = unframed(dom).querySelector(":scope > .mdm-chrome");
         if (!chrome) return false;
@@ -6547,7 +6624,9 @@
       );
     }
     updateDOM(dom, view, from) {
+      // The frame is part of the drawing, as it is to the equation (framed).
       if (!from || from.source !== this.source || from.figureKey !== this.figureKey) return false;
+      if (!reframed(dom, from.frame, this.frame)) return false;
       const chrome = unframed(dom).querySelector(":scope > .mdm-chrome");
       if (!chrome) return false;
       switchChrome(chrome, this);
@@ -6767,9 +6846,15 @@
   }
   function framed(el, frame) {
     if (!frame) return el;
+    // In a coloured div and in no frame: the colour on the block itself,
+    // which then stays where it stands among the lines.
+    if (!frame.cls) {
+      el.style.color = frame.ink;
+      return el;
+    }
     const wrap = document.createElement("div");
     wrap.className = "mdm-block-framed " + frame.cls;
-    wrap.setAttribute("style", frame.style);
+    wrap.setAttribute("style", frame.style + (frame.ink ? "; color: " + frame.ink : ""));
     // A block on the first line of an item (`- ***`, an equation opened on
     // the item's line) replaces that line, marker and all: the marker is
     // drawn in the wrapper's gap instead (G029).
@@ -6780,6 +6865,15 @@
     }
     wrap.appendChild(el);
     return wrap;
+  }
+  // Whether a drawing can stay when its frame changes: yes when only the
+  // colour changed, which it then takes where it is carried (the wrapper,
+  // or the block itself in no frame); no when the bars or the marker did.
+  function reframed(dom, from, to) {
+    if (frameKey(from) === frameKey(to)) return true;
+    if ((from ? from.levels : "") !== (to ? to.levels : "")) return false;
+    dom.style.color = (to && to.ink) || "";
+    return true;
   }
   // The block itself, wrapper or no wrapper: what updateDOM is handed. The
   // block is the wrapper's last child (a marker may stand before it).
@@ -7172,6 +7266,8 @@
   // figure and the words after an equation keep their text when an answer
   // about their citations comes in, and were kept as first drawn, the
   // citation as written, beside a prose already resolved (seen 2026-09-29).
+  // And the colour of each part, which a class takes from a rule the source
+  // of the drawing does not hold (classInks).
   function citedSignature(value) {
     let out = "";
     const walk = function (v) {
@@ -7181,9 +7277,12 @@
         if (v.kind === "cited") out += v.html + (v.missing ? "!" : "") + "\u0001" + v.title + "\u0000";
         else if (v.kind === "eqref") out += v.key + "\u0001" + v.title + "\u0000";
         else if (v.kind === "math" && v.number) out += v.number + "\u0000";
-        else Object.keys(v).forEach(function (k) {
-          walk(v[k]);
-        });
+        else {
+          if (v.ink) out += "\u0002" + v.ink + "\u0000";
+          Object.keys(v).forEach(function (k) {
+            walk(v[k]);
+          });
+        }
       }
     };
     walk(value);
@@ -7211,7 +7310,13 @@
       const name = child.name;
       if (/Mark$/.test(name) || name === "Attribute" || (skip && skip.test(name))) continue;
       if (name === "Span") {
-        parts.push({ kind: "mark", tag: "span", parts: cellParts(child, text, skip, marks, refs) });
+        const attr = child.getChild("Attribute");
+        parts.push({
+          kind: "mark",
+          tag: "span",
+          ink: attr ? attributeInk(text(attr.from, attr.to)) : null,
+          parts: cellParts(child, text, skip, marks, refs),
+        });
         continue;
       }
       if (name === "InlineMath" || name === "InlineBlockMath") {
@@ -7266,6 +7371,7 @@
           kind: "link",
           href: target && target.url ? target.url : url ? unbracket(text(url.from, url.to)) : partsText(inner),
           title: target ? target.title : "",
+          ink: inkAfter(child, text),
           parts: inner,
         });
       } else if (name === "HTMLTag" && /^<br\s*\/?>$/i.test(text(child.from, child.to))) {
@@ -7334,7 +7440,12 @@
           parts: [{ kind: "text", text: text(child.from, child.to) }],
         });
       } else if (CELL_TAGS[name]) {
-        parts.push({ kind: "mark", tag: CELL_TAGS[name], parts: cellParts(child, text, skip, marks, refs) });
+        parts.push({
+          kind: "mark",
+          tag: CELL_TAGS[name],
+          ink: name === "InlineCode" ? inkAfter(child, text, true) : null,
+          parts: cellParts(child, text, skip, marks, refs),
+        });
       } else {
         push(slice(child.from, child.to));
       }
@@ -7537,6 +7648,7 @@
           link.setAttribute("data-mdm-href", p.href);
         }
         if (p.title) link.setAttribute("data-mdm-title", p.title);
+        if (p.ink) link.style.setProperty("--mdm-link-ink", carriedInk(p.ink));
         paintParts(link, p.parts, follow);
         el.appendChild(link);
         return;
@@ -7545,6 +7657,8 @@
       if (p.cls) mark.className = p.cls;
       else if (p.tag === "code") mark.className = "mdm-inline-code";
       if (p.title) mark.title = p.title;
+      if (p.ink && p.tag === "code") mark.style.setProperty("--mdm-code-ink", carriedInk(p.ink));
+      else if (p.ink) mark.style.color = p.ink;
       paintParts(mark, p.parts, follow);
       el.appendChild(mark);
     });
@@ -7907,7 +8021,9 @@
     constructor(look, open, source) {
       super();
       this.look = look;
-      this.key = JSON.stringify(look);
+      // Its strings are read when it is drawn (stringParts), a class's
+      // colour with them (classInks).
+      this.key = JSON.stringify(look) + "\u0000" + classInksNow.key;
       this.open = !!open;
       this.source = source || "";
       // The click the tooltip of a link in a title names (followHint).
@@ -8181,6 +8297,7 @@
     const lines = new Map(); // line number -> Set of classes
     const marks = new Map(); // the same, for classes that leave `bare` alone
     const styles = new Map(); // line number -> extra style declarations
+    const inks = new Map(); // line number -> { color, own }, from a style attribute (inkLevel)
     const widths = new Map(); // line number -> characters of its card's longest line
     const addTo = function (map, from, to, cls) {
       const first = doc.lineAt(from).number;
@@ -8211,6 +8328,14 @@
       },
       style: function (n, css) {
         styles.set(n, (styles.get(n) ? styles.get(n) + "; " : "") + css);
+      },
+      // The colour a style attribute around the line writes (inkLevel in
+      // buildDecorations). A heading's line takes only its own: the page
+      // sets every heading in its own ink whatever it stands in (a heading
+      // in a div of `color: #b03030`, and one under a heading coloured
+      // purple, are the page's ink; measured on Quarto 1.11.9).
+      ink: function (n, color, own) {
+        inks.set(n, { color: color, own: own });
       },
       // The card a line belongs to, in characters of its longest line. A
       // card's lines keep their lines (style.css) and are therefore as wide
@@ -8248,14 +8373,21 @@
         styles.forEach(function (css, n) {
           numbers.add(n);
         });
+        inks.forEach(function (ink, n) {
+          numbers.add(n);
+        });
         numbers.forEach(function (n) {
           const all = new Set(lines.get(n) || []);
           (marks.get(n) || []).forEach(function (c) {
             all.add(c);
           });
+          const ink = inks.get(n);
+          const inked = ink && (ink.own || !all.has("mdm-h"));
+          if (inked) all.add("mdm-inked");
           const spec = {};
           if (all.size) spec.class = Array.from(all).join(" ");
           const style = [];
+          if (inked) style.push("--mdm-text-ink: " + ink.color);
           const chars = widths.get(n);
           if (chars) style.push("--mdm-card-chars: " + chars);
           if (styles.has(n)) style.push(styles.get(n));
@@ -8428,6 +8560,242 @@
       if (m && m[1] === key) return m[2].replace(/^["']|["']$/g, "");
     }
     return null;
+  }
+  // The colour a `style` attribute writes (`{style="color: teal"}`), or
+  // null: its last `color` that is a colour, which is the one the page's CSS
+  // keeps, an invalid one being dropped there and leaving the colour the
+  // text had, and of those the last marked `!important` if one is, which
+  // the page keeps over any written after it (`color: red !important;
+  // color: blue` is red, measured on Quarto 1.11.9). Only the colour is
+  // read: the rest of a style (a weight, a size) is drawn on the page alone
+  // (tests/README.md, Pending INKP1). A value is taken only if it is a
+  // colour to CSS, so nothing else can ride into the style it is written
+  // into.
+  function styleInk(s) {
+    const style = attributeValue(s, "style");
+    if (!style) return null;
+    let color = null;
+    let important = false;
+    style.split(";").forEach(function (declaration) {
+      const m = /^\s*color\s*:\s*(.*?)\s*(!\s*important\s*)?$/i.exec(declaration);
+      if (!m || !m[1] || !CSS.supports("color", m[1])) return;
+      if (m[2]) {
+        color = m[1];
+        important = true;
+      } else if (!important) {
+        color = m[1];
+      }
+    });
+    return color ? { color: color, important: important } : null;
+  }
+  // The colour of an attribute block: its style's, or the one a rule of the
+  // document's own CSS gives one of its classes (classInks), weighed as the
+  // page's cascade weighs them: the style wins over the class unless the
+  // class's rule is marked `!important` and the style is not. `weak` is for
+  // what the page gives a colour of its own by a rule more specific than one
+  // class, inline code and a callout (classInks says which), where a class's
+  // colour is drawn only when it is marked `!important`.
+  function attributeInk(s, weak) {
+    if (!s) return null;
+    const own = styleInk(s);
+    let ruled = classInksNow.rules.length ? classInk(attributeClasses(s)) : null;
+    if (ruled && weak && !ruled.important) ruled = null;
+    const won = own && (own.important || !ruled || !ruled.important) ? own : ruled;
+    const ink = won ? won.color : null;
+    // A CSS-wide keyword or currentColor would apply to the custom property
+    // the colour is carried in (--mdm-text-ink and its kin) and not to the
+    // colour, and a line inherits nothing from the div it is written in; so
+    // they are read for what they do to the colour on the page: `inherit`,
+    // `unset`, `currentColor` and `revert` give the colour of what is around
+    // (INHERIT_INK), and `initial` the browser's text colour. (`revert` on a
+    // link is the browser's own blue on the page; not drawn here.)
+    if (ink && /^(?:inherit|unset|currentcolor|revert|revert-layer)$/i.test(ink)) return INHERIT_INK;
+    if (ink && /^initial$/i.test(ink)) return "CanvasText";
+    return ink;
+  }
+  const INHERIT_INK = "inherit";
+  // The colour as a link or a code span carries it (--mdm-link-ink,
+  // --mdm-code-ink): currentColor there is the colour around it.
+  function carriedInk(ink) {
+    return ink === INHERIT_INK ? "currentColor" : ink;
+  }
+  // The colour of the attribute block straight after a node: a link's or a
+  // code span's (`[words](url){style=...}`, `` `x`{style=...} ``), which
+  // the parser leaves beside the node and not in it (pandoc.js).
+  function inkAfter(node, text, weak) {
+    const attr = node.nextSibling;
+    return attr && attr.name === "Attribute" && attr.from === node.to ? attributeInk(text(attr.from, attr.to), weak) : null;
+  }
+  // The colour on a div's opening fence, `::: {style="color: navy"}`, or
+  // the one its class is given when the fence names one bare, `::: blue`,
+  // which Pandoc reads as `::: {.blue}` (the opener of callout.js).
+  function fenceInk(fence, weak) {
+    const m = /^[ \t>]*:{3,}[ \t]*(?:(\{.*\})|([A-Za-z0-9_-]+)[ \t]*:*[ \t]*$)/.exec(fence);
+    return m ? attributeInk(m[1] || "{." + m[2] + "}", weak) : null;
+  }
+
+  // ---------- The colour a class is given ----------
+  //
+  // A class whose rule in the document's own CSS names a colour is drawn in
+  // that colour, as the page draws it: `::: blue` under a header that
+  // includes `<style>.blue { color: #0000FF; }</style>` (the owner,
+  // 2026-11-26, on a header of that kind: "haz que salga en el editor").
+  // The CSS is read where the document itself writes it, in the order the
+  // page has it (measured on Quarto 1.11.9): the text the header's
+  // `include-in-header` gives, a list's items in their order, then the one
+  // under `format: html:`, then `header-includes`, all of them in the page's
+  // head, and after them a `<style>` written in the body, as raw HTML or in
+  // a `{=html}` block. The browser parses it (CSSStyleSheet), so a rule
+  // says here what it says on the page, and of a rule only the colour is
+  // taken, as of a style (INKP1). What is read is a rule whose selector is
+  // one class, `.blue`, or a list of them, `.blue, .azul`, at the top of a
+  // sheet or in an @media the editor's screen matches; a `<style
+  // media="print">` is the paper's alone. Not read, and drawn on the page
+  // alone (tests/README.md, Pending CLSP1 and CLSP2): a selector with more
+  // in it than one class (`.a.b`, `div.blue`, `.blue p`), and a file the
+  // header names (`css:`, a `file:` or a bare name in `include-in-header`),
+  // which only the host could open.
+  //
+  // The page weighs a class as the cascade does, and so does this: between
+  // two rules the one written last wins, one marked `!important` over any
+  // that is not (classInk), and a style's colour over a class's
+  // (attributeInk). A class does not reach inline code nor a callout on the
+  // page, whose own rules in mdm-look.css are more specific than one class
+  // (`body :not(pre) > code:not(.sourceCode)`, `body main.content
+  // div.callout`), unless its rule is marked `!important` (`weak`; Pending
+  // CLSP3, the owner's to say whether a class should reach them).
+  const NO_CLASS_INKS = { rules: [], key: "" };
+  let classInksNow = NO_CLASS_INKS;
+  let classHeader = null;
+  let classHeaderHtml = [];
+  let classSource = null;
+  const classHtmlByTree = new WeakMap();
+  function isMapping(v) {
+    return !!v && typeof v === "object" && !Array.isArray(v);
+  }
+  // The HTML the header puts in the page's head, in the page's order.
+  function headerHtml(header) {
+    let keys;
+    try {
+      keys = header ? window.MDM_CROSSREF.readHeader(header) : {};
+    } catch (e) {
+      return [];
+    }
+    const out = [];
+    // `include-in-header` takes a map or a list; of either, the `text` of a
+    // map is HTML, and a bare string or a `file:` is a file's name.
+    const included = function (v) {
+      (Array.isArray(v) ? v : [v]).forEach(function (item) {
+        if (isMapping(item) && typeof item.text === "string") out.push(item.text);
+      });
+    };
+    included(keys["include-in-header"]);
+    const html = isMapping(keys.format) ? keys.format.html : null;
+    if (isMapping(html)) included(html["include-in-header"]);
+    const extra = keys["header-includes"];
+    (Array.isArray(extra) ? extra : [extra]).forEach(function (s) {
+      if (typeof s === "string") out.push(s);
+    });
+    return out;
+  }
+  // The `<style>` elements of the body's blocks of HTML, raw or `{=html}`,
+  // in their order: a block is read wherever it is written, in a quote, an
+  // item or a div as at the top, and a `<style>` wherever it stands in the
+  // block (inside a `<div>` of HTML too), as Pandoc passes every one to the
+  // page. Not one written inline in a paragraph (Pending CLSP2).
+  function bodyHtml(state, tree) {
+    const out = [];
+    tree.iterate({
+      enter: function (n) {
+        if (n.name === "HTMLBlock") {
+          const html = state.sliceDoc(n.from, n.to);
+          if (/<style[\s>]/i.test(html)) out.push(html.replace(/^[ \t]*>[ \t]?/gm, ""));
+          return false;
+        }
+        if (n.name === "FencedCode") {
+          const info = n.node.getChild("CodeInfo");
+          const code = n.node.getChild("CodeText");
+          if (info && code && /^\{=html\}$/.test(state.sliceDoc(info.from, info.to).trim())) {
+            const html = state.sliceDoc(code.from, code.to);
+            if (/<style[\s>]/i.test(html)) out.push(html.replace(/^[ \t]*>[ \t]?/gm, ""));
+          }
+          return false;
+        }
+        return HOLDS_BLOCKS.test(n.name);
+      },
+    });
+    return out;
+  }
+  // The colour rules of a document, read once per text of its CSS, and the
+  // key a drawing compares: a rule typed over in the header draws again
+  // every block a class colours (remember, rebuilt; citedSignature).
+  function classInks(state) {
+    const tree = CM.syntaxTree(state);
+    const fm = editorFrontMatter && tree.topNode.getChild("FrontMatter");
+    const header = fm ? state.doc.sliceString(fm.from, fm.to) : headerText;
+    if (header !== classHeader) {
+      classHeader = header;
+      classHeaderHtml = /<style/i.test(header) ? headerHtml(header) : [];
+    }
+    let body = classHtmlByTree.get(tree);
+    if (!body) {
+      body = bodyHtml(state, tree);
+      classHtmlByTree.set(tree, body);
+    }
+    const source = JSON.stringify(classHeaderHtml.concat(body));
+    if (source !== classSource) {
+      classSource = source;
+      const rules = [];
+      classHeaderHtml.concat(body).forEach(function (html) {
+        if (!/<style/i.test(html)) return;
+        new DOMParser().parseFromString(html, "text/html").querySelectorAll("style").forEach(function (el) {
+          const media = el.getAttribute("media");
+          if (media && !window.matchMedia(media).matches) return;
+          const sheet = new CSSStyleSheet();
+          try {
+            sheet.replaceSync(el.textContent);
+          } catch (e) {
+            return;
+          }
+          classRules(sheet.cssRules, rules);
+        });
+      });
+      classInksNow = rules.length ? { rules: rules, key: JSON.stringify(rules) } : NO_CLASS_INKS;
+    }
+    return classInksNow;
+  }
+  function classRules(list, rules) {
+    for (let i = 0; i < list.length; i++) {
+      const rule = list[i];
+      if (rule instanceof CSSMediaRule) {
+        if (window.matchMedia(rule.media.mediaText).matches) classRules(rule.cssRules, rules);
+        continue;
+      }
+      if (!(rule instanceof CSSStyleRule)) continue;
+      const color = rule.style.getPropertyValue("color").trim();
+      if (!color) continue;
+      const classes = [];
+      rule.selectorText.split(",").forEach(function (selector) {
+        const m = /^\s*\.(-?[A-Za-z_][\w-]*)\s*$/.exec(selector);
+        if (m) classes.push(m[1]);
+      });
+      if (classes.length) {
+        rules.push({ classes: classes, color: color, important: rule.style.getPropertyPriority("color") === "important" });
+      }
+    }
+  }
+  // The rule that colours an element of these classes: the last that names
+  // one of them, the last marked `!important` if one is; or null.
+  function classInk(classes) {
+    let won = null;
+    if (!classes.length) return won;
+    classInksNow.rules.forEach(function (rule) {
+      if (won && won.important && !rule.important) return;
+      if (rule.classes.some(function (c) {
+        return classes.indexOf(c) !== -1;
+      })) won = rule;
+    });
+    return won;
   }
   const ATTR_ITEM = /^(?:#[^\s}#.]+|\.[^\s}#.]+|[^\s}=]+=(?:"[^"]*"|'[^']*'|[^\s}]+)|=[^\s}]+|-)$/;
   function isAttribute(s) {
@@ -8799,6 +9167,78 @@
         levels.push(level);
       }
     };
+    // ---- The colour a style attribute writes ----
+    //
+    // `{style="color: teal"}` on a div, a heading or a span colours what is
+    // inside it on the page, and whatever the page's stylesheet gives a
+    // colour of its own keeps it: a colour is inherited, and any rule on an
+    // element outranks what it inherits. The editor's lines stand side by
+    // side and inherit nothing from the div they are written in, so the
+    // colours are gathered here as the walk enters what carries them,
+    // outermost first, and the innermost decides each line: a colour, or
+    // null where a container sets a colour of its own on the page (a quote
+    // in a coloured div is in the quote's grey, a callout in the page's
+    // ink, and a coloured div inside a quote in its own colour; measured on
+    // Quarto 1.11.9). A line takes its colour through a rule that every
+    // rule naming a colour outranks (.mdm-inked in style.css), which is what
+    // keeps code, captions, notes and raw source in their own colours, as
+    // the page keeps them; a block drawn instead of its source takes it on
+    // its frame (frameOf, framed).
+    const inks = new Map(); // line number -> [{ color, own }], outermost first
+    const inkLevel = function (first, last, color, own) {
+      for (let n = first; n <= last; n++) {
+        let levels = inks.get(n);
+        if (!levels) inks.set(n, (levels = []));
+        levels.push({ color: color, own: !!own });
+      }
+    };
+    const inkAt = function (n) {
+      const levels = inks.get(n);
+      if (!levels) return null;
+      let own = false;
+      for (let i = levels.length - 1; i >= 0; i--) {
+        if (levels[i].color === INHERIT_INK) {
+          own = own || levels[i].own;
+          continue;
+        }
+        return { color: levels[i].color, own: own || levels[i].own };
+      }
+      return null;
+    };
+    // The sections a heading's style colours at the top of the document,
+    // first, since nothing holds them (sectionInkIndex: they run across
+    // blocks, and are read off the whole tree whatever the region).
+    const inkFirst = region ? doc.lineAt(region.from).number : 1;
+    const inkLast = region ? doc.lineAt(region.to).number : doc.lines;
+    sectionInkIndex(state).sections.forEach(function (s) {
+      inkLevel(Math.max(s.heading[0], inkFirst), Math.min(s.heading[1], inkLast), s.color, true);
+      inkLevel(Math.max(s.body[0], inkFirst), Math.min(s.body[1], inkLast), s.color);
+    });
+    // A heading anywhere else: its own colour, and inside a div the section
+    // it opens there, which ends with the div (one block, built whole).
+    const headingInk = function (node, lastText) {
+      const parent = node.parent;
+      if (!parent || parent.name === "Document") return;
+      // The title Quarto makes of a callout's first heading keeps none of the
+      // heading's attributes (measured: title and body in the page's ink).
+      if (titlesCallout(state, node)) return;
+      const own = attributeInk(headingAttribute(state, node));
+      if (!own) return;
+      inkLevel(doc.lineAt(node.from).number, doc.lineAt(lastText ? lastText.to : node.to).number, own, true);
+      if (own !== INHERIT_INK && sectioned(parent)) {
+        const body = sectionInkBody(doc, node);
+        inkLevel(body[0], body[1], own);
+      }
+    };
+    // Pandoc makes sections at the top of the document and inside divs, and
+    // in nothing else: a div inside a quote or an item holds none.
+    const sectioned = function (div) {
+      for (let up = div; up; up = up.parent) {
+        if (up.name === "Document") return true;
+        if (up.name !== "Callout") return false;
+      }
+      return false;
+    };
     // The bars and the inset of a set of levels as CSS. A quote or a callout
     // is a 3 px bar and 14 px of air, the 17 the quote has always drawn; a
     // list item is 1.5em of hanging indent with no bar, the measure the
@@ -8900,9 +9340,14 @@
       return out.join("\n");
     };
     const frameOf = function (n) {
+      return frameAt(n, true);
+    };
+    const frameAt = function (n, withInk) {
       const levels = frames.get(n);
-      if (!levels) return null;
-      const key = levels
+      const over = withInk ? inkAt(n) : null;
+      const ink = over && over.color ? over.color : null;
+      if (!levels && !ink) return null;
+      const key = (levels || [])
         .map(function (level) {
           if (level.kind === "quote") return "q";
           if (level.kind === "callout") return "c:" + level.name;
@@ -8912,9 +9357,14 @@
             ? "L:" + level.marker.kind + ":" + level.marker.text + (level.marker.checked ? "x" : "")
             : "l";
         })
-        .join("/");
+        .join("/") + (ink ? "|ink:" + ink : "");
       let frame = frameCache.get(key);
-      if (!frame) frameCache.set(key, (frame = buildFrame(levels, key, n)));
+      if (!frame) {
+        frame = levels ? buildFrame(levels, key, n) : { key: key, cls: "", marker: null, style: "" };
+        frame.ink = ink;
+        frame.levels = key.replace(/\|ink:.*$/, "");
+        frameCache.set(key, frame);
+      }
       return frame;
     };
     const text = function (from, to) {
@@ -9415,6 +9865,20 @@
           // A callout that names a side is aligned as well: the class is on
           // the callout itself, and the page sets its body by it.
           if (bare || kind) divAlign(node, text(marks[0].from, marks[0].to), lines, text);
+          // The colour of the div's style on the lines inside it; a callout
+          // is in the page's ink, and in its own style's colour when it has
+          // one, its title apart (inkLevel).
+          if (bare || kind) {
+            const innerFirst = doc.lineAt(marks[0].to).number + 1;
+            const innerLast = marks.length > 1 ? doc.lineAt(marks[marks.length - 1].from).number - 1 : doc.lineAt(n.to).number;
+            const own = fenceInk(text(marks[0].from, marks[0].to), !!kind);
+            if (kind) {
+              inkLevel(doc.lineAt(n.from).number, innerFirst - 1, null);
+              inkLevel(innerLast + 1, doc.lineAt(n.to).number, null);
+              if (own !== INHERIT_INK) inkLevel(innerFirst, innerLast, null);
+            }
+            if (own && own !== INHERIT_INK) inkLevel(innerFirst, innerLast, own);
+          }
           if (hideCode) {
             const firstInner = doc.lineAt(marks[0].to).number + 1;
             const lastInner = marks.length > 1 ? doc.lineAt(marks[marks.length - 1].from).number - 1 : doc.lineAt(n.to).number;
@@ -9504,6 +9968,7 @@
           let textFrom = opening ? markWithSpace(opening).to : n.from;
           while (textFrom < n.to && /[ \t]/.test(text(textFrom, textFrom + 1))) textFrom++;
           sectionNumber(n.from, textFrom);
+          headingInk(node, null);
           // From the head of the line: a caret in the spaces before the #
           // opens the heading as one in its text does (G041).
           if (!touched(doc.lineAt(n.from).from, n.to)) {
@@ -9543,6 +10008,7 @@
           lines.add(n.from, n.from, "mdm-h-first");
           lines.add(lastText.from, lastText.from, "mdm-h-last");
           sectionNumber(n.from, n.from);
+          headingInk(node, lastText);
           if (mark) {
             if (!touched(n.from, n.to)) hideLines(mark.from, mark.to);
             else {
@@ -9559,6 +10025,7 @@
 
         if (name === "Blockquote") {
           frameLevel(n.from, n.to, { kind: "quote" });
+          inkLevel(doc.lineAt(n.from).number, doc.lineAt(n.to).number, null);
           return true;
         }
 
@@ -9814,12 +10281,16 @@
           if (target && ends.length > 1 && ownAddress(text(ends[0].to, ends[1].from), target.url)) {
             decos.push(Decoration.mark({ class: "mdm-address" }).range(ends[0].to, ends[1].from));
           }
+          // `[words](address){style="color: red"}` is drawn in that colour
+          // and not in the link's blue, on the page as here (.mdm-link).
+          const ink = inkAfter(node, text);
+          if (ink) attributes.style = "--mdm-link-ink: " + carriedInk(ink);
           decos.push(
             Decoration.mark({
               // Open, it is text being written, and the pointer gives way to
               // the caret of the text (style.css).
               class: open ? "mdm-link mdm-link--open" : "mdm-link",
-              attributes: target ? attributes : undefined,
+              attributes: target || ink ? attributes : undefined,
             }).range(n.from, n.to)
           );
           if (!open) {
@@ -10027,12 +10498,12 @@
           if (classes.indexOf("underline") >= 0) cls += " mdm-underline";
           // Not `mdm-mark`, which is the class of a syntax mark.
           if (classes.indexOf("mark") >= 0) cls += " mdm-highlight";
-          decos.push(
-            Decoration.mark({
-              class: cls,
-              attributes: attr ? { title: text(attr.from, attr.to) } : undefined,
-            }).range(n.from, n.to)
-          );
+          // The colour its style writes (attributeInk), on the span itself,
+          // which what is inside it inherits as it does on the page.
+          const attributes = attr ? { title: text(attr.from, attr.to) } : undefined;
+          const ink = attr ? attributeInk(attributes.title) : null;
+          if (ink && ink !== INHERIT_INK) attributes.style = "color: " + ink;
+          decos.push(Decoration.mark({ class: cls, attributes: attributes }).range(n.from, n.to));
           if (!touched(n.from, n.to)) {
             node.getChildren("LinkMark").forEach(function (m) {
               hide(m.from, m.to);
@@ -10202,7 +10673,15 @@
         const marks = INLINE_MARKS[name];
         if (marks) {
           if (name === "InlineCode") {
-            decos.push(Decoration.mark({ class: "mdm-inline-code" }).range(n.from, n.to));
+            // `` `x`{style="color: red"} ``, in that colour (.mdm-inline-code);
+            // of a class, only a colour marked `!important` (classInks).
+            const ink = inkAfter(node, text, true);
+            decos.push(
+              Decoration.mark({
+                class: "mdm-inline-code",
+                attributes: ink ? { style: "--mdm-code-ink: " + carriedInk(ink) } : undefined,
+              }).range(n.from, n.to)
+            );
             if (touched(n.from, n.to)) {
               delim(node, "CodeMark");
             } else {
@@ -10271,8 +10750,12 @@
     // end of the replaced range), so the numbers of a block appear the moment
     // a caret opens it and go again when it closes. The rule that decides
     // what a block shows is the one above; the numbering only follows it.
+    inks.forEach(function (levels, n) {
+      const ink = inkAt(n);
+      if (ink && ink.color) lines.ink(n, ink.color, ink.own);
+    });
     frames.forEach(function (levels, n) {
-      const frame = frameOf(n);
+      const frame = frameAt(n, false);
       const line = doc.line(n);
       lines.mark(line.from, line.from, frame.cls);
       lines.style(n, frame.style);
@@ -10332,12 +10815,29 @@
       }
     }
 
-    // The list of works cited, where the page sets it (RefsWidget).
+    // The list of works cited, where the page sets it (RefsWidget), in the
+    // colour around it there: the #refs div's own, or that of the line the
+    // div opens on; with no div, the last section's, which Pandoc puts the
+    // list in.
+    const refsInk = function (at) {
+      if (at.div) {
+        const fence = at.div.getChild("CalloutMark");
+        const own = fence ? fenceInk(text(fence.from, fence.to)) : null;
+        if (own && own !== INHERIT_INK) return own;
+        const around = inkAt(doc.lineAt(at.div.from).number);
+        return around && around.color ? around.color : null;
+      }
+      let ink = null;
+      sectionInkIndex(state).sections.forEach(function (s) {
+        if (s.body[1] === doc.lines) ink = s.color;
+      });
+      return ink;
+    };
     if (citesNow.refs) {
       const at = refsPlace(doc, tree);
       if (!region || (at.pos >= region.from && at.pos <= region.to)) {
         decos.push(
-          Decoration.widget({ widget: new RefsWidget(citesNow.refs), block: true, side: at.side }).range(at.pos)
+          Decoration.widget({ widget: new RefsWidget(citesNow.refs, refsInk(at)), block: true, side: at.side }).range(at.pos)
         );
       }
     }
@@ -10358,7 +10858,7 @@
         const marks = n.node.getChildren("CalloutMark");
         if (!marks.length || !/\{[^}]*#refs(?![\w-])[^}]*\}/.test(doc.sliceString(marks[0].from, marks[0].to))) return;
         const closer = marks.length > 1 ? marks[marks.length - 1] : null;
-        place = closer ? { pos: doc.lineAt(closer.from).from, side: -1 } : { pos: n.to, side: 1 };
+        place = closer ? { pos: doc.lineAt(closer.from).from, side: -1, div: n.node } : { pos: n.to, side: 1, div: n.node };
         return false;
       },
     });
@@ -10409,6 +10909,8 @@
       tables: tableIndex(state).key,
       listings: listingIndex(state).key,
       sections: sectionIndex(state),
+      inks: sectionInkIndex(state).key,
+      classInks: classInks(state).key,
     });
     return set;
   }
@@ -10515,7 +11017,11 @@
       built.figures !== figureIndex(state).key ||
       built.tables !== tableIndex(state).key ||
       built.listings !== listingIndex(state).key ||
-      sectionsMoved(built.sections, sectionIndex(state), tr.changes)
+      sectionsMoved(built.sections, sectionIndex(state), tr.changes) ||
+      built.inks !== sectionInkIndex(state).key ||
+      // The colours classes are given, which the header or a `<style>` in
+      // another block writes (classInks).
+      built.classInks !== classInks(state).key
     ) {
       rebuilds.whole++;
       return remember(buildDecorations(state), state);

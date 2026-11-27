@@ -4246,3 +4246,439 @@ test("under a title with its number off the sections count from the second level
     await h.close();
   }
 });
+
+// ---------- Coloured text ----------
+//
+// `{style="color: ..."}` on a div, a heading, a span, a link and a code span
+// is drawn in its colour (option A, the owner, 2026-11-26), and follows what
+// is typed: a block drawn in a coloured div (a table, an equation, a score)
+// is drawn again in the new colour,
+// an open block's source keeps the colours of a card of source, and a value
+// that is no colour leaves everything as it is with no style at all. That
+// the editor colours what the page colours, part by part, is html.test.js
+// ("a colour a style writes is drawn in the editor as on the page").
+const INK_TYPED =
+  '::: {style="color: teal"}\nA line in the div.\n\n| a cell in it |\n|---|\n| x |\n\n$$\na = b\n$$\n\n```abc\nX:1\nK:C\nCDEF|\n```\n:::\n\n' +
+  'A [teal span words]{style="color: teal"}, a [teal link words](https://example.org){style="color: teal"}, ' +
+  "`teal code words`{style=\"color: teal\"}, a [plain link](https://example.org) and `plain code`.\n\n" +
+  '## A teal heading {style="color: teal"}\n\nUnder the heading.\n\nStill in the section.\n\n## The next heading\n\nAfter it.\n\n' +
+  '::: {#inner}\n### A purple heading in a div {style="color: purple"}\n\nPurple text in the div.\n:::\n\n' +
+  '$$\nc = d\n$$\n';
+
+async function inksNow(page) {
+  return page.evaluate(() => {
+    const root = document.querySelector("#app .cm-content");
+    const held = (needle) => {
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n; (n = walk.nextNode()); ) if (n.data.indexOf(needle) >= 0) return n.parentElement;
+      return null;
+    };
+    const ink = (el) => (el ? getComputedStyle(el).color : "missing");
+    return {
+      ink: getComputedStyle(root).color,
+      line: ink(held("A line in the div")),
+      cell: ink(held("a cell in it")),
+      maths: ink(root.querySelector(".mdm-math--block .katex")),
+      score: (() => {
+        const note = root.querySelector("svg .abcjs-note");
+        return note ? getComputedStyle(note).fill : "missing";
+      })(),
+      span: ink(held("teal span words")),
+      link: ink(held("teal link words")),
+      code: ink(held("teal code words")),
+      plainLink: ink(held("plain link")),
+      plainCode: ink(held("plain code")),
+      heading: ink(held("A teal heading")),
+      under: ink(held("Under the")),
+      still: ink(held("Still in the section")),
+      next: ink(held("The next heading")),
+      after: ink(held("After it")),
+    };
+  });
+}
+
+async function writeInk(page, from, to) {
+  await page.evaluate(
+    (from, to) => {
+      const view = window.__mdm.view;
+      const doc = view.state.doc.toString();
+      const changes = [];
+      for (let at = doc.indexOf(from); at >= 0; at = doc.indexOf(from, at + from.length)) {
+        changes.push({ from: at, to: at + from.length, insert: to });
+      }
+      view.dispatch({ changes });
+    },
+    from,
+    to
+  );
+}
+
+test("a colour a style writes is drawn as it is typed, on the lines of a div and the blocks drawn in it, a heading's section as it is typed into, recoloured or cut short, a span, a link and a code span, and a value that is no colour draws none", { skip }, async () => {
+  const TEAL = "rgb(0, 128, 128)";
+  const RED = "rgb(200, 0, 0)";
+  const h = await open({ text: INK_TYPED, scores: 1, height: 1800 });
+  try {
+    await reading(h.page);
+    let now = await inksNow(h.page);
+    for (const what of ["line", "cell", "maths", "score", "span", "link", "code", "heading", "under", "still"]) {
+      assert.equal(now[what], TEAL, what + " " + JSON.stringify(now));
+    }
+    assert.equal(now.next, now.ink);
+    assert.equal(now.after, now.ink);
+    assert.notEqual(now.plainLink, TEAL);
+    // Typed over, every one of them takes the new colour, the table drawn
+    // again in it, and the equation and the score kept as drawn, the colour
+    // taken where they stand: neither typeset nor engraved again, and a
+    // score that sounds would go on sounding.
+    await h.page.evaluate(() => {
+      document.querySelector("#app .cm-content .mdm-score svg").__inkKept = 1;
+      document.querySelector("#app .cm-content .mdm-math--block .katex").__inkKept = 1;
+    });
+    await writeInk(h.page, "color: teal", "color: rgb(200, 0, 0)");
+    await reading(h.page);
+    now = await inksNow(h.page);
+    for (const what of ["line", "cell", "maths", "score", "span", "link", "code", "heading", "under", "still"]) {
+      assert.equal(now[what], RED, what + " " + JSON.stringify(now));
+    }
+    assert.deepEqual(
+      await h.page.evaluate(() => [
+        document.querySelector("#app .cm-content .mdm-score svg").__inkKept,
+        document.querySelector("#app .cm-content .mdm-math--block .katex").__inkKept,
+      ]),
+      [1, 1],
+      "the score or the equation was drawn again for a colour"
+    );
+    assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+    // With the caret in the div its code is on screen and its lines keep
+    // the colour; an open table's source is a card of source in a card's
+    // colours, as code in a coloured div is on the page.
+    await setSelection(h.page, await h.page.evaluate(() => window.__mdm.view.state.doc.toString().indexOf("| x |") + 2));
+    await new Promise((r) => setTimeout(r, 300));
+    const open_ = await h.page.evaluate(() => {
+      const lines = Array.from(document.querySelectorAll("#app .cm-content > .cm-line"));
+      const line = (t) => lines.find((l) => l.textContent.indexOf(t) >= 0);
+      return {
+        line: getComputedStyle(line("A line in the div")).color,
+        fence: !!line("::: {style"),
+        source: getComputedStyle(line("| x |")).color,
+      };
+    });
+    assert.equal(open_.fence, true, "the div's code is not on screen with the caret in it");
+    assert.equal(open_.line, RED);
+    assert.notEqual(open_.source, RED);
+    // A value that is no colour: as though no style were written.
+    await reading(h.page);
+    await writeInk(h.page, "color: rgb(200, 0, 0)", "color: notacolour");
+    await reading(h.page);
+    now = await inksNow(h.page);
+    for (const what of ["line", "cell", "maths", "score", "span", "heading", "under", "still"]) {
+      assert.equal(now[what], now.ink, what + " " + JSON.stringify(now));
+    }
+    assert.equal(now.link, now.plainLink);
+    assert.equal(now.code, now.plainCode);
+    assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+    // A heading's section runs over blocks the editor rebuilds one by one:
+    // typed into, a paragraph of it keeps the colour; the heading's colour
+    // typed over alone recolours the whole section; and a paragraph made a
+    // heading of its level ends it there. Each time the drawing is what a
+    // drawing of the whole document gives (checkDecorations).
+    await writeInk(h.page, "color: notacolour", "color: teal");
+    await reading(h.page);
+    const typeAt = async (needle, insert) => {
+      await h.page.evaluate(
+        (needle, insert) => {
+          const at = window.__mdm.view.state.doc.toString().indexOf(needle);
+          window.__mdm.view.dispatch({ changes: { from: at, insert } });
+        },
+        needle,
+        insert
+      );
+      await reading(h.page);
+    };
+    await typeAt("heading.", "teal ");
+    now = await inksNow(h.page);
+    assert.equal(now.under, TEAL, JSON.stringify(now));
+    assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+    await h.page.evaluate(() => {
+      const doc = window.__mdm.view.state.doc.toString();
+      const at = doc.indexOf("color: teal", doc.indexOf("## A teal heading {")) + "color: ".length;
+      window.__mdm.view.dispatch({ changes: { from: at, to: at + 4, insert: "olive" } });
+    });
+    await reading(h.page);
+    now = await inksNow(h.page);
+    assert.equal(now.heading, "rgb(128, 128, 0)", JSON.stringify(now));
+    assert.equal(now.under, "rgb(128, 128, 0)", JSON.stringify(now));
+    assert.equal(now.still, "rgb(128, 128, 0)", JSON.stringify(now));
+    assert.equal(now.line, TEAL);
+    assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+    await typeAt("Under the", "## ");
+    now = await inksNow(h.page);
+    assert.equal(now.heading, "rgb(128, 128, 0)", JSON.stringify(now));
+    assert.equal(now.still, now.ink, JSON.stringify(now));
+    assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+    // A heading's section in a div ends with the div's text: with the caret
+    // in it, the closing fence is drawn as the opening one, and not in the
+    // colour, as a coloured div's own fences are not.
+    await setSelection(h.page, await h.page.evaluate(() => window.__mdm.view.state.doc.toString().indexOf("Purple text in the div") + 3));
+    await new Promise((r) => setTimeout(r, 300));
+    const fences = await h.page.evaluate(() => {
+      const lines = Array.from(document.querySelectorAll("#app .cm-content > .cm-line"));
+      const at = lines.findIndex((l) => l.textContent.indexOf("Purple text in the div") >= 0);
+      const closer = lines.slice(at).find((l) => /^:::\s*$/.test(l.textContent));
+      const opener = lines.find((l) => l.textContent.indexOf("::: {#inner}") >= 0);
+      return {
+        text: getComputedStyle(lines[at]).color,
+        opener: opener ? getComputedStyle(opener).color : "missing",
+        closer: closer ? getComputedStyle(closer).color : "missing",
+      };
+    });
+    assert.equal(fences.text, "rgb(128, 0, 128)", JSON.stringify(fences));
+    assert.notEqual(fences.opener, "missing", JSON.stringify(fences));
+    assert.equal(fences.closer, fences.opener, JSON.stringify(fences));
+    // An equation taken into a quote is drawn again, inside the quote's frame,
+    // where the colour alone is taken where the drawing stands.
+    await reading(h.page);
+    await h.page.evaluate(() => {
+      const view = window.__mdm.view;
+      const at = view.state.doc.toString().lastIndexOf("$$\nc = d\n$$");
+      const first = view.state.doc.lineAt(at).number;
+      view.dispatch({ changes: [0, 1, 2].map((k) => ({ from: view.state.doc.line(first + k).from, insert: "> " })) });
+    });
+    await reading(h.page);
+    assert.equal(
+      await h.page.evaluate(() =>
+        Array.from(document.querySelectorAll("#app .cm-content > .mdm-block-framed.mdm-quote > .mdm-math--block")).some((m) => /c\s*=\s*d/.test(m.textContent))
+      ),
+      true,
+      "the equation is not in the quote's frame"
+    );
+    assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+// A class's colour comes from a rule written somewhere else than the block
+// it colours, the header's `<style>` or one in the body, so typing over the
+// rule draws again every block a class colours: a div's lines and what is
+// drawn in it (a table, an equation, a score, which keep their drawing and
+// take the colour where they stand), a span, a link, a heading's section,
+// inline code reached by an important rule only, and a span in a table's
+// cell, whose table is drawn again for it. A `<style>` typed at the end of
+// the body colours a div above it, and a header the host sends with other
+// rules, the header kept out of the text, recolours as one typed does. That
+// the editor colours what the page colours is html.test.js ("a colour a
+// class is given in the document's own CSS is drawn in the editor as on the
+// page").
+const CLASS_TYPED =
+  "---\ntitle: \"A [teal title words]{.ink}\"\ninclude-in-header:\n  text: |\n    <style>.ink { color: teal; } .loud { color: teal !important; }</style>\n---\n\n" +
+  "::: late\nA div a later style colours.\n:::\n\n" +
+  "::: ink\nA line in the div.\n\n| a cell in it |\n|---|\n| x |\n\n$$\na = b\n$$\n\n```abc\nX:1\nK:C\nCDEF|\n```\n:::\n\n" +
+  "A [teal span words]{.ink}, a [teal link words](https://example.org){.ink}, `teal code words`{.loud}, " +
+  "`plain code`{.ink} and a [plain link](https://example.org).\n\n" +
+  "| [a classed cell span]{.ink} |\n|---|\n| y |\n\n" +
+  "## A teal heading {.ink}\n\nUnder the heading.\n\n## The next heading\n\nAfter it.\n";
+
+async function classInksNow(page) {
+  return page.evaluate(() => {
+    const root = document.querySelector("#app .cm-content");
+    const held = (needle) => {
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n; (n = walk.nextNode()); ) if (n.data.indexOf(needle) >= 0) return n.parentElement;
+      return null;
+    };
+    const ink = (el) => (el ? getComputedStyle(el).color : "missing");
+    const note = root.querySelector("svg .abcjs-note");
+    return {
+      ink: getComputedStyle(root).color,
+      // The title's span, and not the words in the header's source.
+      title: ink(root.querySelector(".mdm-title-block .mdm-title span")),
+      late: ink(held("A div a later style")),
+      line: ink(held("A line in the div")),
+      cell: ink(held("a cell in it")),
+      maths: ink(root.querySelector(".mdm-math--block .katex")),
+      score: note ? getComputedStyle(note).fill : "missing",
+      span: ink(held("teal span words")),
+      link: ink(held("teal link words")),
+      code: ink(held("teal code words")),
+      plainCode: ink(held("plain code")),
+      cellSpan: ink(held("a classed cell span")),
+      heading: ink(held("A teal heading")),
+      under: ink(held("Under the heading")),
+      next: ink(held("The next heading")),
+    };
+  });
+}
+
+test("a colour a class is given is drawn again as its rule is typed over in the header or in a style of the body, and as the host sends a header kept out of the text, on every block the class colours, a table's cell among them", { skip }, async () => {
+  const TEAL = "rgb(0, 128, 128)";
+  const RED = "rgb(200, 0, 0)";
+  const COLOURED = ["title", "line", "cell", "maths", "score", "span", "link", "code", "cellSpan", "heading", "under"];
+  const swapAll = (page, from, to) =>
+    page.evaluate(
+      (from, to) => {
+        const view = window.__mdm.view;
+        const doc = view.state.doc.toString();
+        const changes = [];
+        for (let at = doc.indexOf(from); at >= 0; at = doc.indexOf(from, at + from.length)) {
+          changes.push({ from: at, to: at + from.length, insert: to });
+        }
+        view.dispatch({ changes });
+      },
+      from,
+      to
+    );
+  let h = await open({ text: CLASS_TYPED, scores: 1, height: 1800 });
+  try {
+    await reading(h.page);
+    let now = await classInksNow(h.page);
+    for (const what of COLOURED) assert.equal(now[what], TEAL, what + " " + JSON.stringify(now));
+    assert.equal(now.late, now.ink);
+    assert.equal(now.next, now.ink);
+    assert.notEqual(now.plainCode, TEAL, "a class not marked important reached inline code");
+    await h.page.evaluate(() => {
+      document.querySelector("#app .cm-content .mdm-score svg").__inkKept = 1;
+      document.querySelector("#app .cm-content .mdm-math--block .katex").__inkKept = 1;
+    });
+    // The rules typed over in the header: every block they colour is drawn
+    // in the new colour, the score and the equation neither engraved nor
+    // typeset again.
+    await swapAll(h.page, "color: teal", "color: rgb(200, 0, 0)");
+    await reading(h.page);
+    now = await classInksNow(h.page);
+    for (const what of COLOURED) assert.equal(now[what], RED, what + " " + JSON.stringify(now));
+    assert.deepEqual(
+      await h.page.evaluate(() => [
+        document.querySelector("#app .cm-content .mdm-score svg").__inkKept,
+        document.querySelector("#app .cm-content .mdm-math--block .katex").__inkKept,
+      ]),
+      [1, 1],
+      "the score or the equation was drawn again for a colour"
+    );
+    assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+    // A rule named for another class colours nothing it used to.
+    await swapAll(h.page, ".ink {", ".gone {");
+    await reading(h.page);
+    now = await classInksNow(h.page);
+    for (const what of ["title", "line", "cell", "maths", "score", "span", "cellSpan", "heading", "under"]) {
+      assert.equal(now[what], now.ink, what + " " + JSON.stringify(now));
+    }
+    assert.equal(now.code, RED, "the important rule went with the other");
+    assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+    // A style typed at the end of the body colours a div at its head.
+    await h.page.evaluate(() => {
+      const view = window.__mdm.view;
+      view.dispatch({ changes: { from: view.state.doc.length, insert: "\n<style>.late { color: olive; }</style>\n" } });
+    });
+    await reading(h.page);
+    now = await classInksNow(h.page);
+    assert.equal(now.late, "rgb(128, 128, 0)", JSON.stringify(now));
+    assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+    // And typed over where it stands, on its own line: no line comes or
+    // goes and no section changes colour, and the div is drawn again all
+    // the same.
+    await swapAll(h.page, "color: olive", "color: maroon");
+    await reading(h.page);
+    now = await classInksNow(h.page);
+    assert.equal(now.late, "rgb(128, 0, 0)", JSON.stringify(now));
+    assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+  // The header kept out of the text: what the host sends is what is read,
+  // and another header from it draws the classes again.
+  const { frontMatter } = require("../vscode-mdm/transforms.js");
+  h = await open({ text: CLASS_TYPED, scores: 1, height: 1800, withFrontMatter: false, frontMatter: frontMatter(CLASS_TYPED) });
+  try {
+    await reading(h.page);
+    let now = await classInksNow(h.page);
+    for (const what of COLOURED) assert.equal(now[what], TEAL, what + " " + JSON.stringify(now));
+    const redder = CLASS_TYPED.replace(/color: teal/g, "color: rgb(200, 0, 0)");
+    await update(h.page, redder, false, 1, frontMatter(redder));
+    await reading(h.page);
+    now = await classInksNow(h.page);
+    for (const what of COLOURED) assert.equal(now[what], RED, what + " " + JSON.stringify(now));
+    assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+// A citation takes the colour around it on the page, its link part in the
+// link's blue, and the list of works cited the colour of where Pandoc puts
+// it: the `::: {#refs}` div's own, or the last section's (measured on the
+// export, `tests/tmp/ink-color/cite/`: teal in a teal div and a teal span,
+// the quote's grey in a quote, the entries purple and red).
+const INK_CITES =
+  "In plain prose @knuth1984 says.\n\n::: {style=\"color: teal\"}\nIn a teal div @knuth1984 says.\n:::\n\n" +
+  "> In a quote @knuth1984 says.\n\nIn a [teal span with @knuth1984 in it]{style=\"color: teal\"}.\n\n" +
+  "## Last section {style=\"color: purple\"}\n\nText in the last section.\n";
+const INK_CITE_HTML = function (count) {
+  let html = "";
+  for (let i = 0; i < count; i++) {
+    html += '<p><span id="mdmcite-' + i + '"><span class="citation" data-cites="knuth1984">Knuth (' +
+      '<a href="#ref-knuth1984" role="doc-biblioref">1984</a>)</span></span></p>\n';
+  }
+  return html + '<div id="refs" class="references csl-bib-body hanging-indent" role="list">\n' +
+    '<div id="ref-knuth1984" class="csl-entry" role="listitem">\nKnuth, Donald E. 1984. <em>The TeXbook</em>. Addison-Wesley.\n</div>\n</div>\n';
+};
+
+async function citedInks(page) {
+  await new Promise((r) => setTimeout(r, 200));
+  return page.evaluate(() => {
+    const lines = Array.from(document.querySelectorAll("#app .cm-content > .cm-line"));
+    const cited = (start) => {
+      const line = lines.find((l) => l.textContent.indexOf(start) >= 0);
+      const c = line && line.querySelector(".mdm-cited");
+      const link = c && c.querySelector(".mdm-cite-link");
+      return c ? getComputedStyle(c).color + " / " + (link ? getComputedStyle(link).color : "-") : "missing";
+    };
+    const entry = document.querySelector("#app .mdm-refs .csl-entry");
+    return {
+      ink: getComputedStyle(document.querySelector("#app .cm-content")).color,
+      plain: cited("In plain prose"),
+      div: cited("In a teal div"),
+      quote: cited("In a quote"),
+      span: cited("In a teal span"),
+      quoteLine: (() => {
+        const line = lines.find((l) => l.textContent.indexOf("In a quote") >= 0);
+        return line ? getComputedStyle(line).color : "missing";
+      })(),
+      entry: entry ? getComputedStyle(entry).color : "missing",
+    };
+  });
+}
+
+test("a citation is in the colour a style writes around it, its link part in the link's blue, and the works cited in the colour of the div or the section the page sets them in", { skip }, async () => {
+  const BLUE = "rgb(9, 105, 218)";
+  const h = await open({ text: INK_CITES, scores: 0, height: 1200 });
+  try {
+    const asked = await citesAsked(h.page);
+    await answerCites(h.page, { seq: asked.seq, state: "ok", html: INK_CITE_HTML(4), missing: [] });
+    await reading(h.page);
+    const now = await citedInks(h.page);
+    assert.equal(now.plain, now.ink + " / " + BLUE, JSON.stringify(now));
+    assert.equal(now.div, "rgb(0, 128, 128) / " + BLUE, JSON.stringify(now));
+    assert.equal(now.span, "rgb(0, 128, 128) / " + BLUE, JSON.stringify(now));
+    assert.equal(now.quote, now.quoteLine + " / " + BLUE, JSON.stringify(now));
+    assert.notEqual(now.quoteLine, now.ink);
+    assert.equal(now.entry, "rgb(128, 0, 128)", JSON.stringify(now));
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+  const text = "In plain prose @knuth1984 says.\n\n::: {#refs style=\"color: red\"}\n:::\n\nAfter the list.\n";
+  const h2 = await open({ text, scores: 0, height: 1200 });
+  try {
+    const asked = await citesAsked(h2.page);
+    await answerCites(h2.page, { seq: asked.seq, state: "ok", html: INK_CITE_HTML(1), missing: [] });
+    await reading(h2.page);
+    assert.equal((await citedInks(h2.page)).entry, "rgb(255, 0, 0)");
+    assert.deepEqual(h2.errors, []);
+  } finally {
+    await h2.close();
+  }
+});
