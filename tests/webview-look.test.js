@@ -2515,8 +2515,10 @@ const PROSE_KEYS = ["A paragraph ", "A list item ", "A quotation "];
 test("the prose is justified to both edges, and the Justified text row sets it ragged on the same breaks", { skip }, async () => {
   const h = await open({ text: JUSTIFY_DOC, scores: 0, height: 900 });
   await h.page.setViewport({ width: 600, height: 900 });
-  // The table's source, which is only there with a caret in the table.
-  await setSelection(h.page, JUSTIFY_DOC.indexOf("| one"));
+  // The table's source, which is only there with a caret in the table, and
+  // the comment, out of sight while you read since 2026-11-26 (it draws
+  // nothing on the page), shown by a caret of its own.
+  await setSelection(h.page, [{ anchor: JUSTIFY_DOC.indexOf("| one") }, { anchor: JUSTIFY_DOC.indexOf("<!-- A comment") + 5 }]);
   await sleep(300);
 
   const btn = '#app button[data-type="mdm-text-align"]';
@@ -2579,7 +2581,10 @@ test("the prose is justified to both edges, and the Justified text row sets it r
     const box = view.contentDOM.getBoundingClientRect();
     return view.posAtCoords({ x: box.left + box.width * 0.75, y: (head.top + head.bottom) / 2 });
   });
-  await setSelection(h.page, at);
+  // With a second caret in the comment, which keeps it in sight for the
+  // ragged rows read below (it is out of sight while no caret is in it,
+  // 2026-11-26).
+  await setSelection(h.page, [{ anchor: at }, { anchor: JUSTIFY_DOC.indexOf("<!-- A comment") + 5 }]);
   await sleep(300);
   const caret = () =>
     h.page.evaluate((pos) => {
@@ -5711,6 +5716,9 @@ test("an open link sets its marks in grey and its address in the code face and t
       posOf(h.page, "its alt", 2),
       posOf(h.page, "[^1]", 2),
       posOf(h.page, "The note", 2),
+      // The definition draws nothing on the page and is out of sight while
+      // you read (2026-11-26): a caret in it shows it, small and faint.
+      posOf(h.page, "example.com/ref", 2),
     ]);
     for (const at of carets) assert.ok(at > 0, "the fixture lost a place to put a caret in");
     await setSelection(h.page, carets.map((at) => ({ anchor: at })));

@@ -278,12 +278,14 @@ const CASES = [
   },
   {
     id: "K05",
-    name: "reference links show their label alone and the definition is not prose",
+    // The page prints no definition, and the editor no longer draws it small
+    // and faint while you read: it is code that draws nothing, out of sight
+    // with dots in the margin (the owner, 2026-11-26).
+    name: "reference links show their label alone and the definition is out of sight",
     text: "[full][ref] and [Ref][] and [Ref]\n\n[ref]: https://example.com/ref \"The reference title\"\n",
     rows: [
       [1, "", "full and Ref and Ref"],
       [2, "mdm-blank", ""],
-      [3, "mdm-linkref-line", "[ref]: https://example.com/ref \"The reference title\""],
       [4, "mdm-blank", ""],
     ],
     // Each of the three resolves to the definition: the tooltip is its
@@ -353,10 +355,10 @@ const CASES = [
     id: "K13",
     name: "a reference with no definition is text, brackets and all, beside one that has it",
     text: "[nope][missing] and [real] and ![lone] here.\n\n[real]: https://example.com/real\n",
+    // The definition is out of sight, as the page leaves it out (HC06).
     rows: [
       [1, "", "[nope][missing] and real and ![lone] here."],
       [2, "mdm-blank", ""],
-      [3, "mdm-linkref-line", "[real]: https://example.com/real"],
       [4, "mdm-blank", ""],
     ],
     dom: linkTips,
@@ -417,7 +419,7 @@ const CASES = [
       [2, "mdm-blank", ""],
       [3, "", "And ⟦img:inline⟧ too."],
       [4, "mdm-blank", ""],
-      [5, "mdm-linkref-line", "[pic]: <" + PNG + ">"],
+      // The definition is out of sight, as the page leaves it out (HC06).
       [6, "mdm-blank", ""],
     ],
     // The pictures are the definition's, with the angle brackets off it.
@@ -494,31 +496,21 @@ const CASES = [
     id: "RT01",
     // The page leaves raw TeX out, and so does the PDF printed from it, which
     // is the default since 2026-10-02 (mdm.pdfEngine): only LaTeX sets it.
-    name: "raw TeX is drawn as the source it is, inline and as a block, and the tooltip says only a PDF typeset with LaTeX sets it (G013)",
+    // So while you read it is out of sight, with the spaces the page drops
+    // beside it: TeX takes the ones after a control word, which is why
+    // `C:\Users\bach too` reads `C:too` on the page (Quarto 1.11.9,
+    // measured). Drawn as the source it is, with the tooltip, under the caret
+    // (webview-hidden-code.test.js).
+    name: "raw TeX is out of sight while you read, inline and as a block, as the page leaves it out (G013)",
     text: "A \\textbf{bold} word and \\alpha here, C:\\Users\\bach too.\n\n\\begin{center}\nx\n\\end{center}\n",
     rows: [
-      [1, "", "A \\textbf{bold} word and \\alpha here, C:\\Users\\bach too."],
+      [1, "", "A word and here, C:too."],
       [2, "mdm-blank", ""],
-      [3, "mdm-rawtex-line", "\\begin{center}"],
-      [4, "mdm-rawtex-line", "x"],
-      [5, "mdm-rawtex-line", "\\end{center}"],
       [6, "mdm-blank", ""],
     ],
-    dom: (page) =>
-      page.evaluate(() =>
-        Array.from(document.querySelectorAll("#app .mdm-rawtex"))
-          .filter((e) => !e.parentElement.closest(".mdm-rawtex"))
-          .map((e) => e.textContent + "|" + e.title)
-      ),
-    domExpected: [
-      "\\textbf{bold}|Raw TeX: set only in a PDF typeset with LaTeX",
-      "\\alpha|Raw TeX: set only in a PDF typeset with LaTeX",
-      "\\Users|Raw TeX: set only in a PDF typeset with LaTeX",
-      "\\bach|Raw TeX: set only in a PDF typeset with LaTeX",
-      "\\begin{center}|Raw TeX: set only in a PDF typeset with LaTeX",
-      "x|Raw TeX: set only in a PDF typeset with LaTeX",
-      "\\end{center}|Raw TeX: set only in a PDF typeset with LaTeX",
-    ],
+    // `\Users\bach` is one piece, two side by side going together.
+    dom: (page) => quietPlaces(page),
+    domExpected: ["inline", "inline", "inline", "seam"],
   },
   {
     id: "AT01",
@@ -681,7 +673,8 @@ const CASES = [
     rows: [
       [1, "", "escaped \"quote\" and 'single' and ---"],
       [2, "mdm-blank", ""],
-      [3, "", "<span class=\"x\">\u201cin tag\u201d</span> and <!-- \"c\" --> and \"ent\""],
+      // The comment is out of sight, with the space the page drops (HC05).
+      [3, "", "<span class=\"x\">\u201cin tag\u201d</span> and and \"ent\""],
       [4, "mdm-blank", ""],
       // The quote in the title is no closer for the one in the text: a title is not prose.
       [5, "", "the \u201990s \u201ctext\u201d and http://x--y.z"],
@@ -724,7 +717,11 @@ const CASES = [
   },
   {
     id: "HB01",
-    name: "an element, a comment and a processing instruction are raw HTML, drawn as the source they are (G048)",
+    // An element is drawn as the source it is; a comment and a processing
+    // instruction draw nothing on the page, and are out of sight while you
+    // read, each with its own dots, the blank lines round them kept as rows
+    // (the owner, 2026-11-26 and 2026-11-27).
+    name: "an element is raw HTML, drawn as the source it is, and a comment and a processing instruction are out of sight (G048)",
     text:
       "<div class=\"x\">\n<p>raw \"kept\"</p>\n</div>\n\n<!-- a comment\nover \"two\" lines -->\n\n" +
       "<?php echo \"pi\"; ?>\n\nProse \"after\".\n",
@@ -733,14 +730,13 @@ const CASES = [
       [2, "mdm-html-line", "<p>raw \"kept\"</p>"],
       [3, "mdm-html-line", "</div>"],
       [4, "mdm-blank", ""],
-      [5, "mdm-html-line", "<!-- a comment"],
-      [6, "mdm-html-line", "over \"two\" lines -->"],
       [7, "mdm-blank", ""],
-      [8, "mdm-html-line", "<?php echo \"pi\"; ?>"],
       [9, "mdm-blank", ""],
       [10, "", "Prose \u201cafter\u201d."],
       [11, "mdm-blank", ""],
     ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["seam", "seam"],
   },
   {
     id: "NB01",
@@ -1270,7 +1266,8 @@ const CASES = [
     rows: [
       [1, "mdm-table", "entityhtmlescapereference© 1741linetwo*literal*the reference"],
       [4, "mdm-blank", ""],
-      [5, "mdm-linkref-line", '[ref]: https://example.com/ref "The reference title"'],
+      // The definition at the foot is out of sight with the blank line
+      // before it, as the page leaves it out (HC06).
       [6, "mdm-blank", ""],
     ],
     // What Pandoc gives for this row, read from `pandoc -f
@@ -1542,7 +1539,422 @@ const CASES = [
     dom: async (page) => page.evaluate(() => document.querySelectorAll("#app .cm-line.mdm-co-fence, #app .cm-line.mdm-co-line").length),
     domExpected: 0,
   },
+
+  // ---- Code that draws nothing (2026-11-26) ----
+  //
+  // What the page leaves out altogether is out of sight while you read, and
+  // three brass dots in the right margin say it is there (the owner, K1 of
+  // design/design-hidden-code.html with his changes). Every row here is the
+  // row the page has, measured on Quarto 1.11.9 (tests/tmp/hidden-code/),
+  // but for the blank lines: a piece between two blocks leaves the gap two
+  // paragraphs leave, one blank row, and one at the head or the foot of a
+  // container leaves nothing, where the editor takes out the piece's own
+  // lines and nothing more, and keeps every blank line written round it as
+  // a row with its number, as it keeps every blank line written anywhere
+  // (the owner, 2026-11-27, of `a`, a blank line, a page break, a blank
+  // line, `b`: "debe verse como 1 a, 2, 4, 5 b"; CTP9). So the text under a
+  // piece set off by a blank line each side stands a row lower than on the
+  // page. An empty div with a blank line inside is room for its text
+  // (HC15). A page break in the middle of a
+  // paragraph splits it with a paragraph's gap, a line with no number and
+  // its text out of sight, kept as a line so that it keeps its frame. The
+  // numbers jump over what is out of sight (his word: from 2 to 6). The
+  // dots are read by where they stand (quietPlaces): on the seam the code
+  // leaves, between the row over it and the row under it (his, 2026-11-27:
+  // "el icono debería aparecer en el medio entre la línea 2 y la 4"), in a
+  // paragraph's gap, beside a row with code inside it.
+  {
+    id: "HC01",
+    name: "an empty div between two paragraphs is out of sight, the blank lines round it kept as rows and the dots beside it",
+    text: "Text on line 1\n\n::: {.text-center}\n:::\n\nText on line 6\n",
+    rows: [
+      [1, "", "Text on line 1"],
+      [2, "mdm-blank", ""],
+      [5, "mdm-blank", ""],
+      [6, "", "Text on line 6"],
+      [7, "mdm-blank", ""],
+    ],
+    dom: (page) =>
+      page.evaluate(() =>
+        Array.from(document.querySelectorAll("#app .mdm-quiet__dots")).map((d) => d.getAttribute("aria-label") + "|" + d.getAttribute("role"))
+      ),
+    domExpected: ["Show code|button"],
+  },
+  {
+    id: "HC02",
+    name: "a page break is out of sight: between paragraphs, in the middle of one as a paragraph's gap, and at its head as nothing",
+    text: "One.\n\n{{< pagebreak >}}\n\nTwo,\nits second row\n{{<pagebreak>}}\nand its third.\n\n{{< pagebreak >}}\nThree.\n",
+    rows: [
+      [1, "", "One."],
+      [2, "mdm-blank", ""],
+      [4, "mdm-blank", ""],
+      [5, "", "Two,"],
+      [6, "", "its second row"],
+      [null, "mdm-quiet-gap", ""],
+      [8, "", "and its third."],
+      [9, "mdm-blank", ""],
+      [11, "", "Three."],
+      [12, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["seam", "gap", "seam"],
+  },
+  {
+    id: "HC03",
+    name: "a comment, a processing instruction, a definition, raw TeX alone and in a block and a raw block for LaTeX are out of sight",
+    text:
+      "A.\n\n<!-- a comment\nover two lines -->\n\nB.\n\n<?php echo 1; ?>\n\nC.\n\n[ref]: https://example.org\n\nD.\n\n" +
+      "\\newpage\n\nE.\n\n\\begin{center}\nx\n\\end{center}\n\nF.\n\n```{=latex}\n\\vspace{1cm}\n```\n\nG.\n",
+    rows: [
+      [1, "", "A."],
+      [2, "mdm-blank", ""],
+      [5, "mdm-blank", ""],
+      [6, "", "B."],
+      [7, "mdm-blank", ""],
+      [9, "mdm-blank", ""],
+      [10, "", "C."],
+      [11, "mdm-blank", ""],
+      [13, "mdm-blank", ""],
+      [14, "", "D."],
+      [15, "mdm-blank", ""],
+      [17, "mdm-blank", ""],
+      [18, "", "E."],
+      [19, "mdm-blank", ""],
+      [23, "mdm-blank", ""],
+      [24, "", "F."],
+      [25, "mdm-blank", ""],
+      [29, "mdm-blank", ""],
+      [30, "", "G."],
+      [31, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["seam", "seam", "seam", "seam", "seam", "seam"],
+  },
+  {
+    id: "HC04",
+    // An item's own first line carries its marker, and the code on it stays:
+    // taking the line would take the bullet (Pending HCP2).
+    name: "code that draws nothing is out of sight inside a div, a quote and an item, but not on the line an item opens on",
+    text:
+      "::: {.text-center}\nCentered.\n\n<!-- in a div -->\n\nStill centered.\n:::\n\n> Quoted one.\n>\n> <!-- in a quote -->\n>\n> Quoted two.\n\n" +
+      "- Item\n\n  <!-- in an item -->\n\n  The item again.\n- <!-- on an item's own line -->\n  kept\n",
+    rows: [
+      [2, "mdm-div--center", "Centered."],
+      [3, "mdm-blank", ""],
+      [5, "mdm-blank mdm-div-mark", ""],
+      [6, "mdm-div--center", "Still centered."],
+      [8, "mdm-blank", ""],
+      [9, "mdm-quote", "Quoted one."],
+      [10, "mdm-blank mdm-quote", ""],
+      [12, "mdm-blank mdm-framed mdm-quote", ""],
+      [13, "mdm-quote", "Quoted two."],
+      [14, "mdm-blank", ""],
+      [15, "mdm-li", "\u2022 Item"],
+      [16, "mdm-blank mdm-li", ""],
+      [18, "mdm-blank mdm-framed mdm-li", ""],
+      [19, "mdm-li", "The item again."],
+      [20, "mdm-html-line mdm-li", "\u2022 <!-- on an item's own line -->"],
+      [21, "mdm-li", "kept"],
+      [22, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["seam", "seam", "seam"],
+  },
+  {
+    id: "HC05",
+    // The page's own line, read off it: `An word, and here, C:too.`.
+    name: "a comment, a processing instruction and raw TeX inside a line go with the spaces the page drops beside them",
+    text: "An <!-- inline --> word, <?pi?> and \\alpha here, C:\\Users\\bach too.\n",
+    rows: [
+      [1, "", "An word, and here, C:too."],
+      [2, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["inline", "inline", "inline", "inline"],
+  },
+  {
+    id: "HC06",
+    // The empty line the file ends on stays, so a click under the text
+    // puts the caret there and not into the definitions.
+    name: "code at the head or the foot of the document is out of sight, the blank lines beside it kept as rows, and the line the file ends on stays",
+    text: "<!-- at the head -->\n\nFirst.\n\nLast.\n\n[a]: https://a.org\n[b]: https://b.org\n",
+    rows: [
+      [2, "mdm-blank", ""],
+      [3, "", "First."],
+      [4, "mdm-blank", ""],
+      [5, "", "Last."],
+      [6, "mdm-blank", ""],
+      [9, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["seam", "seam"],
+  },
+  {
+    id: "HC07",
+    // An empty callout draws its box, a raw block for HTML draws its HTML,
+    // a comment with markup after it draws the markup, a note is printed at
+    // the foot of the page, `#refs` is where the list of works cited goes,
+    // and a comment never closed would take the rest of the page with it.
+    name: "what the page does draw stays as it is drawn, and has no dots",
+    text:
+      "::: {.callout-note}\n:::\n\n```{=html}\n<b>raw</b>\n```\n\n<!-- a comment --> <b>and markup</b>\n\n" +
+      "A note.[^1]\n\n[^1]: Its text.\n\n::: {#refs}\n:::\n\nLast.\n\n<!-- never closed\n",
+    rows: [
+      [1, "mdm-co--note mdm-co-fence mdm-co-first", "::: {.callout-note}"],
+      [2, "mdm-co--note mdm-co-fence mdm-co-last", ":::"],
+      [3, "mdm-blank", ""],
+      [5, "mdm-code-line", "<b>raw</b>"],
+      [7, "mdm-blank", ""],
+      [8, "mdm-html-line", "<!-- a comment --> <b>and markup</b>"],
+      [9, "mdm-blank", ""],
+      [10, "", "A note.1"],
+      [11, "mdm-blank", ""],
+      [12, "mdm-note-line", "1 Its text."],
+      [13, "mdm-blank", ""],
+      [16, "mdm-blank", ""],
+      [17, "", "Last."],
+      [18, "mdm-blank", ""],
+      [19, "mdm-html-line", "<!-- never closed"],
+      [20, "mdm-html-line", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: [],
+  },
+  {
+    id: "HC08",
+    // Measured: an empty div of a style draws its box, one of a theorem its
+    // "Theorem 1", one of a proof its "Proof.", a bare `.callout` a box and
+    // `.border` Bootstrap's line; a language, an id that numbers nothing and
+    // a side draw nothing. Only what is known to draw nothing goes; the rest
+    // is drawn as before, its code out of sight and its blank lines kept.
+    name: "an empty div whose attributes may draw is left as it is drawn, and one whose attributes draw nothing is out of sight",
+    text:
+      "A.\n\n::: {style=\"height: 3em\"}\n:::\n\nB.\n\n::: {#thm-a}\n:::\n\nC.\n\n::: {.proof}\n:::\n\nD.\n\n::: {.callout}\n:::\n\n" +
+      "E.\n\n::: {.border}\n:::\n\nF.\n\n::: {#intro lang=en .text-end}\n:::\n\nG.\n",
+    rows: [
+      [1, "", "A."],
+      [2, "mdm-blank", ""],
+      [5, "mdm-blank", ""],
+      [6, "", "B."],
+      [7, "mdm-blank", ""],
+      [10, "mdm-blank", ""],
+      [11, "", "C."],
+      [12, "mdm-blank", ""],
+      [15, "mdm-blank", ""],
+      [16, "", "D."],
+      [17, "mdm-blank", ""],
+      [20, "mdm-blank", ""],
+      [21, "", "E."],
+      [22, "mdm-blank", ""],
+      [25, "mdm-blank", ""],
+      [26, "", "F."],
+      [27, "mdm-blank", ""],
+      [30, "mdm-blank", ""],
+      [31, "", "G."],
+      [32, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["seam"],
+  },
+  {
+    id: "HC09",
+    // The page draws an empty quote as nothing, and an empty div inside a
+    // quote as nothing too.
+    name: "a quote of nothing but such code is out of sight, and so is an empty div inside a quote",
+    text: "Above.\n\n> <!-- a quote of nothing else -->\n\nMiddle.\n\n> Quoted.\n>\n> ::: {.text-center}\n> :::\n\nAfter.\n",
+    rows: [
+      [1, "", "Above."],
+      [2, "mdm-blank", ""],
+      [4, "mdm-blank", ""],
+      [5, "", "Middle."],
+      [6, "mdm-blank", ""],
+      [7, "mdm-quote", "Quoted."],
+      [8, "mdm-blank mdm-framed mdm-quote", ""],
+      [11, "mdm-blank", ""],
+      [12, "", "After."],
+      [13, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["seam", "seam"],
+  },
+  {
+    id: "HC10",
+    // A blank line at the foot of an item makes the list loose, and the page
+    // sets a paragraph's gap between the items; an item of a tight list sets
+    // its text bare, and a page break in it leaves no gap (measured).
+    name: "code at the foot of an item keeps the gap of a loose list, and a page break in an item of a tight one leaves none",
+    text: "Para.\n\n- Two\n\n  [r]: https://x.org\n- Three\n\nTight:\n\n- Text of the item\n  {{< pagebreak >}}\n  more of it\n- Next item\n",
+    rows: [
+      [1, "", "Para."],
+      [2, "mdm-blank", ""],
+      [3, "mdm-li", "• Two"],
+      [4, "mdm-blank mdm-li", ""],
+      [6, "mdm-li", "• Three"],
+      [7, "mdm-blank", ""],
+      [8, "", "Tight:"],
+      [9, "mdm-blank", ""],
+      [10, "mdm-li", "• Text of the item"],
+      [12, "mdm-li", "more of it"],
+      [13, "mdm-li", "• Next item"],
+      [14, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["seam", "seam"],
+  },
+  {
+    id: "HC11",
+    // The browser reads `<?` up to the first `>` as a comment: what follows
+    // is printed, and so the instruction is drawn as written.
+    name: "a processing instruction with a > inside or text after it is drawn, as the page prints part of it",
+    text: "A.\n\n<?php if ($a > 1) echo 2; ?>\n\nB.\n\n<?php echo 1; ?> trailing text\n\nC <?pi x > y ?> D.\n",
+    rows: [
+      [1, "", "A."],
+      [2, "mdm-blank", ""],
+      [3, "mdm-html-line", "<?php if ($a > 1) echo 2; ?>"],
+      [4, "mdm-blank", ""],
+      [5, "", "B."],
+      [6, "mdm-blank", ""],
+      [7, "mdm-html-line", "<?php echo 1; ?> trailing text"],
+      [8, "mdm-blank", ""],
+      [9, "", "C <?pi x > y ?> D."],
+      [10, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: [],
+  },
+  {
+    id: "HC12",
+    // One space between words where the page collapses the spaces round
+    // the code into one, whatever pieces stand together.
+    name: "pieces of code inside a line next to each other go together, and leave one space between words, at the end of a line none, in a quote and an item",
+    text: "a <!-- c --><?pi?> b\n\nText  <!-- c -->  more.\n\nTail of a row <!-- c -->\n\n> Quoted <!-- c --> line.\n\n- Item <!-- c --> line.\n",
+    rows: [
+      [1, "", "a b"],
+      [2, "mdm-blank", ""],
+      [3, "", "Text more."],
+      [4, "mdm-blank", ""],
+      [5, "", "Tail of a row"],
+      [6, "mdm-blank", ""],
+      [7, "mdm-quote", "Quoted line."],
+      [8, "mdm-blank", ""],
+      [9, "mdm-li", "• Item line."],
+      [10, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["inline", "inline", "inline", "inline", "inline"],
+  },
+  {
+    id: "HC13",
+    // The owner's own file, 2026-11-26: "el editor no debería ocultar todos
+    // los saltos de línea del 2 al 7". The page sets one gap for all of
+    // them (measured: `<p>a</p><div style="page-break-after: always;">`
+    // `</div><p>b</p>`, Quarto 1.11.9, the shortcode with no spaces read as
+    // with them); the editor a row for every blank line, the one under the
+    // page break too (the owner, 2026-11-27).
+    name: "a piece takes out its own line and no blank line, and every blank line stays a row",
+    text: "a\n\n\n\n\n\n\n{{<pagebreak>}}\n\nb\n",
+    rows: [
+      [1, "", "a"],
+      [2, "mdm-blank", ""],
+      [3, "mdm-blank", ""],
+      [4, "mdm-blank", ""],
+      [5, "mdm-blank", ""],
+      [6, "mdm-blank", ""],
+      [7, "mdm-blank", ""],
+      [9, "mdm-blank", ""],
+      [10, "", "b"],
+      [11, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["seam"],
+  },
+  {
+    id: "HC14",
+    // Each piece goes with its own lines alone: two pieces two blank lines
+    // apart are two stretches with the rows between, each with its dots; at
+    // the head the dots stand beside the row under what goes.
+    name: "pieces apart go each with their own dots, and the blank lines round them, at the head and the foot too, stay rows",
+    text: "<!-- head -->\n\n\nFirst.\n\n<!-- one -->\n\n\n<!-- two -->\n\nLast.\n\n\n[a]: https://a.org\n",
+    rows: [
+      [2, "mdm-blank", ""],
+      [3, "mdm-blank", ""],
+      [4, "", "First."],
+      [5, "mdm-blank", ""],
+      [7, "mdm-blank", ""],
+      [8, "mdm-blank", ""],
+      [10, "mdm-blank", ""],
+      [11, "", "Last."],
+      [12, "mdm-blank", ""],
+      [13, "mdm-blank", ""],
+      [15, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["seam", "seam", "seam", "seam"],
+  },
+  {
+    id: "HC15",
+    // The owner, 2026-11-26: "la línea 2 debería aparecer en el editor con
+    // la barra vertical pintada, lista para que el usuario ponga el cursor
+    // ahí y empiece a textear algo que se va a centrar". The page draws
+    // nothing for either div.
+    name: "an empty div with a blank line inside is room for its text, the line kept with the div's bar beside it and no dots; one with none goes",
+    // A blank line inside what the div holds (a comment over three lines)
+    // is the comment's and no room: that div goes whole.
+    text: "A.\n\n::: {.text-center}\n\n:::\n\nB.\n\n::: {.text-center}\n:::\n\nC.\n\n::: {.text-center}\n<!-- one\n\ntwo -->\n:::\n\nD.\n",
+    rows: [
+      [1, "", "A."],
+      [2, "mdm-blank", ""],
+      [4, "mdm-blank mdm-div-mark mdm-div-mark--first mdm-div-mark--last", ""],
+      [6, "mdm-blank", ""],
+      [7, "", "B."],
+      [8, "mdm-blank", ""],
+      [11, "mdm-blank", ""],
+      [12, "", "C."],
+      [13, "mdm-blank", ""],
+      [19, "mdm-blank", ""],
+      [20, "", "D."],
+      [21, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["seam", "seam"],
+  },
+  {
+    id: "HC16",
+    // The owner, 2026-11-26: "el símbolo > sin más nada debería lucir como
+    // en img [a quote's bar], pero solo se ve así cuando el cursor está en
+    // la línea de abajo, debería lucir así siempre". A quote of a comment
+    // and nothing else still goes. And the bar of a div whose room has a
+    // comment under it ends on the room's row, which it was cut short of
+    // with its end on the comment's line (HCP11 as it was).
+    name: "a > alone is a quote's room and stays, a quote of nothing but a comment goes, and a div's bar ends on the rows that show",
+    text: ">\n\nA.\n\n> <!-- only a comment -->\n\nB.\n\n::: {.text-center}\n\n<!-- a note -->\n\n:::\n\nC.\n",
+    rows: [
+      [1, "mdm-quote", ""],
+      [2, "mdm-blank", ""],
+      [3, "", "A."],
+      [4, "mdm-blank", ""],
+      [6, "mdm-blank", ""],
+      [7, "", "B."],
+      [8, "mdm-blank", ""],
+      [10, "mdm-blank mdm-div-mark mdm-div-mark--first", ""],
+      [12, "mdm-blank mdm-div-mark mdm-div-mark--last", ""],
+      [14, "mdm-blank", ""],
+      [15, "", "C."],
+      [16, "mdm-blank", ""],
+    ],
+    dom: (page) => quietPlaces(page),
+    domExpected: ["seam", "seam"],
+  },
 ];
+
+// Where the dots of code that draws nothing stand, in the order of the
+// document: "row" beside a blank row kept, "seam" where nothing is left,
+// "gap" in a paragraph's gap, "inline" beside a row with code inside it.
+function quietPlaces(page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll("#app .mdm-quiet")).map((q) => q.className.replace(/^mdm-quiet mdm-quiet--/, ""))
+  );
+}
 
 for (const c of CASES) {
   const options = { skip };

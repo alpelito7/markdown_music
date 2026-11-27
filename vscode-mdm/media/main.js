@@ -8545,6 +8545,92 @@
     }
   }
 
+  // The sign beside code that draws nothing (quietCode), in the margin where
+  // the rail of a block stands: a button of the rail, the same brass and the
+  // same 10px off the column, drawn at rest because nothing else on the
+  // screen says the code is there (design-hidden-code.html, K1). A block of
+  // its own, of no height, on the seam it marks ("seam"); or of no size in
+  // its line, in place of
+  // the code it hides there ("inline") or of a page break's text on the line
+  // that stands for its gap ("gap"). A press on the dots is the editor's
+  // (handleMouseDown, handleChromeClick, showQuietCode); one on a gap's line
+  // is CodeMirror's, which puts the caret on the page break and opens it.
+  //
+  // The sign names the command where it is one of those written most, and
+  // is three dots for the rest (the owner, 2026-11-26, the first drawing of
+  // each in design/design-hidden-code-icons.html): a page break, a comment,
+  // inside a line too, an empty div whose code names a side, which wears the
+  // Alignment menu's glyph for that side, and a link's definition, which
+  // wears the Link button's chain, since an icon that appears in two places
+  // is the same icon in both. A stretch of two kinds wears the dots (M1 of
+  // the same sheet), and so do raw TeX, `\newpage` too, which the page and
+  // the PDF printed from it leave out and which breaks no sheet, a raw block
+  // for another format, a processing instruction, an empty quote and an
+  // empty div of no side. One tip for every sign, Show code.
+  const QUIET_ICON =
+    '<svg viewBox="0 0 16 16"><circle cx="3" cy="8" r="1.35"/><circle cx="8" cy="8" r="1.35"/><circle cx="13" cy="8" r="1.35"/></svg>';
+  // A sheet cut across: its top, the cut, its foot, in the toolbar's bars
+  // of 1.4 with round ends (P1 of the sheet, ink 22.5% of its square at
+  // 17px against the copy glyph's 21.4%).
+  const PAGEBREAK_ICON =
+    '<svg viewBox="0 0 16 16">' +
+    '<rect x="2.5" y="1.3" width="11" height="1.4" rx=".7"/><rect x="2.5" y="1.3" width="1.4" height="4.4" rx=".7"/><rect x="12.1" y="1.3" width="1.4" height="4.4" rx=".7"/>' +
+    '<rect x="1" y="7.3" width="2.2" height="1.4" rx=".7"/><rect x="4.6" y="7.3" width="2.2" height="1.4" rx=".7"/><rect x="8.2" y="7.3" width="2.2" height="1.4" rx=".7"/><rect x="11.8" y="7.3" width="2.2" height="1.4" rx=".7"/>' +
+    '<rect x="2.5" y="13.3" width="11" height="1.4" rx=".7"/><rect x="2.5" y="10.3" width="1.4" height="4.4" rx=".7"/><rect x="12.1" y="10.3" width="1.4" height="4.4" rx=".7"/>' +
+    "</svg>";
+  // A speech balloon, a frame of 1.4 with its tail at the lower left (C1,
+  // ink 21.4%).
+  const COMMENT_ICON =
+    '<svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M3.5 2h9a2 2 0 0 1 2 2v5.5a2 2 0 0 1-2 2H7.3l-2.9 2.7v-2.7h-.9a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 1.4a.6.6 0 0 0-.6.6v5.5c0 .3.3.6.6.6h2.3v1.3l1.4-1.3h5.3c.3 0 .6-.3.6-.6V4a.6.6 0 0 0-.6-.6Z"/></svg>';
+  // The glyph of a kind (quietKind), the dots for none. Looked up when a
+  // sign is drawn, since the glyphs of the Alignment rows and of the Link
+  // button are declared further down.
+  function quietGlyph(kind) {
+    if (kind === "pagebreak") return PAGEBREAK_ICON;
+    if (kind === "comment") return COMMENT_ICON;
+    if (kind === "link") return LINK_ICON;
+    if (kind === "left") return DIV_LEFT_ICON;
+    if (kind === "center") return DIV_CENTER_ICON;
+    if (kind === "right") return DIV_RIGHT_ICON;
+    return QUIET_ICON;
+  }
+  class QuietCodeWidget extends WidgetType {
+    constructor(place, kind) {
+      super();
+      this.place = place;
+      this.kind = kind || null;
+    }
+    eq(other) {
+      return other.place === this.place && other.kind === this.kind;
+    }
+    toDOM() {
+      const inline = this.place === "inline" || this.place === "gap";
+      const el = document.createElement(inline ? "span" : "div");
+      el.className = "mdm-quiet mdm-quiet--" + this.place;
+      const dots = document.createElement("span");
+      dots.className = "mdm-quiet__dots mdm-tip mdm-tip--w";
+      dots.setAttribute("role", "button");
+      dots.setAttribute("aria-label", "Show code");
+      dots.innerHTML = quietGlyph(this.kind);
+      el.appendChild(dots);
+      return el;
+    }
+    get estimatedHeight() {
+      return this.place === "seam" ? 0 : -1;
+    }
+    ignoreEvent(e) {
+      return !!(e.target && e.target.closest && e.target.closest(".mdm-quiet__dots"));
+    }
+  }
+  // One widget per place and kind, made when first asked for.
+  const quietWidgets = new Map();
+  function quietWidget(place, kind) {
+    const key = place + " " + (kind || "");
+    let widget = quietWidgets.get(key);
+    if (!widget) quietWidgets.set(key, (widget = new QuietCodeWidget(place, kind)));
+    return widget;
+  }
+
   // Marks hidden while their node is not touched: the node name and the names
   // of its marker children.
   const INLINE_MARKS = {
@@ -9022,6 +9108,398 @@
   const RAW_HTML = "HTMLBlock|CommentBlock|ProcessingInstructionBlock";
   const RAW_HTML_BLOCK = new RegExp("^(?:" + RAW_HTML + ")$");
 
+  // ---- Code that draws nothing ----
+  //
+  // What the page leaves out altogether, so that nothing of it is on the
+  // screen there: a div with nothing in it (`::: {.text-center}` over
+  // `:::`, with no blank line between, roomInside), a page break (`{{< pagebreak >}}`, an empty div that ends the
+  // sheet in the printed PDF), a comment, a processing instruction, a link's
+  // definition, raw TeX alone in its paragraph (`\newpage`) or in a block of
+  // its own, a raw block for another format (```{=latex}), and a quote with
+  // nothing else in it. The owner, 2026-11-26: every kind of code that
+  // formats nothing is hidden ("todo tipo de código debe ocultarse"), and
+  // the right margin, where the rail of copy and play stands, carries three
+  // brass dots in its place, with one tip for all of them, "Show code" (he
+  // took "Show the code" and cut it the same day)
+  // (design/design-hidden-code.html, K1, with his three changes: one tip for
+  // every kind, the numbers jumping from 2 to 6 and not reading 2-5, and the
+  // dots gone while the code shows). Nothing of it stands in the text
+  // column, which is the page.
+  //
+  // Measured against the page (Quarto 1.11.9, tests/tmp/hidden-code/): a
+  // piece between two blocks leaves the gap two paragraphs leave, whatever
+  // blank lines are written round it, and one at the head or the foot of the
+  // document or of a container leaves nothing, but at the foot of an item
+  // followed by another, where a blank line makes the list loose. The
+  // editor takes out a piece's own lines and nothing more, and leaves the
+  // blank lines round it as rows with their numbers, as it leaves every
+  // blank line written anywhere else (the owner, 2026-11-26, on six blank
+  // lines over a page break: "el editor no debería ocultar todos los saltos
+  // de línea del 2 al 7"; and 2026-11-27, of `a`, a blank line, a page
+  // break, a blank line, `b`: "debe verse como 1 a, 2, 4, 5 b"). So the
+  // page is shorter than the editor by a blank row (13 px at 100%,
+  // measured) for every blank line round a piece beyond the one the page's
+  // gap stands for: a piece set off by a blank line each side between two
+  // paragraphs stands the text under it a row lower than the page does, and
+  // one at the head or the foot of the document with a blank line beside
+  // it a row lower too. It is CTP9 of tests/README.md, the difference two
+  // blank lines between paragraphs already make, and his to have. A page
+  // break written as a row of a paragraph splits it there with a
+  // paragraph's gap (the page gets `<p>…</p><div …></div>…`, and the browser
+  // closes the paragraph at the div), but not in an item of a tight list,
+  // whose text is no paragraph, and leaves nothing as the paragraph's first
+  // or last row. A comment straight under a line of prose is read into the
+  // paragraph by Pandoc and leaves nothing either. Inside a line, a comment,
+  // a processing instruction and raw TeX go with the spaces the page drops
+  // beside them, and their dots stand beside their row (the walk of
+  // buildDecorations).
+  const PAGEBREAK_LINE = /^[ \t]*\{\{<[ \t]*pagebreak[ \t]*>\}\}[ \t]*$/;
+  // The raw blocks the HTML page keeps, which are a drawing and not code.
+  const PAGE_FORMATS = /^html[45]?$/i;
+  // A processing instruction the browser takes whole: it reads `<?` up to
+  // the first `>` as a comment, so one with a `>` inside or text after its
+  // `?>` prints the rest (measured).
+  const QUIET_PI = /^<\?[^>]*\?>$/;
+  const QUIET_INLINE = /^(?:Comment|ProcessingInstruction|RawTeX)$/;
+  // What an empty div may carry and still draw nothing on the page: the
+  // sides of Bootstrap's text, Quarto's columns and its content-visible and
+  // content-hidden, `hidden`, `unnumbered`, `unlisted`, a language, a
+  // direction, a column's width, an id that numbers nothing. Anything else
+  // may draw (a style, a class of Bootstrap's such as `.border` or of the
+  // writer's own, a Quarto float, theorem or proof, which an empty div
+  // still numbers and titles, a callout written `.callout`, `#refs` where
+  // the works cited go), and the div is left as it is drawn (measured: an
+  // empty `{style="height: 3em; …"}`, `{#thm-a}` and `{.proof}` all draw).
+  const QUIET_CLASSES = /^(?:text-(?:center|start|end)|columns?|content-(?:visible|hidden)|hidden|unnumbered|unlisted)$/;
+  const QUIET_KEYS = /^(?:lang|dir|width|(?:when|unless)-(?:format|profile|meta))$/;
+  const LOUD_IDS = /^(?:refs$|(?:fig|tbl|lst|thm|lem|cor|prp|cnj|def|exm|exr|sol|rem|eq|sec)-)/;
+  const NO_QUIET = { runs: [], groups: [] };
+  const quietByTree = new WeakMap();
+
+  function quietAttributes(opener) {
+    const m = /^[ \t]*:{3,}[ \t]*(.*?)[ \t]*:*[ \t]*$/.exec(opener);
+    if (!m) return false;
+    let attrs = m[1];
+    if (/^\{.*\}$/.test(attrs)) attrs = attrs.slice(1, -1);
+    else if (/^[\w-]+$/.test(attrs)) attrs = "." + attrs;
+    else return !attrs;
+    const token = /[ \t]*(?:\.([\w-]+)|#([\w:.-]+)|([\w-]+)[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"']+))/y;
+    let at = 0;
+    while (!/^[ \t]*$/.test(attrs.slice(at))) {
+      token.lastIndex = at;
+      const t = token.exec(attrs);
+      if (!t) return false;
+      if (t[1] !== undefined && !QUIET_CLASSES.test(t[1])) return false;
+      if (t[2] !== undefined && LOUD_IDS.test(t[2])) return false;
+      if (t[3] !== undefined && !QUIET_KEYS.test(t[3])) return false;
+      at = token.lastIndex;
+    }
+    return true;
+  }
+
+  // Whether a block draws nothing at all on the page.
+  function drawsNothing(doc, node) {
+    const name = node.name;
+    if (name === "LinkReference" || name === "RawTeXBlock") return true;
+    if (name === "ProcessingInstructionBlock") return QUIET_PI.test(doc.sliceString(node.from, node.to).trim());
+    if (name === "CommentBlock") {
+      // A comment alone: one with markup after it draws the markup, and one
+      // never closed, which keeps its own text once the closed ones are
+      // taken out, is left as it is written, since it takes every line
+      // after it off the page.
+      const t = doc.sliceString(node.from, node.to);
+      return !t.replace(/<!--[\s\S]*?-->/g, "").trim();
+    }
+    if (name === "FencedCode") {
+      const info = node.getChild("CodeInfo");
+      const m = info && /^\{=([^}\s]+)\}$/.exec(doc.sliceString(info.from, info.to).trim());
+      return !!m && !PAGE_FORMATS.test(m[1]);
+    }
+    if (name === "Paragraph") {
+      // Raw TeX and nothing else, `\newpage`, which the page leaves out.
+      const c0 = node.firstChild;
+      if (c0 && c0.name === "RawTeX") {
+        let at = node.from;
+        for (let c = c0; c; c = c.nextSibling) {
+          if (c.name !== "RawTeX" || doc.sliceString(at, c.from).trim()) return false;
+          at = c.to;
+        }
+        return !doc.sliceString(at, node.to).trim();
+      }
+      // Page breaks and nothing else.
+      if (!PAGEBREAK_LINE.test(doc.lineAt(node.from).text)) return false;
+      const last = doc.lineAt(node.to).number;
+      for (let n = doc.lineAt(node.from).number + 1; n <= last; n++) {
+        if (!PAGEBREAK_LINE.test(doc.line(n).text)) return false;
+      }
+      return true;
+    }
+    if (name === "Callout") {
+      const marks = node.getChildren("CalloutMark");
+      if (!marks.length) return false;
+      const opener = doc.sliceString(marks[0].from, marks[0].to);
+      // A callout is none of them: its class is none of those that draw
+      // nothing, and it draws its box, empty or not.
+      if (indentedOpener(doc, node) || !quietAttributes(opener)) return false;
+      // One with a blank line of its own inside is room left for its text,
+      // and is drawn as a div with text in it is: its code out of sight and
+      // its bar beside the blank row, which a caret can be put on (the
+      // owner, 2026-11-26: "la línea 2 debería aparecer en el editor con la
+      // barra vertical pintada, lista para que el usuario ponga el cursor
+      // ahí y empiece a textear algo que se va a centrar"). The page draws
+      // nothing for it: the row is the blank line written, as every other
+      // blank line is a row (CTP9).
+      if (roomInside(doc, node)) return false;
+      return quietChildren(doc, node);
+    }
+    // A quote of nothing but such code is an empty quote on the page, of
+    // no height. One with a line of nothing but its `>` is room for its
+    // text, as a div with a blank line inside is, and is drawn as the quote
+    // it is, its bar beside that line (the owner, 2026-11-26: "el símbolo >
+    // sin más nada debería lucir como en img [the bar of a quote], pero solo
+    // se ve así cuando el cursor está en la línea de abajo, debería lucir
+    // así siempre"; it showed only while a caret opened its run). The page
+    // draws nothing for it.
+    if (name === "Blockquote") return !roomInside(doc, node) && quietChildren(doc, node);
+    return false;
+  }
+
+  // Whether a div has a blank line between its `:::` lines, or a quote a
+  // line of nothing but its `>`, that is none of what it holds (a blank line
+  // in a div inside it is that div's, one in a comment the comment's).
+  function roomInside(doc, node) {
+    let first = doc.lineAt(node.from).number;
+    let last = doc.lineAt(node.to).number;
+    if (node.name === "Callout") {
+      const marks = node.getChildren("CalloutMark");
+      if (marks.length < 2) return false;
+      first = doc.lineAt(marks[0].to).number + 1;
+      last = doc.lineAt(marks[marks.length - 1].from).number - 1;
+    }
+    for (let n = first; n <= last; n++) {
+      const line = doc.line(n);
+      if (!/^[ \t>]*$/.test(line.text)) continue;
+      let held = false;
+      for (let c = node.firstChild; c && !held; c = c.nextSibling) {
+        if (!/Mark$/.test(c.name) && line.from >= c.from && line.from <= c.to) held = true;
+      }
+      if (!held) return true;
+    }
+    return false;
+  }
+
+  // What a piece of such code is, for its sign (quietGlyph): a page break,
+  // a comment, a link's definition, an empty div by the side its code names
+  // (divAlignOf, as the Alignment menu reads it), or null for the rest,
+  // whose sign is the dots. A div is empty when it holds nothing but its
+  // `:::` lines; one that holds code (a page break, a comment) is of two
+  // kinds.
+  function quietKind(doc, node) {
+    const name = node.name;
+    if (name === "LinkReference") return "link";
+    if (name === "CommentBlock" || name === "Comment") return "comment";
+    // A paragraph drawsNothing takes is page breaks and nothing else, or
+    // raw TeX and nothing else.
+    if (name === "Paragraph") return PAGEBREAK_LINE.test(doc.lineAt(node.from).text) ? "pagebreak" : null;
+    if (name === "Callout") {
+      for (let c = node.firstChild; c; c = c.nextSibling) {
+        if (!/Mark$/.test(c.name)) return null;
+      }
+      const opener = node.getChild("CalloutMark");
+      return opener ? divAlignOf(doc.sliceString(opener.from, opener.to)) : null;
+    }
+    return null;
+  }
+
+  // The one kind of a stretch's pieces, or null where they are of two kinds
+  // or of none.
+  function quietKindOf(doc, nodes) {
+    let kind = null;
+    for (let i = 0; i < nodes.length; i++) {
+      const k = quietKind(doc, nodes[i]);
+      if (!k || (i > 0 && k !== kind)) return null;
+      kind = k;
+    }
+    return kind;
+  }
+
+  // Whether every block inside a container draws nothing, its marks aside
+  // (the `:::` of a div, the `>` of a quote, inside a div in a quote too).
+  function quietChildren(doc, node) {
+    for (let c = node.firstChild; c; c = c.nextSibling) {
+      if (!/Mark$/.test(c.name) && !drawsNothing(doc, c)) return false;
+    }
+    return true;
+  }
+
+  // The runs of such code: the pieces next to each other and the blank
+  // lines among and around them, between the blocks before and after them
+  // in the same container (the document, a div, a quote, an item of a
+  // list). What goes of them is each piece's own lines, and the blank
+  // lines stay (the walk below). Each
+  // stretch of lines that goes is a run of its own, which says what goes
+  // while no caret is in it (`hidden`, whole lines), where the dots stand,
+  // and which lines of it are page breaks (`breaks`, drawn as code while
+  // it shows):
+  //  - "gap": a page break in the middle of a paragraph. Its line stays, of
+  //    a blank row's height, with no number and its text out of sight, the
+  //    dots beside it; being a line, it keeps the frame it stands in.
+  //  - "seam": the rest. The dots stand on the seam it leaves, in the middle
+  //    between the row over it and the row under it (the owner, 2026-11-27:
+  //    "el icono debería aparecer en el medio entre la línea 2 y la 4").
+  //    They stood beside the blank row over the code ("row") while that row
+  //    was the page's gap, the blank line under the code taken with it.
+  // `first` is where a click on the dots puts the caret, the head of the
+  // first piece. `groups` are the runs of the walk at the top level, whole,
+  // which a rebuild of a few blocks takes with whatever touches them
+  // (wholeBlocks), since a caret in a piece opens its stretch and a stretch
+  // hangs on the blocks beside it. Read once per tree.
+  function quietCode(doc, tree) {
+    const kept = quietByTree.get(tree);
+    if (kept && kept.doc === doc) return kept.found;
+    const runs = [];
+    const groups = [];
+    const lineOf = function (pos) {
+      return doc.lineAt(pos).number;
+    };
+    // Blank as a reader takes it: spaces and tabs, and inside a quote the
+    // quote's marks on their own.
+    const blank = function (n) {
+      return /^[ \t>]*$/.test(doc.line(n).text);
+    };
+    const lines = function (a, b) {
+      return [doc.line(a).from, doc.line(b).to];
+    };
+    // The page breaks among the rows of a paragraph that holds prose too.
+    // Its text is read only when the word is in it.
+    const rowsOf = function (para) {
+      if (doc.sliceString(para.from, para.to).indexOf("pagebreak") < 0) return;
+      const first = lineOf(para.from);
+      const last = lineOf(para.to);
+      // An item of a tight list sets its text bare, with no paragraph for a
+      // page break to split (measured: a line further down, not a gap).
+      const item = para.parent && para.parent.name === "ListItem" ? para.parent : null;
+      const tight = !!item && !!item.parent && !/\n[ \t>]*\n/.test(doc.sliceString(item.parent.from, item.parent.to).replace(/\s+$/, ""));
+      for (let n = first; n <= last; n++) {
+        if (!PAGEBREAK_LINE.test(doc.line(n).text)) continue;
+        let m = n;
+        while (m < last && PAGEBREAK_LINE.test(doc.line(m + 1).text)) m++;
+        const breaks = [];
+        for (let k = n; k <= m; k++) breaks.push(doc.line(k).from);
+        if (n > first && m < last && !tight) {
+          runs.push({
+            from: doc.line(n).from,
+            to: doc.line(m).to,
+            first: doc.line(n).from,
+            place: "gap",
+            kind: "pagebreak",
+            gap: doc.line(n).from,
+            hidden: m > n ? [lines(n + 1, m)] : [],
+            breaks: breaks,
+          });
+        } else {
+          runs.push({ from: doc.line(n).from, to: doc.line(m).to, first: doc.line(n).from, place: "seam", kind: "pagebreak", hidden: [lines(n, m)], breaks: breaks });
+        }
+        n = m;
+      }
+    };
+    // The page breaks a piece holds: a paragraph of them, or one in an
+    // empty div (never in a quote, whose marks the line carries, HCP3).
+    const breaksIn = function (node, into) {
+      if (node.name === "Paragraph") {
+        for (let n = lineOf(node.from); n <= lineOf(node.to); n++) {
+          if (PAGEBREAK_LINE.test(doc.line(n).text)) into.push(doc.line(n).from);
+        }
+      } else if (node.name === "Callout") {
+        for (let c = node.firstChild; c; c = c.nextSibling) breaksIn(c, into);
+      }
+      return into;
+    };
+    const walk = function (container, firstLine, lastLine, top) {
+      const kids = [];
+      for (let c = container.firstChild; c; c = c.nextSibling) {
+        if (!/Mark$/.test(c.name)) kids.push(c);
+      }
+      const nothing = kids.map(function (c) {
+        return drawsNothing(doc, c);
+      });
+      let i = 0;
+      while (i < kids.length) {
+        const c = kids[i];
+        if (!nothing[i]) {
+          if (c.name === "Callout") {
+            const marks = c.getChildren("CalloutMark");
+            const inner = marks.length ? lineOf(marks[0].to) + 1 : lineOf(c.from);
+            const outer = marks.length > 1 ? lineOf(marks[marks.length - 1].from) - 1 : lineOf(c.to);
+            walk(c, inner, outer, false);
+          } else if (/^(?:Blockquote|ListItem|BulletList|OrderedList)$/.test(c.name)) {
+            walk(c, lineOf(c.from), lineOf(c.to), false);
+          } else if (c.name === "Paragraph") {
+            rowsOf(c);
+          }
+          i++;
+          continue;
+        }
+        let j = i;
+        while (j + 1 < kids.length && nothing[j + 1]) j++;
+        const before = i > 0 ? kids[i - 1] : null;
+        const after = j + 1 < kids.length ? kids[j + 1] : null;
+        // Between two blocks the run is every line between them; at an end,
+        // its pieces and the blank lines next to them, which is where a
+        // tree not yet parsed to the end of a long document stops: the text
+        // past it is not read, and is no part of the run.
+        let from = before ? lineOf(before.to) + 1 : lineOf(kids[i].from);
+        if (!before) while (from > firstLine && blank(from - 1)) from--;
+        let to = after ? lineOf(after.from) - 1 : lineOf(kids[j].to);
+        if (!after) while (to < lastLine && blank(to + 1)) to++;
+        // The empty line a document ends on stays: a click under the text
+        // puts the caret there, and that is not in the code.
+        if (!after && container.name === "Document" && to === doc.lines && to > lineOf(kids[j].to) && blank(to)) to--;
+        // Not the line an item opens on, which carries its marker: the
+        // bullet would go with the code.
+        if (container.name === "ListItem" && from === firstLine) {
+          i = j + 1;
+          continue;
+        }
+        // What goes: each piece's own lines, and no blank line beside it
+        // (the owner, 2026-11-27: "debe verse como 1 a, 2, 4, 5 b"). Until
+        // then a piece took the blank line under it, or the one over it, so
+        // that the text stood where the page stands it.
+        const out = new Set();
+        for (let k = i; k <= j; k++) {
+          for (let n = lineOf(kids[k].from); n <= lineOf(kids[k].to); n++) out.add(n);
+        }
+        // Each stretch that goes, with its dots on the seam it leaves.
+        for (let n = from; n <= to; n++) {
+          if (!out.has(n)) continue;
+          let m = n;
+          while (m < to && out.has(m + 1)) m++;
+          let k = i;
+          while (k < j && lineOf(kids[k].to) < n) k++;
+          const run = { from: doc.line(n).from, to: doc.line(m).to, first: kids[k].from, hidden: [lines(n, m)], breaks: [] };
+          const pieces = [];
+          for (let p = k; p <= j && lineOf(kids[p].from) <= m; p++) {
+            breaksIn(kids[p], run.breaks);
+            pieces.push(kids[p]);
+          }
+          run.kind = quietKindOf(doc, pieces);
+          run.place = "seam";
+          runs.push(run);
+          n = m;
+        }
+        if (top) groups.push([doc.line(from).from, doc.line(to).to]);
+        i = j + 1;
+      }
+    };
+    walk(tree.topNode, 1, doc.lines, true);
+    runs.sort(function (a, b) {
+      return a.from - b.from;
+    });
+    const found = runs.length ? { runs: runs, groups: groups } : NO_QUIET;
+    quietByTree.set(tree, { doc: doc, found: found });
+    return found;
+  }
+
   // The definitions of a document (`[label]: url "title"`, anywhere in it),
   // read once per tree and not once per rebuild: a rebuild of a few blocks
   // (below) would otherwise walk the whole tree for them every time. A label
@@ -9498,6 +9976,77 @@
       if (to > from) hide(from, to);
     };
 
+    // ---- Code that draws nothing (quietCode) ----
+    //
+    // Shut while no caret is on a line of it that goes, or on the line a
+    // page break's gap stands on: those lines go as the fences of a div go,
+    // with no widget over them, so that the arrows still step into them; a
+    // blank row stays, or the line of a page break stands for a paragraph's
+    // gap with its text out of sight and no number; and the dots stand in
+    // the margin, a block of their own before the row kept or before what
+    // went, or in the gap's line. What the walk below draws on the lines
+    // that went is out of the flow with them.
+    const quietGaps = new Set();
+    // The runs that show, whose empty divs show their code with them, and
+    // the lines of those that do not, which the bar of a div does not end
+    // on (the Callout branch of the walk below).
+    const quietOpen = [];
+    const quietShut = new Set();
+    const inlineDone = new Set();
+    quietCode(doc, tree).runs.forEach(function (run) {
+      if (region && (run.from < region.from || run.from > region.to)) return;
+      const gapLine = run.place === "gap" ? doc.lineAt(run.gap) : null;
+      // A caret on a line of the code, or on a gap's line, shows the run. The
+      // blank lines round it are rows of their own, and a caret on them
+      // shows nothing (the owner, 2026-11-26, of the blank line under a page
+      // break: "si el cursor cuando está en la línea 7 no se muestra el
+      // código, tampoco debería mostrarse estando en la 9").
+      if (run.hidden.some(function (h) {
+        return touched(h[0], h[1]);
+      }) || (gapLine && touched(gapLine.from, gapLine.to))) {
+        quietOpen.push([run.from, run.to]);
+        // While it shows, a page break is drawn as the `:::` of a div is
+        // (the owner, 2026-11-26: "{{<pagebreak>}} es código de Quarto, por
+        // lo que debería verse como ::: {some code}"): small, in the code's
+        // face and faded off the caret's line, and on it at the text's size
+        // and faint, as a fence under the caret is (the Callout branch
+        // below). In one ink: written without spaces, its `<pagebreak>` is
+        // an HTML tag to CommonMark and took the tags' colour.
+        run.breaks.forEach(function (at) {
+          const line = doc.lineAt(at);
+          let head = line.from;
+          while (head < line.to && /[ \t]/.test(doc.sliceString(head, head + 1))) head++;
+          if (head === line.to) return;
+          if (touched(line.from, line.to)) {
+            decos.push(Decoration.mark({ class: "mdm-mark mdm-shortcode" }).range(head, line.to));
+          } else {
+            lines.mark(line.from, line.from, "mdm-co-fence");
+            decos.push(Decoration.mark({ class: "mdm-co-fence-text mdm-mark mdm-shortcode" }).range(head, line.to));
+          }
+        });
+        return;
+      }
+      if (gapLine) {
+        const line = gapLine;
+        let head = line.from;
+        while (head < line.to && /[ \t]/.test(doc.sliceString(head, head + 1))) head++;
+        lines.add(line.from, line.from, "mdm-quiet-gap");
+        quietGaps.add(line.from);
+        decos.push(Decoration.replace({ widget: quietWidget("gap", run.kind) }).range(head, line.to));
+      } else {
+        decos.push(Decoration.widget({ widget: quietWidget(run.place, run.kind), block: true, side: -1 }).range(run.hidden[0][0]));
+      }
+      run.hidden.forEach(function (h) {
+        hideLines(h[0], h[1]);
+        for (let k = doc.lineAt(h[0]).number; k <= doc.lineAt(h[1]).number; k++) quietShut.add(k);
+      });
+    });
+    // Code inside a line that draws nothing: a comment, a processing
+    // instruction the browser takes whole, raw TeX.
+    const quietInline = function (node) {
+      return QUIET_INLINE.test(node.name) && (node.name !== "ProcessingInstruction" || QUIET_PI.test(text(node.from, node.to)));
+    };
+
     // The tail paragraphs of hidden maths blocks (see BlockMath below).
     const hiddenTails = new Set();
 
@@ -9508,6 +10057,43 @@
         const name = n.name;
         const node = n.node;
 
+        // Code inside a line that draws nothing (quietCode): it goes, with
+        // the pieces of it next to it, and with the spaces the page drops
+        // beside them: all of them at the head or the end of the line, all
+        // but one between words, and the ones after raw TeX that ends in a
+        // control word, which TeX takes and Pandoc reads with it
+        // (`C:\Users\bach too` is `C:too` on the page, measured). The dots
+        // stand beside its row. A caret at it gives it back, as a mark is
+        // given back, and the branches below draw it then.
+        if (inlineDone.size && QUIET_INLINE.test(name) && inlineDone.has(n.from)) return false;
+        if (quietInline(node) && !touched(n.from, n.to)) {
+          const line = doc.lineAt(n.from);
+          let end = n.to;
+          let last = node;
+          const pieces = [node];
+          for (let s = node.nextSibling; s && quietInline(s) && !touched(s.from, s.to) && /^[ \t]*$/.test(text(end, s.from)); s = s.nextSibling) {
+            inlineDone.add(s.from);
+            end = s.to;
+            last = s;
+            pieces.push(s);
+          }
+          let a = n.from;
+          let b = end;
+          let ahead = 0;
+          while (a - ahead > line.from && /[ \t]/.test(text(a - ahead - 1, a - ahead))) ahead++;
+          let behind = 0;
+          while (b + behind < line.to && /[ \t]/.test(text(b + behind, b + behind + 1))) behind++;
+          const start = line.from + walkPrefix(line.number, line, null);
+          if (last.name === "RawTeX" && /\\[A-Za-z]+$/.test(text(last.from, last.to))) b += behind;
+          else if (a - ahead <= start) b += behind;
+          else if (b + behind === line.to) a -= ahead;
+          else if (ahead > 0) {
+            a -= ahead - 1;
+            b += behind;
+          } else if (behind > 0) b += behind - 1;
+          decos.push(Decoration.replace({ widget: quietWidget("inline", quietKindOf(doc, pieces)) }).range(a, b));
+          return false;
+        }
         if (name === "Paragraph" && hiddenTails.has(n.from)) return false;
 
         // The caption of a table is drawn by the table's widget, over the
@@ -9887,7 +10473,16 @@
           // on a hidden line too, and a caret there was drawn nowhere and
           // edited what nobody saw (the second reading of 2026-11-26: two
           // Deletes took a quote's `> ` off its opener unseen).
-          const hideCode = bare && !touched(doc.lineAt(n.from).from, doc.lineAt(n.to).to);
+          // And not while it is code that draws nothing in a run that
+          // shows: the run opened from the blank line it takes under the
+          // div (ArrowUp from the text below) showed a blank row and none
+          // of the div (found 2026-11-26).
+          const hideCode =
+            bare &&
+            !touched(doc.lineAt(n.from).from, doc.lineAt(n.to).to) &&
+            !quietOpen.some(function (r) {
+              return n.from >= r[0] && n.to <= r[1];
+            });
           // A callout that names a side is aligned as well: the class is on
           // the callout itself, and the page sets its body by it.
           if (bare || kind) divAlign(node, text(marks[0].from, marks[0].to), lines, text);
@@ -9906,8 +10501,13 @@
             if (own && own !== INHERIT_INK) inkLevel(innerFirst, innerLast, own);
           }
           if (hideCode) {
-            const firstInner = doc.lineAt(marks[0].to).number + 1;
-            const lastInner = marks.length > 1 ? doc.lineAt(marks[marks.length - 1].from).number - 1 : doc.lineAt(n.to).number;
+            // Its ends on the first and the last row that shows: on a line
+            // of code out of sight they left the bar beside a room whose
+            // foot is a comment 8.5px of its 13, cut square (HCP11).
+            let firstInner = doc.lineAt(marks[0].to).number + 1;
+            let lastInner = marks.length > 1 ? doc.lineAt(marks[marks.length - 1].from).number - 1 : doc.lineAt(n.to).number;
+            while (firstInner <= lastInner && quietShut.has(firstInner)) firstInner++;
+            while (lastInner >= firstInner && quietShut.has(lastInner)) lastInner--;
             if (firstInner <= lastInner) {
               const a = doc.line(firstInner).from;
               const b = doc.line(lastInner).to;
@@ -10814,7 +11414,10 @@
           );
         }
       }
-      decos.push(lineNumber(n + hidden).range(line.from));
+      // Not on the line that stands for a page break's gap (quietCode): its
+      // number is out of sight with its text, as the owner asked for what is
+      // hidden ("del 2 salte al 6").
+      if (!quietGaps.has(line.from)) decos.push(lineNumber(n + hidden).range(line.from));
     }
 
     // The title block, where the page sets it (TitleWidget): over the first
@@ -10944,11 +11547,20 @@
   // The stretch from..to as whole lines, grown over the top-level blocks
   // that stand on its first and last line (the prose after a `$$` closer is
   // a block of its own on the closer's line).
-  function wholeBlocks(doc, tree, from, to) {
+  function wholeBlocks(doc, tree, from, to, quiet) {
     const top = tree.topNode;
     // A table and the caption written beside it are two blocks and one
     // drawing: a caret in either opens both (tableTops).
     const groups = tableGroups.get(tree) || NO_GROUPS;
+    // And a run of code that draws nothing at the top level, whole, with
+    // what touches it: a caret in one piece opens all of it, and a block
+    // taken from beside it changes where its dots stand (quietCode). Only
+    // what touches, and not the blocks either side, which would chain from
+    // run to run through a document of paragraphs and definitions and
+    // rebuild the whole of it at every keystroke (the second reading,
+    // 2026-11-26: 18 ms a key against 6 on a thousand of them). Not when
+    // the question is whether a definition changed (`quiet` false, rebuilt).
+    const quietGroups = quiet === false ? NO_GROUPS : quietCode(doc, tree).groups;
     let a = doc.lineAt(Math.max(0, Math.min(from, doc.length))).from;
     let b = doc.lineAt(Math.max(0, Math.min(to, doc.length))).to;
     for (let i = 0; i < 8; i++) {
@@ -10956,6 +11568,14 @@
       for (let g = 0; g < groups.length; g++) {
         const group = groups[g];
         if (group[0] <= b && group[1] >= a && (group[0] < a || group[1] > b)) {
+          a = Math.min(a, group[0]);
+          b = Math.max(b, Math.min(group[1], doc.length));
+          grew = true;
+        }
+      }
+      for (let g = 0; g < quietGroups.length; g++) {
+        const group = quietGroups[g];
+        if (group[0] <= b + 1 && group[1] + 1 >= a && (group[0] < a || group[1] > b)) {
           a = Math.min(a, group[0]);
           b = Math.max(b, Math.min(group[1], doc.length));
           grew = true;
@@ -11059,7 +11679,7 @@
       set = set.map(tr.changes);
       tr.changes.iterChangedRanges(function (fromA, toA, fromB, toB) {
         spans.push([fromB, toB]);
-        const was = wholeBlocks(tr.startState.doc, built.tree, fromA, toA);
+        const was = wholeBlocks(tr.startState.doc, built.tree, fromA, toA, false);
         if (holdsDefinition(built.tree, was[0], was[1])) definitions = true;
         // What the blocks around the change were, where they are now: a
         // caption taken off its table leaves a table to draw again, which
@@ -11098,7 +11718,16 @@
     let size = 0;
     regions.forEach(function (r) {
       size += r[1] - r[0];
-      if (!definitions && holdsDefinition(tree, r[0], r[1])) definitions = tr.docChanged || tree !== built.tree;
+    });
+    // A definition changed: read in the blocks the changes and the carets
+    // reach, and not in the runs of code that draws nothing taken with them
+    // for their look (wholeBlocks), whose definitions a keystroke beside
+    // them leaves as they were (the second reading of 2026-11-26: every key
+    // typed in a document of paragraphs and definitions rebuilt the whole).
+    spans.forEach(function (s) {
+      if (definitions) return;
+      const w = wholeBlocks(doc, tree, s[0], s[1], false);
+      if (holdsDefinition(tree, w[0], w[1])) definitions = tr.docChanged || tree !== built.tree;
     });
     if (definitions || size > doc.length / 2) {
       rebuilds.whole++;
@@ -15101,7 +15730,7 @@
     }
     // A box in a table's cell as well: its click ticks it (tickCell), and
     // the press would give the focus to the box.
-    if (e.target.closest(".mdm-chrome, .mdm-table input.mdm-task")) {
+    if (e.target.closest(".mdm-chrome, .mdm-quiet__dots, .mdm-table input.mdm-task")) {
       e.preventDefault();
       return;
     }
@@ -16521,6 +17150,14 @@
       copyBlock(copy);
       return;
     }
+    const dots = e.target.closest(".mdm-quiet__dots");
+    if (dots) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenus();
+      showQuietCode(dots);
+      return;
+    }
     const toggle = e.target.closest(".mdm-audio-toggle");
     if (toggle) {
       e.preventDefault();
@@ -16715,6 +17352,32 @@
       adds ? null : NO_HELD,
       held
     );
+  }
+
+  // A click on the dots beside code that draws nothing (QuietCodeWidget):
+  // the caret at the head of the code, which opens it, and the dots go with
+  // it (the owner, 2026-11-26: "cuando se dé click en los ... el ícono de ...
+  // desaparece"). The drawings held open by Shift or Ctrl are let go, as a
+  // plain click on a drawing lets them go. Nothing is held under the
+  // pointer: the code comes in under the row the dots stand beside, or on
+  // the seam, and what is above it stays where it was. In a line the dots
+  // stand for what they hide, the spaces beside the code with it, and the
+  // caret goes past those spaces to the code itself.
+  function showQuietCode(dots) {
+    if (!view || scoreMode) return;
+    const doc = view.state.doc;
+    let at = view.posAtDOM(dots.parentNode);
+    if (/\bmdm-quiet--(?:inline|gap)\b/.test(dots.parentNode.className)) {
+      const line = doc.lineAt(at);
+      while (at < line.to && /[ \t]/.test(doc.sliceString(at, at + 1))) at++;
+      openPlaces(CM.EditorSelection.single(at), NO_HELD, null);
+      return;
+    }
+    const run = quietCode(doc, CM.syntaxTree(view.state)).runs.find(function (r) {
+      return at >= r.from && at <= r.to;
+    });
+    if (!run) return;
+    openPlaces(CM.EditorSelection.single(run.first), NO_HELD, null);
   }
 
   // The node of the text a drawing stands for, and where a click on it puts

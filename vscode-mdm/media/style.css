@@ -3300,6 +3300,70 @@ body {
   background-color: color-mix(in srgb, var(--mdm-play-accent) 12%, transparent);
 }
 
+/* The dots beside code that draws nothing (QuietCodeWidget in main.js): a
+   button of the rail, 24px round with its glyph at 17px in the chrome's
+   brass, 10px off the column, and drawn at rest, since nothing else on the
+   screen says the code is there (the owner, 2026-11-26, K1 of
+   design/design-hidden-code.html). Relative and absolute by selectors that
+   outrank .mdm-tip's, which would make them relative.
+
+   A block of the column's width and no height: the dots stand on its top
+   edge, which is the seam they mark, in the middle between the row over the
+   code and the row under it (the owner, 2026-11-27). */
+#app .cm-content > .mdm-quiet {
+  position: relative;
+  height: 0;
+}
+#app .mdm-quiet > .mdm-quiet__dots {
+  position: absolute;
+  left: calc(100cqi + 10px);
+  top: -12px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--mdm-chrome-ink);
+  cursor: pointer;
+}
+/* In a line, for code inside it or on the line of a page break's gap:
+   placed against the line, which is relative, at the height its static
+   place gives it, and the line's inset taken back, since a line in a quote,
+   an item or a callout is set in by a border of that width (.mdm-framed)
+   and is measured from inside it (the second reading of 2026-11-26 found
+   them 25 to 54 px off the column there). Inline-flex, as the rail of a
+   code card is: a box made a block takes its static place under the line
+   box, a row too low. */
+#app .mdm-quiet--inline > .mdm-quiet__dots,
+#app .mdm-quiet--gap > .mdm-quiet__dots {
+  display: inline-flex;
+  top: auto;
+  left: calc(100cqi + 10px - var(--mdm-inset, 0px));
+}
+/* The line a page break in the middle of a paragraph stands as: the gap the
+   page splits the paragraph with, a blank row high (the line-height of 1 of
+   .mdm-blank), its text out of sight. */
+#app .cm-line.mdm-quiet-gap {
+  line-height: 1;
+}
+/* That line is one row, so its dots stand halfway down it, which its
+   static place left 4.8 px low in a row of a line-height of 1 (measured). */
+#app .mdm-quiet--gap > .mdm-quiet__dots {
+  top: calc(50% - 12px);
+}
+/* The light brass wash of every hovered button, and nothing else. */
+#app .mdm-quiet > .mdm-quiet__dots:hover {
+  background-color: color-mix(in srgb, var(--mdm-play-accent) 12%, transparent);
+}
+#app .mdm-quiet > .mdm-quiet__dots svg {
+  display: block;
+  width: 17px;
+  height: 17px;
+  fill: currentColor;
+}
+
 /* The formats this score can be written as, hanging off the export button.
    It opens to the LEFT of the rail and level with the button: the rail stands
    in a 50px margin with 16px of it left over, so a panel to the right would be
@@ -4091,6 +4155,13 @@ body {
 #app .mdm-co-fence-text {
   opacity: 0.5;
 }
+/* A page break that shows, drawn as a div's fence is (the decorations of
+   quietCode in main.js), in the faint ink of a mark, faded or not, and
+   nothing inside it in a colour of its own, which `<pagebreak>` written
+   without spaces took from HTML's tags. */
+#app .mdm-shortcode * {
+  color: inherit;
+}
 /* The alignment classes of a fenced div on the paragraphs and headings it
    holds (divAlign in main.js), as the page sets them (mdm-look.css, "The
    alignment classes"): measured on test-doc and a heading in a centered div,
@@ -4138,6 +4209,14 @@ body {
 #app .cm-content > .cm-line.mdm-div-mark--last:not(.mdm-code-line, .mdm-math-line, .mdm-table-line, .mdm-fm-line)::after {
   bottom: 0.35em;
   border-bottom-left-radius: 2px;
+}
+/* A div whose only row is a blank line, the room an empty div leaves for its
+   text (roomInside in main.js): the bar the row's height, which the insets
+   of the ends, set against a row of text, took down to 4px of its 13
+   (measured), a dot beside the number. */
+#app .cm-content > .cm-line.mdm-blank.mdm-div-mark--first.mdm-div-mark--last:not(.mdm-code-line, .mdm-math-line, .mdm-table-line, .mdm-fm-line)::after {
+  top: 0;
+  bottom: 0;
 }
 
 /* ---------- Swatches ---------- */
