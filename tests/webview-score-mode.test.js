@@ -157,7 +157,7 @@ function heads(page, score) {
 // The staves of a score, top to bottom: the heights of the top and the
 // bottom line on the screen, and the left and right ends.
 // The scale a score is drawn at, its box on the screen over its own units:
-// the page's 0.9 at the zoom's 100 (drawAtZoom), so that a length abcjs
+// the page's 0.81 at the zoom's 100 (drawAtZoom), so that a length abcjs
 // gives in the drawing's units is read on the screen at that size.
 function drawnScale(page, score) {
   return page.evaluate((n) => {
@@ -4886,7 +4886,7 @@ test("past the drawing's ink the cursor is given the room a note there would hav
       });
       const v = window.__mdm.view;
       // In the drawing's own units, which abcjs's lengths below are: the
-      // drawing stands on the screen at the page's 0.9 (drawAtZoom).
+      // drawing stands on the screen at the page's 0.81 (drawAtZoom).
       const k = r.width / svg.viewBox.baseVal.width;
       return {
         box: svg.getAttribute("viewBox"),
@@ -5148,7 +5148,7 @@ test("a voice no barline closes, or a plain one does, has one place more past th
       const r = svg.getBoundingClientRect();
       const beat = svg.querySelector(".mdm-score-cursor__beat").getBoundingClientRect();
       // Where the staff ends in the drawing's own units, which its width is
-      // given in: the drawing stands at the page's 0.9 (drawAtZoom).
+      // given in: the drawing stands at the page's 0.81 (drawAtZoom).
       const k = r.width / svg.viewBox.baseVal.width;
       return { width: Number(svg.getAttribute("width")), cut: Math.max(0, beat.right - r.right), staff: (svg.querySelector("g.abcjs-staff").getBoundingClientRect().right - r.left) / k };
     });
@@ -9495,7 +9495,13 @@ async function scoreDown(page, down) {
 
 test("the score the cursor is on stays where it stands as the score panel comes and goes and the text wraps again (SM114)", { skip }, async () => {
   for (const [what, text, tall, down] of [
-    ["the paragraph in the pane", PUSHED, 700, 520],
+    // 470 and not the 520 it was on the page at 0.9: on the page at 0.81
+    // the paragraph over the second score is shorter, and with that score
+    // 520px down the pane the foot of the first stood 32px into it, so the
+    // mode put the cursor on the first and held that one (2026-11-26). At
+    // 470 the first one's foot is 18px over the head of the pane, and the
+    // 154px the text gains is still more than the 132 under the score.
+    ["the paragraph in the pane", PUSHED, 700, 470],
     ["the paragraphs over the head of the pane", OVERHEAD, 700, 420],
     ["the paragraphs over the head of the pane, the score high in it", OVERHEAD, 700, 150],
   ]) {
@@ -9524,6 +9530,10 @@ test("the score the cursor is on stays where it stands as the score panel comes 
     const stood = await paneOf(h.page);
     let c = await cursor(h.page);
     assert.ok(c && c.top >= stood.paneTop && c.bottom <= stood.paneBottom, what + ": the cursor is not in the pane as the mode starts: " + JSON.stringify([c, stood]));
+    // On the second score, which is the one read here: on a first score the
+    // pane still shows a part of, the cursor holds that one.
+    const onSecond = await h.page.evaluate(() => (document.querySelector("#app .mdm-score-cursor").closest(".mdm-score").getAttribute("data-mdm-source") || "").indexOf("K:G") >= 0);
+    assert.ok(onSecond, what + ": the mode put the cursor on the first score, which the pane still showed, so this reads nothing");
     const stays = async (why) => {
       const now = await paneOf(h.page);
       assert.ok(now.score && Math.abs(now.score.top - stood.score.top) <= 1, what + ": " + why + ": it stood at " + stood.score.top + " and stands at " + (now.score && now.score.top));

@@ -64,16 +64,17 @@ body {
    scroller's 50px are not multiplied (the rail and the numbers keep their
    size, and need their room whatever the zoom). A hairline stays a pixel as
    well, the finest rule the screen draws at any size.
-   At the zoom's 100 the page is set at 0.9 of those lengths (PAGE_AT in
-   main.js): what the zoom's 90 drew until 2026-11-16, the size the owner
-   asked a document to open at, named 100 that day. The exported page is set
+   At the zoom's 100 the page is set at 0.81 of those lengths (PAGE_AT in
+   main.js): what the zoom's 90 drew until 2026-11-26, as 0.9 was what it
+   drew until 2026-11-16, the size the owner asked a document to open at and
+   named 100 on each of those days. The exported page is set
    at the same factor (--mdm-zoom in mdm-look.css), so 100 is still the page
    an export shows, and its print rules divide their scale by it, so a sheet
    prints that page at the size paper has always had. A reader magnifies the
    page with the browser's own zoom. Before main.js has drawn the zoom, the
    factor is its 100's. */
 #app {
-  --mdm-zoom: 0.9;
+  --mdm-zoom: 0.81;
 }
 /* Whatever the browser paints itself inside the editor, the scrollbars above
    all, follows the side the editor is showing rather than the side VS Code is

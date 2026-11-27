@@ -20,7 +20,7 @@ const { toEditor, fromEditor, frontMatter } = require("../vscode-mdm/transforms.
 // (PAGE_AT in vscode-mdm/media/main.js), and a level of a frame at it, which
 // is a whole number of pixels: a quote's 17 with its bar of 3, and a list's
 // 1.5em (--mdm-frame-step, --mdm-frame-bar and --mdm-list-step in style.css).
-const PAGE = 0.9;
+const PAGE = 0.81;
 const STEP = Math.round(17 * PAGE);
 const BAR = Math.round(3 * PAGE);
 const LEVEL = Math.round(1.5 * 16 * PAGE);
@@ -1659,8 +1659,8 @@ test("a blank line between paragraphs is an em, not a line of prose", { skip }, 
     };
   });
   assert.match(seen.blank.cls, /mdm-blank/, "the blank line of the prose is not marked");
-  // To the 1/64 px the engine lays a box out in: an em of the page's 14.4px
-  // comes out 14.40625.
+  // To the 1/64 px the engine lays a box out in: an em of the page's 12.96px
+  // at 0.81 (at 0.9 an em of 14.4px came out 14.40625).
   assert.ok(Math.abs(seen.blank.height - seen.em) <= 1 / 64, "the blank line is not an em tall: " + seen.blank.height + " for " + seen.em);
   // What separates the paragraphs is that em and nothing else.
   assert.equal(Math.round(seen.gap), Math.round(seen.em), "the paragraphs are not an em apart");
@@ -2189,6 +2189,10 @@ test("the four block glyphs are one drawing: the task bars, and a marker of thei
 // the fallback drawing every word and a naive test passes for the wrong
 // reason. The canvas measures a real run of glyphs in each family, and Latin
 // Modern is narrower than both the fallback serif and the sans.
+//
+// KaTeX's size is its own 1.21em of the prose's 16px at the page's factor, as
+// Chrome writes it: 17.424px at 0.9, 15.6816px at 0.81.
+const KATEX_SIZE = +(16 * 1.21 * PAGE).toFixed(4) + "px";
 async function faceOf(page) {
   return page.evaluate(async () => {
     await document.fonts.ready;
@@ -2298,7 +2302,7 @@ test("the text is set in the roman, and the Font list hands it back to the sans"
   // Computer Modern needs beside a sans, and with the words now drawn at the
   // sans's x-height that is the measurement it was made against. The vendored
   // sheet's `font` shorthand keeps the adjust off the maths by itself.
-  assert.equal(first.katex, "17.424px", "the maths was resized under the roman");
+  assert.equal(first.katex, KATEX_SIZE, "the maths was resized under the roman");
   // The face is chosen from a list, Font in the Page menu (and the A of the
   // row of favorites, which opens the same rows), each face by the name a
   // reader would call it, the one the text is set in ticked: from the first
@@ -2327,7 +2331,7 @@ test("the text is set in the roman, and the Font list hands it back to the sans"
   // maths is the 1.21 it always was on both sides of the switch.
   assert.equal(second.adjust, "none", "the sans came out adjusted");
   assert.equal(second.factor, 1, "something is scaling the sans");
-  assert.equal(second.katex, "17.424px", "the maths did not stay at 1.21");
+  assert.equal(second.katex, KATEX_SIZE, "the maths did not stay at 1.21");
   assert.ok(!second.ticked, "the roman is still ticked with the text in the sans");
   assert.ok(second.sansTicked, "the sans is not ticked with the text in it");
   assert.equal(second.name, "Font");
@@ -2345,7 +2349,7 @@ test("an editor left in the sans comes back in the sans", { skip }, async () => 
   assert.ok(!face.roman, "the seeded sans did not survive the opening");
   assert.match(face.text, /-apple-system/);
   assert.equal(face.adjust, "none");
-  assert.equal(face.katex, "17.424px");
+  assert.equal(face.katex, KATEX_SIZE);
   assert.ok(!face.ticked, "the roman came up ticked over a text in the sans");
   assert.ok(face.sansTicked, "the sans did not come up ticked");
   assert.equal(face.name, "Font");
@@ -2545,10 +2549,15 @@ test("the prose is justified to both edges, and the Justified text row sets it r
       assert.ok(Math.abs(row.gap) < 1, key + "has a row " + row.gap + "px short of the edge: " + JSON.stringify(justified[key]));
     }
   }
-  // A heading and a comment are set as typed.
-  for (const key of ["A heading wr", "<!-- A comme"]) {
+  // A heading and a comment are set as typed: they wrap, and their rows are
+  // the rows they have ragged, read below once the row has been pressed. A
+  // first row that ended more than 5 px short of the edge was the sign until
+  // the page was set at 0.81, where the comment's ends 2.8 px short, ragged
+  // and in the code face, because its next word does not fit the room left
+  // (measured 2026-11-26: its spaces 6.65 px wide, as in its last row).
+  const TYPED_KEYS = ["A heading wr", "<!-- A comme"];
+  for (const key of TYPED_KEYS) {
     assert.ok(justified[key], key + " did not wrap: " + JSON.stringify(Object.keys(justified)));
-    assert.ok(justified[key][0].gap > 5, key + " was justified: " + JSON.stringify(justified[key]));
   }
   // And the source of the table more so: its line is one row, and what does
   // not fit the column is held by the card and not by a second row.
@@ -2603,6 +2612,9 @@ test("the prose is justified to both edges, and the Justified text row sets it r
       justified[key].map((row) => row.end),
       key + "breaks on different words ragged and justified"
     );
+  }
+  for (const key of TYPED_KEYS) {
+    assert.deepEqual(justified[key], ragged[key], key + " was justified: " + JSON.stringify(justified[key]) + " where ragged it is " + JSON.stringify(ragged[key]));
   }
   const after = await caret();
   assert.ok(Math.abs(after.letter - before.letter) > 3, "the letter under the caret did not move; nothing was tested: " + JSON.stringify([before, after]));
@@ -3638,10 +3650,11 @@ test("in monospace the caret is the editor's own, and the words' again beside it
 
 // In the mark of a note the caret is as tall as the mark's brackets. The
 // mark, `[^n]` with a caret in it, is set at three quarters of the row's
-// size and half an em of its own over the row (6px in prose, 9 on a `##`),
-// and the caret there was the row's: 23.1px in the roman beside brackets of
-// 14.8, first gone up with the mark, its foot 6px over the descenders of the
-// words beside it, and then held down on the row. The owner saw both on
+// size and half an em of its own over the row (6px in prose, 9 on a `##`,
+// at the factor 1; 4.86 and 7.29 at the page's 0.81), and the caret there
+// was the row's: 23.1px in the roman beside brackets of 14.8, first gone up
+// with the mark, its foot 6px over the descenders of the words beside it,
+// and then held down on the row. The owner saw both on
 // 2026-10-12 and wanted neither: the caret is fitted to the brackets, their
 // top and their foot, where the mark stands. It is the row's caret again
 // after the mark.
@@ -3726,8 +3739,10 @@ test("in the mark of a note the caret is as tall as its brackets, and the row's 
         const m = await caretAgainstBrackets(h.page, open);
         const which = face + ", " + row + ", " + where + ": ";
         assert.equal(m.letter, "[", which + "the fixture's mark does not open with a bracket there");
-        // Raised to begin with, or this would be a row like any other.
-        assert.ok(m.raised >= 5, which + "the mark is set " + m.raised + " px over the row");
+        // Raised to begin with, or this would be a row like any other: by 5
+        // of the 6 px it rises at the factor 1, taken at the page's factor
+        // (4.05 of the 4.86 it rises in prose at 0.81).
+        assert.ok(m.raised >= 5 * PAGE, which + "the mark is set " + m.raised + " px over the row");
         assert.ok(
           Math.abs(m.over) <= 0.4 && Math.abs(m.under) <= 0.4,
           which + "the caret is " + m.height + " px, " + m.over + " px off the top of the brackets (" +
@@ -5681,6 +5696,9 @@ const OPEN_LINKS = [
   "[^1]: The note.",
   "",
 ].join("\n");
+// The code face's 0.88em of the prose's 16px at the page's factor, as Chrome
+// writes it: 12.672px at 0.9, 11.4048px at 0.81.
+const ADDRESS_SIZE = +(16 * 0.88 * PAGE).toFixed(4) + "px";
 
 test("an open link sets its marks in grey and its address in the code face and the faint ink, and so do its twins", { skip }, async () => {
   for (const side of ["light", "dark"]) {
@@ -5754,7 +5772,7 @@ test("an open link sets its marks in grey and its address in the code face and t
         else if (r.kind === "address") {
           assert.equal(r.colour, seen.faint, at + ": an address out of the faint ink");
           assert.equal(r.face, seen.code, at + ": an address out of the code face");
-          assert.equal(r.size, "12.672px", at + ": an address not at 0.88 of the prose");
+          assert.equal(r.size, ADDRESS_SIZE, at + ": an address not at 0.88 of the prose");
         }
       }
     };
@@ -5973,7 +5991,7 @@ test("an address printed as it is written is set in the code face at the size of
     assert.deepEqual(own.addresses.map((a) => a.text), printed, "the addresses changed as a link opened" + which);
     assert.deepEqual(
       own.destinations,
-      [{ text: "https://example.org/own", size: "12.672px", addresses: 0 }],
+      [{ text: "https://example.org/own", size: ADDRESS_SIZE, addresses: 0 }],
       "where an open link goes" + which
     );
     assert.deepEqual(h.errors, []);
@@ -6775,7 +6793,8 @@ test("a task's box stands on the middle of the capital, half an em before its te
     for (const [i, row] of rows.entries()) {
       const where = `task ${i + 1}, ${face}: ` + JSON.stringify(row);
       assert.ok(row.cap > 10 * PAGE, "the capital is not the line's, " + where);
-      // 13px at the page's 0.9, to the 1/64 px the engine lays it out in.
+      // 13px at the page's factor (10.53 at 0.81), to the 1/64 px the engine
+      // lays it out in.
       assert.ok(Math.abs(row.width - 13 * PAGE) <= 1 / 64, "the box's width, " + where);
       assert.ok(Math.abs(row.height - 13 * PAGE) <= 1 / 64, "the box's height, " + where);
       assert.ok(Math.abs(row.middles) <= 0.5, "the box is not on the middle of the capital, " + where);
@@ -7089,10 +7108,10 @@ const scoreWords = (page, tune) =>
       Array.from(svg.querySelectorAll(".abcjs-title")).find((e) => e.getAttribute("font-size"));
     const ours = document.querySelector("#app code.language-abc svg");
     // Read at the engraving's own size, the scratch one's: the editor draws
-    // its score at the page's 0.9 (drawAtZoom), and Chrome rounds the box of
-    // an SVG text at the size it is drawn at, so an annotation abcjs
-    // reserved 17 for read 17.78 in the drawing's units (16 pixels of the
-    // screen over 0.9), and a title's ink was 0.9 of the scratch one's.
+    // its score at the page's factor (drawAtZoom), and Chrome rounds the box
+    // of an SVG text at the size it is drawn at, so at 0.9 an annotation
+    // abcjs reserved 17 for read 17.78 in the drawing's units (16 pixels of
+    // the screen over 0.9), and a title's ink was 0.9 of the scratch one's.
     const drawnAt = [ours.style.width, ours.style.height];
     ours.style.width = ours.getAttribute("width") + "px";
     ours.style.height = ours.getAttribute("height") + "px";
@@ -7449,7 +7468,7 @@ for (const face of ["roman", "sans"]) {
       seed: { settings: { textFont: face } },
     });
     const s = await headingSizes(h.page);
-    // The sizes the sheet names, at the page's 0.9.
+    // The sizes the sheet names, at the page's factor.
     const at = (px) => +(px * PAGE).toFixed(3);
     assert.equal(s.body, at(16));
     // Markdown's own three: the title, a section, a subsection.
@@ -7490,7 +7509,7 @@ const headingLines = (page) =>
 test("a quote in a quote and a callout in a quote wear one bar per level, and a drawn block stands inside them", { skip }, async () => {
   // buildDecorations writes the frame of a line (its levels, outermost
   // first) as one gradient of bars and an inset of 17 px a level (STEP at
-  // the page's 0.9, a whole number of pixels, with a bar of BAR), and a
+  // the page's factor, a whole number of pixels, with a bar of BAR), and a
   // block drawn instead of its source takes the frame on a wrapper. Read
   // against the column: the text of a line stands past its bars, a nested
   // quote's second bar starts 17 px in, a callout's bar is in its colour
@@ -7612,7 +7631,7 @@ test("a list hangs under its text, level by level, with the marker drawn in the 
       ruleX: wrap ? Math.round(wrap.querySelector(".mdm-hr").getBoundingClientRect().left - left) : null,
     };
   });
-  // A level is 1.5em in whole pixels (LEVEL, 22 at the page's 0.9).
+  // A level is 1.5em in whole pixels (LEVEL, 19 at the page's 0.81).
   const L = LEVEL;
   assert.deepEqual(got.levels, [L, 2 * L, 3 * L, L, L, L, L], "text set in " + L + " px a level: " + JSON.stringify(got));
   assert.equal(got.hanging, 3 * L, "the wrapped row hangs under the text: " + JSON.stringify(got));
@@ -7928,9 +7947,13 @@ const settle = (page) =>
 // scrolls the editor sideways on this document any more, measured at every
 // pane from 900 px down to 360: a line of source too long for the column is
 // reached inside its own card now.)
+//
+// The equation is 469 px at the page's 0.81 (521 at 0.9), so a pane of 600,
+// a column of 500, holds it and tests nothing; at 540 and 500 the column is
+// 440 and 400, and the equation has 29 and 69 px to scroll (2026-11-26).
 test("a narrow pane narrows the column, and a wide equation scrolls in its own box", { skip }, async () => {
   const h = await open({ scores: 0, seed: { settings: { textFont: "roman" } } });
-  for (const width of [600, 500]) {
+  for (const width of [540, 500]) {
     await h.page.setViewport({ width, height: 1600 });
     await settle(h.page);
     const m = await h.page.evaluate(() => {
@@ -8031,16 +8054,19 @@ test("the page never scrolls sideways, whatever the toolbar hangs over the edge"
 // drawing does, so a score is drawn at the same size with a fill as without
 // one, at every width. It used to keep its 0.8em and take it out of the
 // drawing as soon as the column was narrower than both: 574 px against 600 in
-// a 600 px column. 850 is a pane where the padding gives way only in part.
+// a 600 px column. 710 is a pane where the padding gives way only in part.
 test("a fill under a score never makes the drawing smaller", { skip }, async () => {
   const sizes = {};
   for (const fill of ["none", "paper"]) {
     const h = await open({ scores: 0, seed: { settings: { textFont: "roman", scoreFill: fill } } });
     await h.page.waitForFunction(() => document.querySelector("#app .mdm-score code.language-abc svg[data-mdm-fit]"));
     sizes[fill] = [];
-    // At 780 the column (680) holds the drawing (666, the page's 0.9 of 740)
-    // with less than its ground to spare on either side: the width between.
-    for (const width of [1400, 780, 700, 400]) {
+    // At 710 the column (610) holds the drawing (599.4, the page's 0.81 of
+    // 740) with less than its ground (10.37) to spare on either side: the
+    // width between. At the page's 0.9 that was 780, a column of 680 about a
+    // drawing of 666, and at 0.81 a pane of 780 sets the whole column (664),
+    // which leaves the ground whole (2026-11-26).
+    for (const width of [1400, 710, 700, 400]) {
       await h.page.setViewport({ width, height: 1600 });
       await settle(h.page);
       sizes[fill].push(
@@ -8071,8 +8097,8 @@ test("a fill under a score never makes the drawing smaller", { skip }, async () 
   // in between, none once the column is narrower than the drawing.
   const pads = sizes.paper.map((s) => s.pad);
   const all = " (the ground at each width: " + JSON.stringify(sizes.paper) + ")";
-  // 0.8em of the page's 14.4px, which Chrome holds as 11.516 px once it
-  // goes through a clamp().
+  // 0.8em of the page's 12.96px, which Chrome holds as 10.359 px once it
+  // goes through a clamp() (and 0.8em of 14.4px as 11.516 at the page's 0.9).
   const ground = 0.8 * 16 * PAGE;
   assert.ok(Math.abs(pads[0] - ground) < 0.05, "no ground beside a drawing with room to spare" + all);
   assert.ok(pads[1] > 0 && pads[1] < ground - 0.05, "the ground did not give way in part" + all);

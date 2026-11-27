@@ -78,9 +78,9 @@
   --mdm-table-right: auto;
   --mdm-table-caption-align: center;
   /* The page at the editor's 100 (PAGE_AT in vscode-mdm/media/main.js and
-     --mdm-zoom in its style.css): 0.9 of the lengths this sheet names, the
-     owner's ask of 2026-11-16, so that the editor at 100 is still the page
-     an export shows. The lengths this sheet lays the document out with are
+     --mdm-zoom in its style.css): 0.81 of the lengths this sheet names,
+     the owner's ask of 2026-11-16 (0.9) and of 2026-11-26 (0.9 of that), so
+     that the editor at 100 is still the page an export shows. The lengths this sheet lays the document out with are
      multiplied by it, as the editor's are by its zoom, and what is set in ems of those
      follows by itself; the rems of Quarto's own rules (the title block
      first) follow the root, which is set at its 17px by the same factor.
@@ -91,7 +91,7 @@
      frames are (--mdm-frame-* in its style.css): a border is drawn in whole
      pixels, so a callout's bar of 2.7px came out 2 here beside the editor's
      2.7 (html.test.js, 2026-11-16). */
-  --mdm-zoom: 0.9;
+  --mdm-zoom: 0.81;
   --bs-root-font-size: calc(17px * var(--mdm-zoom));
   --mdm-frame-step: calc(17px * var(--mdm-zoom));
   --mdm-frame-bar: calc(3px * var(--mdm-zoom));
@@ -151,9 +151,10 @@ body {
    page, which is the line-break test the export rule is stated in terms of.
    So the width is the editor's own formula instead. There the pane carries
    `padding: 0 50px` and the column is `max-width: 820px` inside it, which is
-   min(820, pane - 100), the 820 at the page's factor since 2026-11-16 (738
-   at 0.9); here the viewport plays the pane. At 1400 that is 738 on both
-   sides, at 800 it is 700 on both, and below 838 the two shrink together.
+   min(820, pane - 100), the 820 at the page's factor since 2026-11-16
+   (664.2 at 0.81, 2026-11-26); here the viewport plays the pane. At 1400
+   that is 664.2 on both sides, at 700 it is 600 on both, and below 764 the
+   two shrink together.
    The column then overflows its grid track, which is what `justify-self`
    answers: an auto margin has no free space to share once the item is wider
    than its track and resolves to zero, leaving the column hanging off the
@@ -163,7 +164,7 @@ body {
    One approximation, stated because it is measured: 100vw counts the
    scrollbar and the editor's pane does not, so on a window narrow enough for
    the column to shrink the page reads about 15 px wider than the editor.
-   Above 838 px, where both sit at a flat 738, the two are exact. */
+   Above 764 px, where both sit at a flat 664.2, the two are exact. */
 body main.content {
   width: min(calc(820px * var(--mdm-zoom)), calc(100vw - 100px));
   max-width: none;
@@ -419,14 +420,17 @@ body main.content .quarto-figure-right > figure > figcaption {
 body main.content .quarto-figure > figure:has(figure.mdm-block) > figcaption {
   text-align: var(--mdm-score-caption-align);
 }
-/* A labelled figure that names its own `fig-align` has Quarto write the
+/* Between a figure's picture and the caption under it, Quarto's 0.5rem
+   under the picture (`.figure-img`), over the picture's zoom (above), the
+   editor's 0.53em (`.mdm-figure .mdm-image` in media/style.css). A
+   labelled figure that names its own `fig-align` has Quarto write the
    figure's classes on its picture as well (`<img class="quarto-figure
    quarto-figure-right figure-img">`, 1.11.9), and with them the 1em under
    a figure: 14.4px between such a picture and its caption where every
    other figure has the picture's 0.5rem, 7.65px, and the editor its 7.6
-   (measured 2026-11-21). */
-body main.content img.quarto-figure.figure-img {
-  margin-bottom: 0.5rem;
+   (measured 2026-11-21). This rule outranks both. */
+body main.content img.figure-img {
+  margin-bottom: calc(0.5rem / var(--mdm-picture-zoom, 1));
 }
 /* A caption over its picture (`fig-cap-location: top`, the figure's own or
    the header's) stands as far from it as one under it, and the picture
@@ -435,7 +439,7 @@ body main.content img.quarto-figure.figure-img {
    than the editor's (`.mdm-figure--cap-top` in media/style.css; measured
    2026-11-21). */
 body main.content figure:has(> figcaption:first-child) img.figure-img {
-  margin-top: 0.5rem;
+  margin-top: calc(0.5rem / var(--mdm-picture-zoom, 1));
   margin-bottom: 0;
 }
 /* A caption, under a figure or at a table, in the ink of the prose, as the
@@ -875,9 +879,17 @@ body img {
    is, which is what a zoom on the picture does to each. A width in ems is
    already the prose's and is left out, as the editor leaves it, and so is
    the mark Quarto sets beside an ORCID in ems of the names: zoomed, it came
-   out at 0.81 of its size. */
+   out at 0.81 of its size. The zoom takes the picture's own margins with
+   it, and those are lengths of the page already (Quarto's 0.5rem under a
+   figure's picture, on a root set at the factor), so a margin of a zoomed
+   picture is written over the zoom it is drawn at, --mdm-picture-zoom,
+   which is 1 on a picture the zoom leaves alone: zoomed twice, the air
+   between a picture and its caption was 0.5rem at the factor of the
+   factor, 5.56px at 0.81 where the editor has 6.87 (6.88 against 7.63 at
+   0.9, inside the pixel html.test.js allowed; measured 2026-11-26). */
 body main.content img:not(#title-block-header img, [style*="em"], [style*="ex"], [style*="ch"]) {
   zoom: var(--mdm-zoom);
+  --mdm-picture-zoom: var(--mdm-zoom);
 }
 /* A highlight, Pandoc's `[word]{.mark}`. Left to the browser this is pure
    #ffff00 with black letters (Chrome, measured, in both colour schemes),
@@ -1567,6 +1579,16 @@ body .mdm-audio {
 body .mdm-audio:focus {
   outline: none;
 }
+/* The slot the filter writes under every score (render_html in mdm.lua)
+   holds a player only under a `.play` block (mountPlayer in mdm.js), and
+   empty it is no part of the page. Drawn, its 8px over the bar folded into
+   the margin under the score, and a caption under a score that is no
+   `.play` stood 8px under the engraving where the editor stands it 0.53em,
+   6.87px at the page's 0.81 (7.63 at 0.9, inside the pixel html.test.js
+   allowed; measured 2026-11-26). */
+body .mdm-audio:empty {
+  display: none;
+}
 body .mdm-audio .abcjs-inline-audio {
   height: 30px;
   padding: 0 8px 0 4px;
@@ -2191,8 +2213,8 @@ body .mdm-audio .abcjs-loading-svg circle {
      sweep, for a reason not found (0, 0.5 and 1.1 px: none). Otherwise the
      page is the same to the word box on example.mdm and on a seven-sheet
      document, header hidden and shown.
-     Since the page is set at 0.9 (--mdm-zoom, 2026-11-16) the clip is at
-     the top of the box: half a pixel over it doubled the bookmark of every
+     Since the page is set under 1 (--mdm-zoom, 0.9 on 2026-11-16 and 0.81
+     since 2026-11-26) the clip is at the top of the box: half a pixel over it doubled the bookmark of every
      heading that opened a sheet, the four of html.test.js's fixture, and
      so did a quarter of one, where none doubles nothing. The cost is the
      one named above, read at the scale of then: a row off the tip of some

@@ -50,10 +50,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The page at the zoom's 100, as a factor of the lengths the sheet names
 // (PAGE_AT in vscode-mdm/media/main.js): the numbers below were measured at
 // 1 on the page exported from these headers (2026-10-04) and are measured
-// again at 0.9 (2026-11-16), each the old one times the factor, but for a
-// hairline, which stays a pixel, and a row's leading where the face rounds
-// it, both of which the exported page shares (html.test.js).
-const PAGE = 0.9;
+// again at 0.9 (2026-11-16) and at 0.81 (2026-11-26, on a Mac), each the old
+// one times the factor, but for a hairline, which stays a pixel, and a row's
+// leading where the face rounds it, both of which the exported page shares
+// (html.test.js).
+const PAGE = 0.81;
 
 const HEADER = [
   "---",
@@ -228,18 +229,18 @@ test("the block is set at the page's sizes and with the page's spaces", { skip }
     };
   });
   // 18.2, 49, 5.3, 10.6 and 17 at 1; the rule under the title stays 1px.
-  assert.equal(m.overTitle, 16.4, "the air over the title");
-  assert.equal(m.titleHeight, 44.2, "the title's row and its rule");
-  assert.equal(m.overSubtitle, 4.8, "between the title and the subtitle");
-  assert.equal(m.overNames, 9.6, "between the subtitle and the names");
-  assert.equal(m.underBlock, 15.3, "under the block");
+  assert.equal(m.overTitle, 14.8, "the air over the title");
+  assert.equal(m.titleHeight, 39.9, "the title's row and its rule");
+  assert.equal(m.overSubtitle, 4.3, "between the title and the subtitle");
+  assert.equal(m.overNames, 8.6, "between the subtitle and the names");
+  assert.equal(m.underBlock, 13.8, "under the block");
   assert.equal(m.column, 0, "the block is not the column wide");
-  assert.equal(m.titleSize, "28.8px");
+  assert.equal(m.titleSize, 32 * PAGE + "px");
   assert.equal(m.titleWeight, "600");
   assert.equal(m.rule, "1px");
-  assert.equal(m.subtitleSize, "19.125px");
+  assert.equal(m.subtitleSize, "17.2125px");
   assert.equal(m.subtitleWeight, "300");
-  assert.equal(m.nameSize, "12.96px");
+  assert.equal(m.nameSize, "11.664px");
   assert.notEqual(m.nameInk, m.ink, "the names are in the ink of the prose, not at 72% of it");
   assert.equal(m.margins, "0px 0px", "a margin on the widget, which CodeMirror does not measure");
   assert.deepEqual(h.errors, []);
@@ -1744,11 +1745,11 @@ test("an abstract written as a block is paragraphs, and one written on a line a 
     paragraphs: ["One paragraph.", "Another with emphasis."],
     breaks: 0,
     text: "One paragraph.Another with emphasis.",
-    size: "12.96px",
-    label: ["Abstract", "uppercase", "11.52px", "0.8"],
+    size: "11.664px",
+    label: ["Abstract", "uppercase", "10.368px", "0.8"],
   });
   assert.deepEqual(await shape(block.page, ".mdm-title-description"), {
-    paragraphs: ["A description folded."], breaks: 0, text: "A description folded.", size: "12.96px", label: null,
+    paragraphs: ["A description folded."], breaks: 0, text: "A description folded.", size: "11.664px", label: null,
   });
   assert.deepEqual(block.errors, []);
   await block.close();
@@ -1757,10 +1758,10 @@ test("an abstract written as a block is paragraphs, and one written on a line a 
   // a line break.
   const inline = await editor('---\ntitle: T\nabstract: "On *one* line."\ndescription: |-\n  First.\n\n  Second.\n---\n\n' + BODY, false);
   assert.deepEqual(await shape(inline.page, ".mdm-title-abstract"), {
-    paragraphs: [], breaks: 0, text: "On one line.", size: "14.4px", label: ["Abstract", "uppercase", "11.52px", "0.8"],
+    paragraphs: [], breaks: 0, text: "On one line.", size: 16 * PAGE + "px", label: ["Abstract", "uppercase", "10.368px", "0.8"],
   });
   assert.deepEqual(await shape(inline.page, ".mdm-title-description"), {
-    paragraphs: [], breaks: 1, text: "First.Second.", size: "14.4px", label: null,
+    paragraphs: [], breaks: 1, text: "First.Second.", size: 16 * PAGE + "px", label: null,
   });
   assert.deepEqual(inline.errors, []);
   await inline.close();
@@ -1772,8 +1773,9 @@ test("an abstract written as a block is paragraphs, and one written on a line a 
 });
 
 // The sizes and the spaces of those parts, as measured on the page exported
-// from this very header on 2026-10-04, a 16px body and a column of 820, and
-// at the page's 0.9 since 2026-11-16 (14.4px and 738)
+// from this very header on 2026-10-04, a 16px body and a column of 820, at
+// the page's 0.9 from 2026-11-16 (14.4px and 738), and at its 0.81 since
+// 2026-11-26 (12.96px and 664.2)
 // (html.test.js sets the two surfaces side by side, in either face). Numbers
 // here, so that a rule of the editor's sheet that drifts is caught without a
 // Quarto to render the page.
@@ -1815,29 +1817,29 @@ test("the rest of the block is set at the page's sizes and with the page's space
       aligned: [cs(".mdm-title-abstract > p").textAlign, cs(".mdm-title-author p").textAlign, cs(".mdm-title-date p").textAlign, cs(".mdm-title").textAlign],
     };
   });
-  assert.equal(m.column, 738);
+  assert.equal(m.column, 820 * PAGE);
   // Left, top and height of each, from the head of the block.
-  assert.deepEqual(m.author, [[0, 107.4, 22], [0, 130.7, 22]], "the authors");
-  assert.deepEqual(m.affiliation, [[376.2, 107.4, 22], [376.2, 130.7, 22]], "the affiliations");
-  assert.deepEqual(m.date, [0, 154, 22], "the date");
-  assert.deepEqual(m.modified, [376.2, 154, 22], "the day it was modified");
-  assert.deepEqual(m.doi, [0, 177.3, 22], "the DOI");
-  assert.deepEqual(m.abstractLabel, [0, 212.1, 19.6], "the word over the abstract");
-  assert.deepEqual(m.abstract, [[0, 231.7, 44.8], [0, 289.4, 22]], "the abstract");
-  assert.deepEqual(m.keywordsLabel, [0, 323, 19.6], "the word over the keywords");
-  assert.deepEqual(m.keywords, [0, 342.5, 22], "the keywords");
-  assert.equal(m.first, 379.8, "the first line of the document under the block");
-  assert.deepEqual(m.sizes, ["12.96px", "12.96px", "12.96px", "11.52px"]);
+  assert.deepEqual(m.author, [[0, 96.8, 19.8], [0, 117.7, 19.8]], "the authors");
+  assert.deepEqual(m.affiliation, [[338.6, 96.8, 19.8], [338.6, 117.7, 19.8]], "the affiliations");
+  assert.deepEqual(m.date, [0, 138.7, 19.8], "the date");
+  assert.deepEqual(m.modified, [338.6, 138.7, 19.8], "the day it was modified");
+  assert.deepEqual(m.doi, [0, 159.7, 19.8], "the DOI");
+  assert.deepEqual(m.abstractLabel, [0, 191, 17.6], "the word over the abstract");
+  assert.deepEqual(m.abstract, [[0, 208.6, 40.7], [0, 261, 19.8]], "the abstract");
+  assert.deepEqual(m.keywordsLabel, [0, 291.2, 17.6], "the word over the keywords");
+  assert.deepEqual(m.keywords, [0, 308.8, 19.8], "the keywords");
+  assert.equal(m.first, 342.4, "the first line of the document under the block");
+  assert.deepEqual(m.sizes, ["11.664px", "11.664px", "11.664px", "10.368px"]);
   // Two halves of the column beside a gap of an em, each to the 1/64 px
-  // the engine lays a track out in (361.797 and 361.812 for 361.8).
+  // the engine lays a track out in (325.609 and 325.625 for 325.62).
   for (const c of m.columns.slice(0, 2)) {
-    assert.ok(c.split(" ").every((w) => Math.abs(parseFloat(w) - (738 - 16 * PAGE) / 2) <= 1 / 64), "the columns are " + c);
+    assert.ok(c.split(" ").every((w) => Math.abs(parseFloat(w) - (820 * PAGE - 16 * PAGE) / 2) <= 1 / 64), "the columns are " + c);
   }
-  assert.equal(m.columns[2], "14.4px");
+  assert.equal(m.columns[2], 16 * PAGE + "px");
   // The marks: an em square for the envelope, where the page's icon stands,
   // and 0.8em for ORCID's.
-  assert.deepEqual([m.envelope[0], m.envelope[2]], [97.6, 13], "the envelope");
-  assert.deepEqual([m.orcid[0], m.orcid[1], m.orcid[2]], [115.8, 114.5, 10.4], "the ORCID mark");
+  assert.deepEqual([m.envelope[0], m.envelope[2]], [87.9, 11.7], "the envelope");
+  assert.deepEqual([m.orcid[0], m.orcid[1], m.orcid[2]], [104.3, 102.9, 9.3], "the ORCID mark");
   assert.equal(m.envelopeOpacity, "0.7");
   assert.equal(m.linkInk, true);
   assert.deepEqual(m.aligned, ["justify", "justify", "justify", "start"]);
@@ -1863,8 +1865,8 @@ test("the rest of the block is set at the page's sizes and with the page's space
     return { columns: columns, name: range.getBoundingClientRect().width, rows: Math.round(name.getBoundingClientRect().height) };
   });
   assert.ok(wide.columns[0] > 420 * PAGE && wide.columns[0] >= wide.name - 0.5, "the column of the names is " + wide.columns[0] + "px for a name of " + wide.name);
-  assert.ok(Math.abs(wide.columns[0] + wide.columns[1] + 16 * PAGE - 738) <= 0.5, "the two columns and their gap are not the column: " + wide.columns);
-  assert.equal(wide.rows, 22, "the long name was broken over two rows");
+  assert.ok(Math.abs(wide.columns[0] + wide.columns[1] + 16 * PAGE - 820 * PAGE) <= 0.5, "the two columns and their gap are not the column: " + wide.columns);
+  assert.equal(wide.rows, 20, "the long name was broken over two rows");
   assert.deepEqual(long.errors, []);
   await long.close();
 });
@@ -1889,11 +1891,11 @@ test("the categories and the description stand under the title as on the page", 
     };
   });
   // [79.2, 32.9], 24.9 and 10.4px, 6.4, [112, 27.2] and 139.2 at 1.
-  assert.deepEqual(m.tags, [71.3, 29.8]);
-  assert.deepEqual(m.tag, [22.6, "9.36px", "uppercase", "0.6", "1px", "5.7375px"]);
-  assert.equal(m.gap, 5.8);
-  assert.deepEqual(m.description, [101.1, 24.5]);
-  assert.equal(m.names, 125.6);
+  assert.deepEqual(m.tags, [64.3, 27]);
+  assert.deepEqual(m.tag, [20.5, "8.424px", "uppercase", "0.6", "1px", "5.16375px"]);
+  assert.equal(m.gap, 5.2);
+  assert.deepEqual(m.description, [91.3, 22]);
+  assert.equal(m.names, 113.3);
   assert.deepEqual(h.errors, []);
   await h.close();
 });

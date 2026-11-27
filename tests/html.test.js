@@ -22,12 +22,12 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 // The page on screen, the editor's at its 100 and the exported one alike, is
-// set at 0.9 of the lengths the sheets name (PAGE_AT in vscode-mdm/media/
+// set at 0.81 of the lengths the sheets name (PAGE_AT in vscode-mdm/media/
 // main.js, --mdm-zoom in mdm-look.css), and the print rules divide their
 // scale by it: a sheet is the screen's page at the size paper always had, so
-// a pixel of either screen is printed at 1/0.9 of the paper's pixel, PT
-// below (2026-11-16).
-const PAGE_AT = 0.9;
+// a pixel of either screen is printed at 1/0.81 of the paper's pixel, PT
+// below (0.9 on 2026-11-16, 0.81 since 2026-11-26).
+const PAGE_AT = 0.81;
 
 const ROOT = path.join(__dirname, "..");
 const MDM = path.join(ROOT, "bin", "mdm");
@@ -417,7 +417,7 @@ test("the box under a score is the height of the drawing", { skip }, async () =>
   // what fixed it. The paper also carries the natural height inline, which is
   // wrong the moment the drawing is scaled, hence height:0 in the stylesheet.
   // Since 2026-11-16 the box takes its height from the drawing on screen,
-  // the drawing at the page's 0.9 and abcjs's pinned height at 1 (mdm.css),
+  // the drawing at the page's factor and abcjs's pinned height at 1 (mdm.css),
   // so the two are one height, to half a pixel and no longer to the 4 this
   // allowed: with the pinned height the box stood 11px over a drawing of 98.
   const h = await open();
@@ -572,11 +572,13 @@ function looks(page) {
 test("the page is the editor's: its ground, its ink, its measure", { skip }, async () => {
   const h = await open();
   const l = await looks(h.page);
-  // The editor's page at its 100: 0.9 of the 16px and the 820px the sheets
-  // name (PAGE_AT in vscode-mdm/media/main.js, --mdm-zoom in mdm-look.css).
-  assert.equal(l.fontSize, "14.4px");
-  assert.equal(l.lineHeight, "24.48px", "the editor's 1.7 of a line");
-  assert.ok(l.column <= 738, "the text column is wider than the editor's 738");
+  // The editor's page at its 100: 0.81 of the 16px and the 820px the sheets
+  // name (PAGE_AT in vscode-mdm/media/main.js, --mdm-zoom in mdm-look.css),
+  // 12.96px and 664.2px (the column laid out at 664.1875, the 1/64 px under
+  // it, on both surfaces; measured 2026-11-26).
+  assert.equal(l.fontSize, 16 * PAGE_AT + "px");
+  assert.equal(l.lineHeight, +(16 * PAGE_AT * 1.7).toFixed(4) + "px", "the editor's 1.7 of a line");
+  assert.ok(l.column <= 820 * PAGE_AT, "the text column is wider than the editor's " + 820 * PAGE_AT + ": " + l.column);
   // A render from the command line names no look, and its prose keeps the
   // ragged right a page has always had: justified is the editor's default
   // and travels only when the editor sends it (the justified page is
@@ -855,7 +857,7 @@ test("on the page a sounding note's ledger lines are lit with it and put out wit
 test("code is on the editor's card, in the palette's colours", { skip }, async () => {
   const h = await open();
   const l = await looks(h.page);
-  assert.equal(l.codeSize, "12.672px", "0.88 of the editor's 14.4px");
+  assert.equal(l.codeSize, +(0.88 * 16 * PAGE_AT).toFixed(4) + "px", "0.88 of the editor's " + 16 * PAGE_AT + "px");
   // The fallback palette, which is what the editor shows when it cannot read a
   // theme, and so what a render from the command line gets:
   // stackoverflow-light.
@@ -1302,14 +1304,26 @@ async function editorAt(settings, width, read, height) {
   return out;
 }
 
-// Below 920 px the two columns narrow together, which the flat 820 above
-// cannot show. At a 600 px window two things kept them apart: the editor's
-// column would not go under its widest equation (579 px, a flex item's
-// min-content), and the page's equation stood out of its column and scrolled
-// the whole page. On both a wide equation now scrolls inside its own box, and
-// the page crops none of what KaTeX draws past that box.
+// The narrow window of the three tests below, which stand on something of
+// example.mdm wider than its column there: the widest equation, the second
+// score and the widest line of code. It is the window whose column is, at the
+// page's factor, what the column of a 600 px window was at 1 (500 px, the
+// pane less the 100 px around the column, which are not scaled), so that
+// what stands out of the column stands out by the same share of it: 550 at
+// 0.9 and 505 at 0.81. At 600 the longest line of code fitted the column at
+// 0.9 (2026-11-16), and at 0.81 the equation and the score fitted it as well,
+// 0 px of the equation and 99 of the score held back (2026-11-26).
+const NARROW_WIDTH = Math.round(100 + 500 * PAGE_AT);
+
+// Below 764 px (the 820 at the page's factor and the 100 around it) the two
+// columns narrow together, which the flat column above cannot show. At a 600
+// px window two things kept them apart: the editor's column would not go
+// under its widest equation (579 px, a flex item's min-content), and the
+// page's equation stood out of its column and scrolled the whole page. On
+// both a wide equation now scrolls inside its own box, and the page crops
+// none of what KaTeX draws past that box.
 test("a narrow window narrows both columns alike, and a wide equation scrolls in its own box", { skip }, async () => {
-  const width = 600;
+  const width = NARROW_WIDTH;
   const page = await pageAt(EXAMPLE_PAGE, width, () => {
     const eq = document.querySelector("main.content .katex-display");
     return {
@@ -1340,7 +1354,7 @@ test("a narrow window narrows both columns alike, and a wide equation scrolls in
 // treat them differently: the first is narrower than the column with a title
 // wider than its staff, the second is a plain wide one.
 test("a narrow window leaves the music at its engraved size on both surfaces", { skip }, async () => {
-  const width = 600;
+  const width = NARROW_WIDTH;
   const page = await pageAt(EXAMPLE_PAGE, width, () =>
     Array.prototype.slice.call(document.querySelectorAll(".mdm-card"), 0, 2).map(function (card) {
       const svg = card.querySelector(".mdm-paper svg");
@@ -1398,9 +1412,9 @@ test("a narrow window leaves the music at its engraved size on both surfaces", {
     );
   }
   // And the drawing was not made smaller to fit: the second score is wider
-  // than the 500 px column at this window, so its box is holding some of it
-  // back, and the staff is at the size abcjs draws it, at the page's 0.9
-  // (7.9 px a space at 1, 7.1 at 0.9).
+  // than the column at this window (405 px), so its box is holding some of
+  // it back (194 px, measured 2026-11-26), and the staff is at the size
+  // abcjs draws it, at the page's 0.81 (7.9 px a space at 1, 6.4 at 0.81).
   assert.ok(editor[1].held > 100, "nothing was held back, so nothing was tested");
   assert.ok(editor[1].gap > 7.5 * PAGE_AT, "the engraving was made smaller: " + editor[1].gap);
 });
@@ -1416,11 +1430,11 @@ test("a narrow window leaves the music at its engraved size on both surfaces", {
 // inside its block while the editor scrolled 232 px of the whole document,
 // dragging the prose sideways with it.
 test("a wide line of code scrolls inside its own block on both surfaces", { skip }, async () => {
-  // 550, which is at the page's 0.9 what 600 was at 1 (a column of 450 for
-  // one of 500): at 600 the longest line now fits the page's column, and
-  // nothing was held back (2026-11-16). The numbers below were read at 600
-  // with the page at 1.
-  const width = 550;
+  // At the page's factor what 600 was at 1 (NARROW_WIDTH, a column of 405
+  // for one of 500 at 0.81): at 600 the longest line fits the page's column,
+  // and nothing was held back (2026-11-16, at 0.9). The numbers below were
+  // read at 600 with the page at 1.
+  const width = NARROW_WIDTH;
   const page = await pageAt(EXAMPLE_PAGE, width, () => {
     const pre = document.querySelector("div.sourceCode pre.sourceCode");
     // The widest line of the block, as ink: the <pre> holds the lines as
@@ -1708,18 +1722,19 @@ test("on paper the page is scaled, the scores fit and the transport is gone", { 
   // 51.25 em measure at: 10/12 with TeX's point converted to CSS's (800/803).
   // The box is the window over that, so what Chrome shrinks by is that.
   assert.equal(Number(out.zoom), 1, "the page is laid out a second time, at a zoom");
-  // The scale is TeX's 10pt over the page's em, which is 0.9 of 16px since
-  // 2026-11-16 (--mdm-zoom in mdm-look.css divides it), so that the sheet
-  // lays out the screen's page and prints it at the size paper had.
+  // The scale is TeX's 10pt over the page's em, which is 0.81 of 16px since
+  // 2026-11-26 (0.9 since 2026-11-16; --mdm-zoom in mdm-look.css divides
+  // it), so that the sheet lays out the screen's page and prints it at the
+  // size paper had.
   assert.equal(Math.round((1 / out.probe) * 10000) / 10000, Math.round(((10 / 12) * (800 / 803) / PAGE_AT) * 10000) / 10000, "the box that makes Chrome shrink the page is not the sheet over the scale");
   assert.deepEqual(out.clips, ["clip", "clip"], "what the page holds can make the overflow, and so the scale, its own");
   assert.equal(out.root, screenRoot, "the root is not the size it is on screen");
-  // Quarto's 17px at the page's 0.9 (mdm-look.css sets the root by it), and
-  // the editor's column at it.
-  assert.equal(screenRoot, "15.3px", "the root is no longer Quarto's 17px at 0.9, so the line above reads nothing");
+  // Quarto's 17px at the page's 0.81 (mdm-look.css sets the root by it),
+  // 13.77px, and the editor's column at it, 664.2px.
+  assert.equal(screenRoot, +(17 * PAGE_AT).toFixed(4) + "px", "the root is no longer Quarto's 17px at " + PAGE_AT + ", so the line above reads nothing");
   assert.ok(
-    Math.abs(parseFloat(out.column) - 738) <= 0.05,
-    "the printed column is " + out.column + " and not the editor's 738px"
+    Math.abs(parseFloat(out.column) - 820 * PAGE_AT) <= 0.05,
+    "the printed column is " + out.column + " and not the editor's " + 820 * PAGE_AT + "px"
   );
   assert.ok(out.audio.length > 0, "the fixture has no player to hide");
   for (const display of out.audio) {
@@ -2470,21 +2485,23 @@ test("on paper a rule is as thick as the editor draws it", {
   // hairline alone.
   const hair = runs(crop("hair", left + 300 * PT, heading.y1 - 2, left + 400 * PT, before.y0 - 1), false);
   assert.deepEqual(hair.length, 1, "between the heading and the text there is not one line: " + JSON.stringify(hair));
-  // A pixel of the editor's page is printed at 1/0.9 of one of these (the
-  // page at 0.9 since 2026-11-16), and a stroke whose edges stand on
-  // fractions of a dot of this raster can gain a dot at each, 1/8 px: the
-  // rule's 2 came out 2.25. Within 0.3.
+  // A pixel of the editor's page is printed at 1/0.81 of one of these (the
+  // page at 0.81 since 2026-11-26, at 0.9 from 2026-11-16), and a stroke
+  // whose edges stand on fractions of a dot of this raster can gain a dot at
+  // each, 1/8 px: the rule's 2 came out 2.25. Within 0.3.
   const printed = (px) => px / PAGE_AT;
   assert.ok(Math.abs(hair[0] - printed(1)) <= 0.3, "the line under a heading is " + hair[0] + " px thick on paper and the editor's 1 is " + printed(1).toFixed(2));
   // Between the two lines of prose the rule stands alone.
   const rule = runs(crop("rule", left + 300 * PT, before.y1 + 2, left + 400 * PT, quoted.y0 - 2), false);
   assert.deepEqual(rule.length, 1, "between the text and the quotation there is not one rule: " + JSON.stringify(rule));
-  assert.ok(Math.abs(rule[0] - printed(2 * PAGE_AT)) <= 0.3, "the rule is " + rule[0] + " px thick on paper and the editor's 1.8 is " + printed(2 * PAGE_AT).toFixed(2));
+  assert.ok(Math.abs(rule[0] - printed(2 * PAGE_AT)) <= 0.3, "the rule is " + rule[0] + " px thick on paper and the editor's " + 2 * PAGE_AT + " is " + printed(2 * PAGE_AT).toFixed(2));
   // Left of the quoted words, across the bar.
   const bar = runs(crop("bar", left - 3 * PT, quoted.y0 + 2, left + 12 * PT, quoted.y1 - 2), true);
   assert.deepEqual(bar.length, 1, "left of the quoted words there is not one bar: " + JSON.stringify(bar));
-  // The bar is 3 in whole pixels at 0.9 (--mdm-frame-bar).
-  assert.ok(Math.abs(bar[0] - printed(3)) <= 0.3, "the bar of a quotation is " + bar[0] + " px wide on paper and the editor's 3 is " + printed(3).toFixed(2));
+  // The bar is 3px at the page's factor in whole pixels (--mdm-frame-bar):
+  // 3 at 0.9, 2 at 0.81.
+  const barPx = Math.round(3 * PAGE_AT);
+  assert.ok(Math.abs(bar[0] - printed(barPx)) <= 0.3, "the bar of a quotation is " + bar[0] + " px wide on paper and the editor's " + barPx + " is " + printed(barPx).toFixed(2));
   assert.ok(after.y0 > quoted.y1, "the fixture is not in the order it was written in");
 });
 
@@ -2534,7 +2551,7 @@ test("on paper the type is at the sheet's scale whatever the document holds, and
   });
   const plainProse = wide("paper-hold", "Holdfast");
   const plainSub = wide("paper-hold", "Undertitle");
-  // A pixel of the screen's page is 1/0.9 of one of the paper's.
+  // A pixel of the screen's page is 1/0.81 of one of the paper's.
   const atScale = (px) => (px * PT) / PAGE_AT;
   assert.ok(
     Math.abs(plainProse - atScale(screen.prose)) <= 0.05,
@@ -3411,7 +3428,7 @@ test("a filled score is drawn at the editor's size, on a card the width of the c
       2600
     );
     // The ground beside a drawing is the same on both, the column less the
-    // drawing at the page's 0.9, up to 0.8em a side.
+    // drawing at the page's 0.81, up to 0.8em a side.
     assert.ok(Math.abs(page.pad - editor.pad) <= 0.05, width + ": the fill beside the first score is " + page.pad + " px on the page and " + editor.pad + " in the editor");
     assert.notEqual(page.fill, "rgba(0, 0, 0, 0)", "the page has no fill to test");
     assert.equal(page.card, page.column, width + ": the card is " + page.card + " px in a column of " + page.column);
@@ -3537,7 +3554,7 @@ test("the page opens with the block the YAML asks for, in either face", { skip }
   // paragraph a word earlier than the sans on the very same page, both of them
   // held to Quarto's 802px track rather than to the editor's 820.
   assert.equal(b.roman.column, b.sans.column, "the two faces hold different measures");
-  assert.equal(b.roman.column, 738, "the column is not the editor's");
+  assert.equal(b.roman.column, Math.round(820 * PAGE_AT), "the column is not the editor's");
 });
 
 // The editor draws that block too (TitleWidget in vscode-mdm/media/main.js,
@@ -4212,7 +4229,7 @@ test("the page hangs a list under its text where the editor does, level by level
       needle + " starts " + exported.xs[i] + "px into the column on the page and " + editor.xs[i] + " in the editor"
     );
   });
-  // A level is 1.5em of the page's 14.4px in whole pixels, 22, on both
+  // A level is 1.5em of the page's 12.96px in whole pixels, 19, on both
   // surfaces (--mdm-list-step in style.css, the lists of mdm-look.css).
   const L = Math.round(1.5 * 16 * PAGE_AT);
   assert.deepEqual(editor.xs, [L, 2 * L, 3 * L, L, L], "the editor's levels: " + JSON.stringify(editor.xs));
@@ -4363,7 +4380,7 @@ test("a task's box on the page is the editor's: its place in the line, its gap a
         const p = exported.boxes[i];
         const e = editor[i];
         const both = where + ", " + task + ": page " + JSON.stringify(p) + ", editor " + JSON.stringify(e);
-        // 13px at the page's 0.9, to the 1/64 px the engine lays it out in.
+        // 13px at the page's 0.81, to the 1/64 px the engine lays it out in.
         const sized = (s) => s.split("x").every((v) => Math.abs(+v - 13 * PAGE_AT) <= 1 / 64);
         assert.ok(sized(p.size), "the page's box, " + both);
         assert.ok(sized(e.size), "the editor's box, " + both);
@@ -4514,7 +4531,7 @@ test("a cell written as a list is set on the page as the editor draws it: its bo
       const e = editor.boxes[i];
       const both = face + ", " + p.text + ": page " + JSON.stringify(p) + ", editor " + JSON.stringify(e);
       assert.equal(p.text, e.text, both);
-      // 13px at the page's 0.9, to the 1/64 px the engine lays it out in.
+      // 13px at the page's 0.81, to the 1/64 px the engine lays it out in.
       const sized = (s) => s.split("x").every((v) => Math.abs(+v - 13 * PAGE_AT) <= 1 / 64);
       assert.ok(sized(p.size), "the page's box, " + both);
       assert.ok(sized(e.size), "the editor's box, " + both);
@@ -4659,8 +4676,12 @@ test("a table is set on the page and on paper as the editor draws it: its width,
       await h.close();
     }
 
-    assert.equal(exported.column, 738, face + ": the page's column");
-    assert.equal(editor.column, 738, face + ": the editor's column");
+    // 820 at the page's factor, on the 1/64 px grid a box is laid out on,
+    // which takes the 64th under it: 738 at 0.9, 664.1875 for the 664.2 of
+    // 0.81 (both surfaces, measured 2026-11-26), read to the hundredth.
+    const column = Math.round((Math.floor(820 * PAGE_AT * 64) / 64) * 100) / 100;
+    assert.equal(exported.column, column, face + ": the page's column");
+    assert.equal(editor.column, column, face + ": the editor's column");
     assert.equal(exported.tables.length, 3, face + ": the page's tables");
     assert.equal(editor.tables.length, 3, face + ": the editor's tables");
     const overs = ["Overone", "Undone", "Undtwo"];
@@ -4934,7 +4955,7 @@ test("a quotation, a card of code, an equation, a score and a rule stand on the 
       // and its size, and a heading's box starts elsewhere over its letters
       // than a line of prose's does.
       if (to === "Thirdlevel" || at(from).sheet !== at(to).sheet) continue;
-      // A pixel of the editor's page is 1/0.9 of one of the paper's.
+      // A pixel of the editor's page is 1/0.81 of one of the paper's.
       const onPaper = (at(to).y0 - at(from).y0) / PT;
       const inEditor = (editor.words[to].top - editor.words[from].top) / PAGE_AT;
       assert.ok(
@@ -5000,9 +5021,9 @@ test("a display equation and a rule leave on the page and on paper the air the e
   }
   const words = pdfWords(printPdf(name));
   const at = (mark) => words.find((w) => w.text === mark);
-  // The rule's stroke itself, 2px at the page's 0.9 on both surfaces.
+  // The rule's stroke itself, 2px at the page's 0.81 on both surfaces.
   assert.equal(exported.styles.rule, editor.styles.rule, "the rule's stroke is " + exported.styles.rule + " on the page and " + editor.styles.rule + " in the editor");
-  assert.ok(Math.abs(parseFloat(editor.styles.rule) - 2 * PAGE_AT) <= 1 / 64, "the rule's stroke is " + editor.styles.rule + ", not the page's 2px at 0.9 to the 1/64 px a box is laid out in");
+  assert.ok(Math.abs(parseFloat(editor.styles.rule) - 2 * PAGE_AT) <= 1 / 64, "the rule's stroke is " + editor.styles.rule + ", not the page's 2px at " + PAGE_AT + " to the 1/64 px a box is laid out in");
   const whats = ["a formula of one row", "a taller formula", "a numbered formula", "a rule under a paragraph", "a paragraph", "a rule under a list"];
   MARKS.slice(1).forEach((to, i) => {
     const from = MARKS[i];
@@ -5013,7 +5034,7 @@ test("a display equation and a rule leave on the page and on paper the air the e
       Math.abs(onPage - inEditor) <= 0.5,
       "across " + whats[i] + " the page has " + onPage.toFixed(2) + " px from one line of text to the next and the editor " + inEditor.toFixed(2)
     );
-    // A pixel of the editor's page is 1/0.9 of one of the paper's.
+    // A pixel of the editor's page is 1/0.81 of one of the paper's.
     assert.ok(
       Math.abs(onPaper - inEditor / PAGE_AT) <= 1.2,
       "across " + whats[i] + " the paper has " + onPaper.toFixed(2) + " px from one line of text to the next and the editor " + (inEditor / PAGE_AT).toFixed(2)
@@ -5305,7 +5326,7 @@ test("the page lowers a subscript, raises a superscript and captions a figure as
   // 0.9rem of its 17px root, 15.3px (measured 2026-09-16); and the
   // paragraph's 16px of margin on either side of the figure, which in the
   // editor is the blank line and nothing else (measured 2026-09-17). Each
-  // at the page's 0.9 since 2026-11-16.
+  // at the page's factor, 0.9 since 2026-11-16 and 0.81 since 2026-11-26.
   assert.equal(editor.subSize, +(12 * PAGE_AT).toFixed(2), "the editor's subscript: " + JSON.stringify(editor));
   assert.equal(editor.supSize, +(12 * PAGE_AT).toFixed(2), "the editor's superscript: " + JSON.stringify(editor));
   assert.equal(editor.captionSize, +(15.3 * PAGE_AT).toFixed(2), "the editor's caption: " + JSON.stringify(editor));

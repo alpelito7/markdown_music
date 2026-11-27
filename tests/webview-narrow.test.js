@@ -965,13 +965,16 @@ test("the outline closing and the face changing keep the line too", { skip }, as
       there: { outline: "shown", outlineWidth: 400 },
       back: { outline: "hidden", outlineWidth: 400 },
     },
-    // A pane of 550 is at the page's 0.9 what 600 was at 1 (a column of 450
-    // at 14.4px for one of 500 at 16): at 600 the two faces wrapped this
-    // text into as many rows as each other, and neither shortened the page
-    // (2026-11-16).
+    // A pane of 505 is at the page's 0.81 what 600 was at 1 (a column of 405
+    // at 12.96px for one of 500 at 16), as 550 was at 0.9: at the pane of
+    // the factor before, the two faces wrapped this text into as many rows
+    // as each other, and neither shortened the page (600 at 0.9 on
+    // 2026-11-16; 550 at 0.81 on 2026-11-26, where the roman and the sans
+    // both scroll 2120px and at 505 the roman scrolls 2780 to the sans's
+    // 2120, the same from 480 to 520).
     {
       what: "the sans taking over from the roman",
-      width: 550,
+      width: 505,
       there: { textFont: "roman" },
       back: { textFont: "sans" },
     },

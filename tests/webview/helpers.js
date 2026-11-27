@@ -951,9 +951,18 @@ async function paintedAt(page, clip, points) {
       const cv = new OffscreenCanvas(bmp.width, bmp.height);
       const g = cv.getContext("2d");
       g.drawImage(bmp, 0, 0);
-      const k = bmp.width / clip.width;
+      // The pixel a point falls in, counted from the box's own left and top
+      // at the page's device scale. Puppeteer captures the clip rounded to
+      // whole CSS pixels (roundRectangle), and a drawing that stands at a
+      // fraction of one is painted on that whole pixel, so the bitmap's
+      // width over the clip's is not the scale (3.003 for a clip of 599.39)
+      // and a point is in the pixel under it, not the nearest one: rounded,
+      // the middle of a stem 2.43 device pixels wide, once the page was set
+      // at 0.81, was read off its edge (91,94,97 for the ink 36,41,46,
+      // LL1 and LL2, 2026-11-26).
+      const k = window.devicePixelRatio;
       return points.map((p) => {
-        const d = g.getImageData(Math.round((p.x - clip.x) * k), Math.round((p.y - clip.y) * k), 1, 1).data;
+        const d = g.getImageData(Math.floor((p.x - clip.x) * k), Math.floor((p.y - clip.y) * k), 1, 1).data;
         return [d[0], d[1], d[2]];
       });
     },

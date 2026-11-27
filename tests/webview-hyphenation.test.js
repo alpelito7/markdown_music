@@ -139,7 +139,12 @@ for (const [lang, prose] of [
     const text = "---\nlang: " + lang + "\n---\n\n" + prose + "\n";
     const h = await open({ text, scores: 0, height: 500, seed: ON });
     t.after(() => h.close());
-    await h.page.setViewport({ width: 340, height: 500 });
+    // A pane of 316, a column of 216: 0.9 of the 240 a pane of 340 gave,
+    // as the words are 0.9 as wide at the page's 0.81 as at 0.9, so both
+    // sentences break where they broke at 340 then, "extraordi-" and "con-"
+    // in English, "extraordi-" and "internacionaliza-" in Spanish. At 0.81 a
+    // pane of 340 set every English word whole (measured 2026-11-26).
+    await h.page.setViewport({ width: 316, height: 500 });
     await sleep(200);
     const at = await wrapInsideWord(h.page);
     assert.ok(at, "no word was divided");
@@ -276,7 +281,8 @@ test("Delete and multiple carets edit letters, and the default opens with words 
   assert.deepEqual(ticked(await menu(h.page)), ["none"]);
   await postSettings(h.page, { frontMatter: "hidden", hyphenation: "auto" });
   await h.page.waitForSelector(".mdm-hyphen");
-  await h.page.setViewport({ width: 340, height: 600 });
+  // The pane where a word is divided at the page's 0.81, as above.
+  await h.page.setViewport({ width: 316, height: 600 });
   await sleep(100);
   const at = await wrapInsideWord(h.page);
   assert.ok(at);

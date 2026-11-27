@@ -2222,7 +2222,8 @@ test("a labelled equation is numbered in the order of the document at the right 
       assert.ok(Math.abs(s.baseline) < 0.5, s.number + " stands " + s.baseline + " px off the formula's baseline");
       assert.ok(Math.abs(s.right) < 0.5, s.number + " stands " + s.right + " px in from the right of its equation");
       assert.ok(s.face, s.number + " is not in the prose's face");
-      assert.equal(s.size, "14.4px", s.number);
+      // The prose's 16px at the page's 0.81 (14.4px at 0.9).
+      assert.equal(s.size, "12.96px", s.number);
       if (!s.cell) assert.ok(Math.abs(s.centre) < 1, s.number + "'s formula stands " + s.centre + " px off the centre");
       // A formula that fits does not scroll: what KaTeX draws past its box
       // (the bar of a fraction, the limits of a sum) is inside the half em.

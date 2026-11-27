@@ -17,10 +17,12 @@
 //     shown at the right end of the bar while it is not 100, and stepped
 //     from the Zoom row of the Page menu;
 //   - nothing of an export reads it (extension-host.test.js holds that);
-//   - at 100 the page is set at 0.9 of the lengths the sheets name, what 90
-//     drew until 2026-11-16 and the owner asked that day to be the size a
-//     document opens at, called 100; the exported page is set at the same
-//     factor, so 100 is still the page an export prints (html.test.js).
+//   - at 100 the page is set at 0.81 of the lengths the sheets name: what 90
+//     drew until 2026-11-16 the owner asked that day to be the size a
+//     document opens at, called 100 (0.9 of the sheets), and on 2026-11-26
+//     he asked the same again of what 90 drew then (0.81); the exported page
+//     is set at the same factor, so 100 is still the page an export prints
+//     (html.test.js).
 //
 // Everything here is layout, so it is measured in a real browser.
 //
@@ -116,7 +118,7 @@ const WALK = ["# Walk", "", "Some prose to click on.", "", "```abc", WALK_SOURCE
 
 // The page at the zoom's 100, as a factor of the sheets' lengths (PAGE_AT in
 // main.js).
-const PAGE = 0.9;
+const PAGE = 0.81;
 
 // The zoom the page is drawn at: the factor on #app over the page's own,
 // so that 1.1 is the step after 100 whatever the page is set at.
@@ -219,7 +221,7 @@ async function zoomDoc(zoom) {
   return h;
 }
 
-test("at 100% the page is set at 0.9 of the sheet's lengths, and 100 is what a document opens at (ZM01)", { skip }, async () => {
+test("at 100% the page is set at 0.81 of the sheet's lengths, and 100 is what a document opens at (ZM01)", { skip }, async () => {
   const h = await zoomDoc(null);
   const seen = await h.page.evaluate(() => ({
     zoom: getComputedStyle(document.getElementById("app")).getPropertyValue("--mdm-zoom").trim(),
@@ -230,14 +232,14 @@ test("at 100% the page is set at 0.9 of the sheet's lengths, and 100 is what a d
       return [svg.getBoundingClientRect().width, parseFloat(svg.getAttribute("width"))];
     })(),
   }));
-  assert.equal(seen.zoom, "0.9");
+  assert.equal(seen.zoom, String(PAGE));
   assert.equal(seen.zoomed, false);
   assert.equal(seen.reading, 0, "the reading of the zoom is drawn at 100");
-  // The score at 0.9 of the size it is engraved at, which is the size the
+  // The score at 0.81 of the size it is engraved at, which is the size the
   // page prints it at (html.test.js holds the two surfaces together at 100).
   assert.ok(Math.abs(seen.svg[0] - PAGE * seen.svg[1]) < 0.01, "the score is drawn " + seen.svg[0] + " wide for " + seen.svg[1]);
   const s = await h.page.evaluate(SIZES);
-  // The lengths the sheet names, at 0.9; the air over the first line in
+  // The lengths the sheet names, at 0.81; the air over the first line in
   // whole pixels (ZM02 says why), a border in whole pixels too.
   const near = (key, named, within) => assert.ok(Math.abs(s.page[key] - PAGE * named) <= (within || 0.02), key + " is " + s.page[key] + " for " + PAGE * named);
   near("prose", 16);
@@ -245,7 +247,7 @@ test("at 100% the page is set at 0.9 of the sheet's lengths, and 100 is what a d
   assert.equal(s.page.over, Math.round(PAGE * 18));
   near("subtitle", 21.25);
   near("task", 13);
-  // A quote's level is a whole number of pixels (--mdm-frame-step), 15.
+  // A quote's level is a whole number of pixels (--mdm-frame-step), 14.
   assert.equal(s.page.quote, Math.round(17 * PAGE), "the quote's level is " + s.page.quote);
   near("picture", 256);
   near("wide", 100);
@@ -268,9 +270,14 @@ test("at a zoom the whole page grows by it, and the bar, the numbers, the rail a
   await sleep(400);
   const at150 = await h.page.evaluate(SIZES);
   // What is laid out in the sheet's lengths, exactly half again.
-  for (const key of ["prose", "column", "over", "heading", "maths", "title", "subtitle", "underTitle", "number", "callout", "rule", "task", "code", "picture", "wide", "inCell", "score"]) {
+  for (const key of ["prose", "column", "heading", "maths", "title", "subtitle", "underTitle", "number", "callout", "rule", "task", "code", "picture", "wide", "inCell", "score"]) {
     assert.ok(Math.abs(at150.page[key] - 1.5 * at100.page[key]) < 0.02, key + ": " + at100.page[key] + " went to " + at150.page[key]);
   }
+  // The air over the first line is whole pixels at every zoom (below), each
+  // rounded from the sheet's 18px at that zoom and not grown from the one
+  // at 100: 15 at 100 (14.58) and 22 at 150 (21.87), where half again 15 is
+  // 22.5. At 0.9 the two readings agreed, 16 and 24.
+  assert.equal(at150.page.over, Math.round(18 * PAGE * 1.5), "over: " + at100.page.over + " went to " + at150.page.over);
   // What is drawn: the staff's spacing, the display equation's box and a
   // row of the table, which carry a hairline or a pixel the browser rounds.
   assert.ok(Math.abs(at150.page.staff - 1.5 * at100.page.staff) < 0.1, "staff: " + at100.page.staff + " went to " + at150.page.staff);
@@ -279,7 +286,8 @@ test("at a zoom the whole page grows by it, and the bar, the numbers, the rail a
   // A width in per cent is of the column, which the zoom has sized already:
   // it is the same share of it, and not zoomed twice.
   assert.ok(Math.abs(at150.page.part - at100.page.part) < 0.002, "a picture of 30% is " + at150.page.part + " of the column at 150%");
-  // A border is drawn in whole pixels: the quote's inset is 25 for 25.5.
+  // A border is drawn in whole pixels, rounded at each zoom: the quote's
+  // inset is 14 at 100 and 21 at 150 (measured at 0.81).
   assert.ok(Math.abs(at150.page.quote - 1.5 * at100.page.quote) <= 1, "quote: " + at100.page.quote + " went to " + at150.page.quote);
   assert.deepEqual(at150.chrome, at100.chrome, "the chrome moved with the page");
   // The table whose cell holds a picture is as tall in CodeMirror's heights
@@ -292,10 +300,11 @@ test("at a zoom the whole page grows by it, and the bar, the numbers, the rail a
   });
   assert.ok(Math.abs(table.map - table.dom) <= 1, "CodeMirror holds the table at " + table.map + " where it is drawn at " + table.dom);
   // The air over the first line in whole pixels, which is what CodeMirror
-  // reads it as (parseInt): 17.82px at 110% would be taken for 17.
+  // reads it as (parseInt): 16.038px at 110% would be taken for 16, and
+  // 21.87px at 150% for 21.
   await postSettings(h.page, { zoom: 110 });
   await sleep(200);
-  assert.equal(await h.page.evaluate(() => getComputedStyle(document.querySelector("#app .cm-content")).paddingTop), "18px");
+  assert.equal(await h.page.evaluate(() => getComputedStyle(document.querySelector("#app .cm-content")).paddingTop), Math.round(18 * PAGE * 1.1) + "px");
   // An engine without round() reads the declaration outside the @supports,
   // which zooms the air to the fraction. The rounding rule is taken out of
   // the sheet to see it, as such an engine never reads it.
@@ -319,7 +328,7 @@ test("at a zoom the whole page grows by it, and the bar, the numbers, the rail a
     return { taken: taken, air: getComputedStyle(document.querySelector("#app .cm-content")).paddingTop };
   });
   assert.equal(unrounded.taken, 1, "the rounding rule was not found, so this reads nothing");
-  assert.equal(unrounded.air, "17.82px");
+  assert.equal(unrounded.air, +(18 * PAGE * 1.1).toFixed(3) + "px");
   assert.deepEqual(h.errors, []);
   await h.close();
 });
@@ -775,7 +784,7 @@ test("under the score mode a click at a zoom puts the cursor on the note under i
     });
   const { heads, staves } = await geometry();
   // The staff at half again its spacing at 100 (7.75px of the engraving, at
-  // the page's 0.9 there).
+  // the page's 0.81 there).
   assert.ok(Math.abs((staves[0].bottom - staves[0].top) / 4 - 7.75 * 1.5 * PAGE) < 0.1, "the staff is not drawn at the zoom");
   const stepAt = (s, step) => s.bottom - ((step - 2) * (s.bottom - s.top)) / 8;
   const cursor = () =>
@@ -884,14 +893,16 @@ test("at a zoom in a pane narrower than its column, the prose rewraps, each bloc
       score: [code.scrollWidth, code.clientWidth],
     };
   });
-  assert.equal(seen.prose, "28.8px");
+  assert.equal(seen.prose, 16 * 2 * PAGE + "px");
   assert.equal(seen.column, 600, "the column is not the pane less its margins");
   assert.ok(seen.page[0] <= seen.page[1], "the page scrolls sideways: " + seen.page);
   assert.ok(seen.score[0] > seen.score[1], "the score does not scroll inside its box: " + seen.score);
   // A fill gives way before the drawing does, at the drawing's size at the
-  // zoom: at 150% the score (740 drawn at 999, the page's 0.9 of 1110) is
-  // wider than a column of 950, and its fill keeps no padding beside it.
-  await h.page.setViewport({ width: 1050, height: 1800 });
+  // zoom: at 150% the score (740 drawn at 899.1, the page's 0.81 of 1110) is
+  // wider than a column of 850, and its fill keeps no padding beside it. The
+  // pane was 1050 at 0.9 (999 against 950), where at 0.81 the drawing fits
+  // that column with 15.55px of fill on each side.
+  await h.page.setViewport({ width: 950, height: 1800 });
   await postSettings(h.page, { frontMatter: "hidden", zoom: 150, scoreFill: "paper" });
   await sleep(400);
   await h.page.waitForFunction(
@@ -910,8 +921,9 @@ test("at a zoom in a pane narrower than its column, the prose rewraps, each bloc
       padding: getComputedStyle(code).paddingLeft,
     };
   });
-  assert.equal(filled.column, 950);
+  assert.equal(filled.column, 850);
   assert.ok(Math.abs(filled.drawing - 740 * 1.5 * PAGE) < 0.05, "the drawing is " + filled.drawing + " wide");
+  assert.ok(filled.drawing > filled.column, "the drawing fits the column, so this reads nothing");
   assert.equal(filled.padding, "0px", "the fill keeps a padding beside a drawing wider than the column");
   assert.deepEqual(h.errors, []);
   await h.close();
@@ -992,7 +1004,7 @@ test("a card's air grows with the page: a caret taken to the end of a long line 
   });
   assert.ok(gap.scrolled > 0, "the card did not scroll, so this reads nothing");
   // The card's own air is 12px of the sheet's, 0.9em of its monospace: at
-  // 150, 12 times 1.5 times the page's 0.9.
+  // 150, 12 times 1.5 times the page's 0.81.
   assert.ok(Math.abs(gap.gap - 12 * 1.5 * PAGE) <= 1.5, "the caret stands " + gap.gap + "px inside the card's edge");
   assert.deepEqual(h.errors, []);
   await h.close();

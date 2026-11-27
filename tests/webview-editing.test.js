@@ -5821,7 +5821,12 @@ test("the outline panel lists the headings, marks the section and jumps", { skip
   );
   // A pick does not merely bring the heading into view: it pulls it up to the
   // top of the pane, so the section starts where the eye already is. Read on
-  // the middle heading, which has document enough under it to fill the pane.
+  // the middle heading, which has document enough under it to fill the pane:
+  // a pane of 2000, since at the page's 0.81 the 2600 the harness opens at
+  // left it 23px short of the top (at 1258 down a document that scrolls 1235
+  // with the outline open, where at 0.9 it stood at 1402 of 1594).
+  await h.page.setViewport({ width: 900, height: 2000 });
+  await sleep(200);
   const landing = async (nth) => {
     await h.page.click("#app .mdm-outline__row:nth-child(" + nth + ")");
     await sleep(250);

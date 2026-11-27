@@ -626,13 +626,14 @@
 
   let zoom = zoomValue(SETTINGS.zoom);
 
-  // The page at the zoom's 100 is set at 0.9 of the lengths the sheets name
-  // (the prose's 16px, the column's 820px, and every length that goes with
-  // them): what the zoom's 90 drew until 2026-11-16, which the owner asked,
-  // that day, to be the size a document opens at and to be called 100. The
+  // The page at the zoom's 100 is set at 0.81 of the lengths the sheets
+  // name (the prose's 16px, the column's 820px, and every length that goes
+  // with them). Twice the owner has asked for what the zoom's 90 drew to be
+  // the size a document opens at and to be called 100: on 2026-11-16, which
+  // set the page at 0.9, and on 2026-11-26, which set it at 0.9 of that. The
   // exported page is set at the same factor (--mdm-zoom in mdm-look.css),
   // so 100 is still the page an export prints.
-  const PAGE_AT = 0.9;
+  const PAGE_AT = 0.81;
 
   // The factor the page's lengths are drawn at: the zoom's, of the page's.
   function pageScale() {
