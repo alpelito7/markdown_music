@@ -52,6 +52,9 @@ const ROW = [
   "italic",
   "link",
   "|",
+  // The three ways a line stands under one button, left of the unordered
+  // list, his asks of 2026-11-26.
+  "alignment",
   "unordered-list",
   "ordered-list",
   "task-list",
@@ -177,15 +180,16 @@ test("every button of the row is a row of a menu: its glyph, its name and its ke
   const h = await withRow();
   // The menu row each button is: the levels' button stands for the rows that
   // open the Paragraph menu and wears the glyph of the first of the six.
-  const ROWS_OF = { outline: "page-outline", headings: "heading-1" };
+  const ROWS_OF = { outline: "page-outline", headings: "heading-1", alignment: "align-center" };
   for (const name of ROW.filter((n) => n !== "|")) {
     const b = await button(h.page, name);
     const row = await barState(h.page, ROWS_OF[name] || name);
     assert.ok(b && row && row.kind === "row", name + " is not a row of a menu");
     assert.ok(b.glyph !== "" && b.glyph === row.glyph, name + ": the button does not wear its row's glyph");
-    const says = name === "headings" ? "Heading" : row.name;
-    assert.equal(b.tip, row.key && name !== "headings" ? says + " (" + row.key + ")" : says, name + ": the tip");
-    assert.equal(!!b.keys, !!row.keys && name !== "headings", name + ": the key a reader of the page is told");
+    const over = { headings: "Heading", alignment: "Alignment" };
+    const says = over[name] || row.name;
+    assert.equal(b.tip, row.key && !over[name] ? says + " (" + row.key + ")" : says, name + ": the tip");
+    assert.equal(!!b.keys, !!row.keys && !over[name], name + ": the key a reader of the page is told");
   }
   assert.deepEqual(h.errors, []);
   await h.close();
@@ -228,6 +232,37 @@ test("a press on a button does what a press on its row does: a mark on the selec
   await h.page.click('#app .mdm-favorites [data-type="headings"] + .mdm-menu [data-type="heading-2"]');
   await sleep(150);
   assert.equal(await docText(h.page), "## Some ***words*** here.\n");
+  assert.deepEqual(h.errors, []);
+  await h.close();
+});
+
+// The three ways a line stands, under one button (the owner, 2026-11-26:
+// "que aparezca un solo botón que al ser clickeado, haga aparecer los
+// tres"): the rows the Paragraph menu has, the side of the caret's div
+// ticked, and a row picked there writes what the menu's does.
+test("the Alignment button opens the three rows of the Paragraph menu, the caret's side ticked, and a row of it writes the div", { skip }, async () => {
+  const h = await withRow({ text: "::: {.text-center}\nCentred.\n:::\n\nPlain.\n" });
+  await setSelection(h.page, await posOf(h.page, "Centred"));
+  await press(h.page, "alignment");
+  await sleep(150);
+  assert.ok((await button(h.page, "alignment")).open, "the rows did not open under their button");
+  assert.deepEqual(
+    (await panelRows(h.page, "alignment")).map((r) => [r[0], r[1], r[3]]),
+    [
+      ["align-left", "Left-aligned text", false],
+      ["align-center", "Centered text", true],
+      ["align-right", "Right-aligned text", false],
+    ]
+  );
+  await h.page.click('#app .mdm-favorites [data-type="alignment"] + .mdm-menu [data-type="align-right"]');
+  await sleep(150);
+  assert.equal(await docText(h.page), "::: {.text-end}\nCentred.\n:::\n\nPlain.\n");
+  await setSelection(h.page, await posOf(h.page, "Plain"));
+  await press(h.page, "alignment");
+  await sleep(150);
+  await h.page.click('#app .mdm-favorites [data-type="alignment"] + .mdm-menu [data-type="align-center"]');
+  await sleep(150);
+  assert.equal(await docText(h.page), "::: {.text-end}\nCentred.\n:::\n\n::: {.text-center}\nPlain.\n:::\n");
   assert.deepEqual(h.errors, []);
   await h.close();
 });

@@ -5203,6 +5203,10 @@
     if (now === view.state.field(focusField, false)) return;
     if (!now && !leftByHand()) return;
     view.dispatch({ effects: setFocused.of(now) });
+    // Drawn at once by a press that is not the text's (the bar's), which
+    // the drawing does not wait for (pointerHeld): the line a press keeps is
+    // held here. One the drawing waits for is held at its release.
+    if (!pointerHeld) holdPressedLine();
   }
 
   // Hands the focus back to whatever the page gives it to with nothing
@@ -8074,6 +8078,103 @@
 
   // ---- The walk ----
 
+  // The alignment classes of Bootstrap that the page carries, as a fenced
+  // div names them (`::: {.text-center}`), and the side each one stands the
+  // lines on. The page's justified prose outranked them until mdm-look.css
+  // gave them back to the paragraphs (2026-11-26); this is the editor's half.
+  const DIV_ALIGN = [
+    ["text-center", "center"],
+    ["text-end", "right"],
+    ["text-start", "left"],
+  ];
+
+  // The side a div's opener aligns its prose to, or null: from the classes
+  // in its braces (with quoted values taken out, so `title=".text-end"` names
+  // nothing) or from the single bare word of Pandoc's short form.
+  function divAlignOf(fence) {
+    const m = /:{3,}[ \t]*(?:\{(.*)\}|([A-Za-z0-9_-]+))/.exec(fence);
+    if (!m) return null;
+    let classes = [];
+    if (m[2]) classes = [m[2]];
+    else {
+      classes = (m[1].replace(/"[^"]*"|'[^']*'/g, "").match(/(?:^|\s)\.[A-Za-z0-9_-]+/g) || []).map(function (c) {
+        return c.trim().slice(1);
+      });
+      // And those of a `class="..."` attribute, which Pandoc reads as well
+      // (`::: {class="text-center"}` was centred on the page and not here,
+      // the second reading of 2026-11-26).
+      const attr = /(?:^|\s)class=(?:"([^"]*)"|'([^']*)'|([^\s"']+))/.exec(m[1]);
+      if (attr) classes = classes.concat((attr[1] || attr[2] || attr[3] || "").split(/\s+/));
+    }
+    for (let i = 0; i < DIV_ALIGN.length; i++) {
+      if (classes.indexOf(DIV_ALIGN[i][0]) >= 0) return DIV_ALIGN[i][1];
+    }
+    return null;
+  }
+
+  // A top-level opener set in by a space or more, which Pandoc reads as no
+  // div and prints (the second reading of 2026-11-26), where the editor's
+  // parser takes it for one: drawn as it was before the code was put away,
+  // its ::: lines small and pale and nothing aligned.
+  function indentedOpener(doc, node) {
+    const opener = node.getChild("CalloutMark");
+    return !!opener && !!node.parent && node.parent.name === "Document" && opener.from > doc.lineAt(opener.from).from;
+  }
+
+  // A picture alone in its paragraph, its attributes after it or not; and
+  // the label that makes a div a figure, a table or a listing.
+  const LONE_PICTURE = /^!\[[^\]]*\]\([^)]*\)(?:\{[^}]*\})?[ \t]*$/;
+  const DIV_FLOAT = /#(?:fig|tbl|lst)-/;
+
+  // The lines an aligned div aligns: its paragraphs and headings, and those
+  // of a plain div inside it that names no side of its own (the innermost
+  // side wins, as it does on the page, where the paragraphs take the side
+  // of the innermost element that names one). Not those of a list, a quote,
+  // a callout, a table or code inside it, which the page leaves where they
+  // stand too (mdm-look.css, measured on the export of a centered div
+  // holding all five), nor those of a div that is a figure, a table or a
+  // listing, which stand where its own placing puts them. Nor a picture
+  // alone in its paragraph: its drawing stands where the paragraph's text
+  // would (proseSideAt), and its source is set as typed. That one is read
+  // off the text, a node's firstChild and lastChild being made afresh on
+  // each asking and never the same object (the second reading of
+  // 2026-11-26 found the test it had never true).
+  function divAlign(div, fence, lines, text) {
+    const align = divAlignOf(fence);
+    if (!align) return;
+    const walk = function (parent) {
+      for (let c = parent.firstChild; c; c = c.nextSibling) {
+        if (c.name === "Paragraph" && LONE_PICTURE.test(text(c.from, c.to))) continue;
+        if (/^(Paragraph|ATXHeading[1-6]|SetextHeading[12])$/.test(c.name)) {
+          lines.mark(c.from, c.to, "mdm-div--" + align);
+        } else if (c.name === "Callout") {
+          const opener = c.getChild("CalloutMark");
+          const f = opener ? text(opener.from, opener.to) : "";
+          if (opener && !CM.calloutKind(f) && !divAlignOf(f) && !DIV_FLOAT.test(f)) walk(c);
+        }
+      }
+    };
+    walk(div);
+  }
+
+  // The side the prose at a position stands on, by the divs around it: that
+  // of the innermost div or callout that names one, unless a list, a quote,
+  // a callout that names none or a figure's div stands between; null for
+  // the prose's own.
+  function proseSideAt(tree, pos, text) {
+    for (let n = tree.resolveInner(pos, 1); n; n = n.parent) {
+      if (n.name === "Blockquote" || n.name === "ListItem") return null;
+      if (n.name !== "Callout") continue;
+      const opener = n.getChild("CalloutMark");
+      if (!opener) continue;
+      const f = text(opener.from, opener.to);
+      const side = divAlignOf(f);
+      if (side) return side;
+      if (CM.calloutKind(f) || DIV_FLOAT.test(f)) return null;
+    }
+    return null;
+  }
+
   // Line-level classes are gathered per line and emitted once: a line can be
   // in a callout, in a list and in a quote at the same time.
   function lineClassCollector(doc) {
@@ -9286,8 +9387,45 @@
           const marks = node.getChildren("CalloutMark");
           // The kind of a Quarto callout, or null for any other fenced div
           // (`::: {.column}`, `::: {#refs}`), which the page prints bare:
-          // no bar and no tint for those, the fences alone put away (G051).
+          // no bar and no tint for those (G051).
           const kind = marks.length ? CM.calloutKind(text(marks[0].from, marks[0].to)) : null;
+          // Any other div is a command to the page (`::: {.text-center}`,
+          // `::: {lang="es"}`, `::: {#refs}`, a figure's `::: {#fig-x}`), and
+          // the page prints none of its code, so the editor prints none
+          // either while no caret is in the div: the block stands where the
+          // page stands it, row for row (the owner, 2026-11-26; the two lines
+          // it kept small and pale until then stood the next block 17 px
+          // lower than the page, and the one after 35). A brass bar in the
+          // margin beside its lines says the block is there while its code
+          // is out of sight; a caret in any of its lines, by a click on one
+          // of them or on the bar, or by the arrows, takes the bar away and
+          // gives the code back, to be read and typed, until the caret
+          // leaves the div (his words: "la barra vertical debe verse cuando
+          // el código esté oculto, luego, cuando uno da click en cualquier
+          // línea dentro de las definidas por la barra vertical, la barra se
+          // oculta y se muestra el código"). Callouts keep their fence rows,
+          // which stand where the page draws the callout's title.
+          const bare = !kind && marks.length > 0 && !indentedOpener(doc, node);
+          // By whole lines, as hideLines puts them away: the mark of a quote
+          // or the indent of an item before a :::, or spaces after one, is
+          // on a hidden line too, and a caret there was drawn nowhere and
+          // edited what nobody saw (the second reading of 2026-11-26: two
+          // Deletes took a quote's `> ` off its opener unseen).
+          const hideCode = bare && !touched(doc.lineAt(n.from).from, doc.lineAt(n.to).to);
+          // A callout that names a side is aligned as well: the class is on
+          // the callout itself, and the page sets its body by it.
+          if (bare || kind) divAlign(node, text(marks[0].from, marks[0].to), lines, text);
+          if (hideCode) {
+            const firstInner = doc.lineAt(marks[0].to).number + 1;
+            const lastInner = marks.length > 1 ? doc.lineAt(marks[marks.length - 1].from).number - 1 : doc.lineAt(n.to).number;
+            if (firstInner <= lastInner) {
+              const a = doc.line(firstInner).from;
+              const b = doc.line(lastInner).to;
+              lines.mark(a, b, "mdm-div-mark");
+              lines.mark(a, a, "mdm-div-mark--first");
+              lines.mark(b, b, "mdm-div-mark--last");
+            }
+          }
           // A div that is a figure (`::: {#fig-tune}`): the paragraph it is
           // captioned by opens with its number, as on the page. It is no
           // part of the source, so it stands while the paragraph is open
@@ -9339,6 +9477,10 @@
           }
           marks.forEach(function (m) {
             const line = doc.lineAt(m.from);
+            if (hideCode) {
+              hideLines(line.from, line.to);
+              return;
+            }
             if (!touched(line.from, line.to)) {
               lines.mark(m.from, m.from, "mdm-co-fence");
               // The fading goes on the fence's text and not on the row: an
@@ -9772,10 +9914,13 @@
             // a figure is placed so, a picture with words in its brackets
             // or a label, which is what Pandoc and Quarto make one of; one
             // with neither is a picture in a paragraph on the page, and
-            // stands where the paragraph's text starts.
+            // stands where the paragraph's text starts: at the left, or
+            // where an aligned div around it sets its prose (the page
+            // centred one in a `.text-center` div that the editor drew at
+            // the left, the second reading of 2026-11-26).
             const align = numbered || !isBlank(key)
               ? window.MDM_CROSSREF.figureAlignOf(attr ? attributeValue(text(attr.from, attr.to), "fig-align") : null, figNow.look.align)
-              : "left";
+              : proseSideAt(tree, para.from, text) || "left";
             // Its caption over it or under it, by Quarto's
             // `fig-cap-location`: a labelled figure's own word, else the
             // header's, else under it. A figure with no label takes the
@@ -11592,6 +11737,277 @@
     });
     if (changes.length) v.dispatch({ changes: changes });
     return true;
+  }
+
+  // ---- Aligned divs ----
+  //
+  // The rows «Left-aligned text», «Centered text» and «Right-aligned text»
+  // of the Paragraph menu, and under one button of the row of favorites (the
+  // owner, 2026-11-26): the blocks the selection touches put in a fenced
+  // div of Bootstrap's class, `::: {.text-center}` or `::: {.text-end}`,
+  // which the page and the editor both align (divAlign, mdm-look.css). In a
+  // div aligned that way already, the row takes the alignment off, the whole
+  // div with it when its code says nothing else; in one aligned the other
+  // way, it changes the side. Left-aligned takes off the code of whatever
+  // side the div names, which leaves the lines as the rest of the prose
+  // (justified, where the page justifies it), his words: "un left aligned
+  // que quite el código de centrado o right aligned". Centered and
+  // right-aligned do nothing in a list or a quote, whose every line would
+  // need its mark in front of the div's ::: as well. The names are Bootstrap 5's, which Quarto's page carries
+  // (`.text-start`, `.text-end`; there is no `.text-left` or `.text-right`).
+  const DIV_SIDE_CLASS = { center: "text-center", right: "text-end" };
+
+  // The rows' glyphs, the four rows of TEXT_ALIGN_ICON set at the left, in
+  // the middle and at the right, so the family stays one.
+  const DIV_LEFT_ICON =
+    '<svg viewBox="0 0 16 16">' +
+    '<rect x="1" y="2.3" width="14" height="1.4" rx=".7"/>' +
+    '<rect x="1" y="5.7" width="8.4" height="1.4" rx=".7"/>' +
+    '<rect x="1" y="9.1" width="14" height="1.4" rx=".7"/>' +
+    '<rect x="1" y="12.5" width="8.4" height="1.4" rx=".7"/>' +
+    "</svg>";
+  const DIV_CENTER_ICON =
+    '<svg viewBox="0 0 16 16">' +
+    '<rect x="1" y="2.3" width="14" height="1.4" rx=".7"/>' +
+    '<rect x="3.8" y="5.7" width="8.4" height="1.4" rx=".7"/>' +
+    '<rect x="1" y="9.1" width="14" height="1.4" rx=".7"/>' +
+    '<rect x="3.8" y="12.5" width="8.4" height="1.4" rx=".7"/>' +
+    "</svg>";
+  const DIV_RIGHT_ICON =
+    '<svg viewBox="0 0 16 16">' +
+    '<rect x="1" y="2.3" width="14" height="1.4" rx=".7"/>' +
+    '<rect x="6.6" y="5.7" width="8.4" height="1.4" rx=".7"/>' +
+    '<rect x="1" y="9.1" width="14" height="1.4" rx=".7"/>' +
+    '<rect x="6.6" y="12.5" width="8.4" height="1.4" rx=".7"/>' +
+    "</svg>";
+
+  // The innermost div around a position whose code names a side, with its
+  // opener's line and text, or null.
+  function divAlignAt(state, tree, pos) {
+    for (const bias of [1, -1]) {
+      const found = divAlignFrom(state, tree.resolveInner(pos, bias));
+      if (found !== null) return found || null;
+    }
+    return null;
+  }
+
+  // The walk of divAlignAt from a node up: the div that names a side, false
+  // where a list, a quote, a callout that names none or a figure's div
+  // stands between (whose lines keep their own place: with the caret in a
+  // list inside a centred div, Centered was ticked and took the div off, the
+  // second reading of 2026-11-26), null where nothing does.
+  function divAlignFrom(state, start) {
+    for (let n = start; n; n = n.parent) {
+      if (n.name === "Blockquote" || n.name === "ListItem") return false;
+      if (n.name !== "Callout") continue;
+      const opener = n.getChild("CalloutMark");
+      if (!opener) continue;
+      const fence = state.doc.sliceString(opener.from, opener.to);
+      const align = divAlignOf(fence);
+      if (align) return { node: n, opener: opener, fence: fence, side: align };
+      if (CM.calloutKind(fence) || DIV_FLOAT.test(fence)) return false;
+    }
+    return null;
+  }
+
+  // Whether a position is inside a list or a quote.
+  function inListOrQuote(tree, pos) {
+    for (let n = tree.resolveInner(pos, 1); n; n = n.parent) {
+      if (n.name === "Blockquote" || n.name === "ListItem") return true;
+    }
+    return false;
+  }
+
+  // An opener's text with its alignment class set to `cls`, or taken out
+  // (`cls` null), which is null itself when nothing is left to say.
+  function setDivAlign(fence, cls) {
+    const m = /^(\s*:{3,}[ \t]*)(?:\{(.*)\}|([A-Za-z0-9_-]+))(.*)$/.exec(fence);
+    if (!m) return fence;
+    if (m[3] !== undefined) return cls ? m[1] + cls + m[4] : null;
+    // Inside the braces, the first class of a side outside a quoted value.
+    const inner = m[2];
+    const quoted = [];
+    inner.replace(/"[^"]*"|'[^']*'/g, function (q, at) {
+      quoted.push([at, at + q.length]);
+      return q;
+    });
+    const re = /(^|\s)\.(text-center|text-end|text-start)(?=\s|$)/g;
+    let hit = null;
+    for (let r = re.exec(inner); r; r = re.exec(inner)) {
+      const at = r.index + r[1].length;
+      if (!quoted.some((q) => at >= q[0] && at < q[1])) {
+        hit = { from: at, to: at + 1 + r[2].length };
+        break;
+      }
+    }
+    if (!hit) {
+      const attr = /(^|\s)class=(["'])([^"']*)\2/.exec(inner);
+      if (!attr) return fence;
+      const words = attr[3].split(/\s+/).filter(Boolean);
+      const at = words.findIndex(function (w) {
+        return /^text-(?:center|end|start)$/.test(w);
+      });
+      if (at < 0) return fence;
+      if (cls) words[at] = cls;
+      else words.splice(at, 1);
+      const value = words.length ? attr[1] + "class=" + attr[2] + words.join(" ") + attr[2] : attr[1];
+      const left = (inner.slice(0, attr.index) + value + inner.slice(attr.index + attr[0].length)).replace(/\s+/g, " ").trim();
+      return left ? m[1] + "{" + left + "}" + m[4] : null;
+    }
+    const rest = cls ? inner.slice(0, hit.from) + "." + cls + inner.slice(hit.to) : (inner.slice(0, hit.from) + inner.slice(hit.to)).replace(/\s+/g, " ").trim();
+    if (!rest.trim()) return null;
+    return m[1] + "{" + rest + "}" + m[4];
+  }
+
+  function toggleDivAlign(side) {
+    return function (v) {
+      const state = v.state;
+      const tree = CM.syntaxTree(state);
+      const doc = state.doc;
+      const head = state.selection.main.head;
+      const div = divAlignAt(state, tree, head);
+      if (div) {
+        const openerLine = doc.lineAt(div.opener.from);
+        const fence = doc.sliceString(div.opener.from, openerLine.to);
+        let cls = side === "left" || div.side === side ? null : DIV_SIDE_CLASS[side];
+        // Left-aligned in a div that a div around it aligns another way
+        // names the left, which taking its code off would not leave: the
+        // lines took the outer side.
+        if (side === "left") {
+          const outer = div.node.parent ? divAlignFrom(state, div.node.parent) : null;
+          if (outer && outer.side !== "left") cls = "text-start";
+        }
+        const text = setDivAlign(fence, cls);
+        if (text !== null) {
+          v.dispatch({ changes: { from: div.opener.from, to: openerLine.to, insert: text } });
+          return true;
+        }
+        // Nothing left to say: the opener's line and the closer's go, the
+        // closer's left a blank line where text follows it at once, which
+        // it would otherwise join to the div's last paragraph.
+        const marks = div.node.getChildren("CalloutMark");
+        const changes = [{ from: openerLine.from, to: Math.min(openerLine.to + 1, doc.length) }];
+        if (marks.length > 1) {
+          const closer = doc.lineAt(marks[marks.length - 1].from);
+          const glued = closer.number < doc.lines && !isBlank(doc.line(closer.number + 1).text);
+          changes.push(glued ? { from: closer.from, to: closer.to } : { from: closer.from - 1, to: closer.to });
+        }
+        v.dispatch({ changes: changes });
+        return true;
+      }
+      // Out of an aligned div the lines stand at the left already.
+      if (side === "left" || inListOrQuote(tree, head)) return true;
+      const opener = "::: {." + DIV_SIDE_CLASS[side] + "}";
+      const range = state.selection.main;
+      const caretLine = doc.lineAt(head);
+      // On an empty line, a div with that line in it and the caret there;
+      // on an empty line only: with the caret on `author:` in the header the
+      // row read the line as an empty one, the header's lines being no
+      // span (divAlignSpan), and wrote a div over it (the second reading of
+      // 2026-11-26).
+      if (range.empty && isBlank(caretLine.text)) {
+        const above = caretLine.number > 1 && !isBlank(doc.line(caretLine.number - 1).text) ? "\n" : "";
+        const below = caretLine.number < doc.lines && !isBlank(doc.line(caretLine.number + 1).text) ? "\n" : "";
+        v.dispatch({
+          changes: { from: caretLine.from, to: caretLine.to, insert: above + opener + "\n\n:::" + below },
+          selection: { anchor: caretLine.from + above.length + opener.length + 1 },
+        });
+        return true;
+      }
+      const span = divAlignSpan(state, tree, range);
+      if (!span) return true;
+      // A blank line over the opener, which Pandoc needs to read it as one
+      // (G053), and under the closer before more text.
+      const first = span.first;
+      const last = span.last;
+      const above = first.number > 1 && !isBlank(doc.line(first.number - 1).text) ? "\n" : "";
+      const below = last.number < doc.lines && !isBlank(doc.line(last.number + 1).text) ? "\n" : "";
+      const changes = state.changes([
+        { from: first.from, insert: above + opener + "\n" },
+        { from: last.to, insert: "\n:::" + below },
+      ]);
+      // The carets stay in the text: one at the head of the first line goes
+      // past the new opener, one at the end of the last stays before the
+      // new closer (it went past it, or outside the div, before).
+      const map = function (p) {
+        return changes.mapPos(p, p <= first.from ? 1 : -1);
+      };
+      v.dispatch({
+        changes: changes,
+        selection: CM.EditorSelection.create(
+          state.selection.ranges.map(function (r) {
+            return CM.EditorSelection.range(map(r.anchor), map(r.head));
+          }),
+          state.selection.mainIndex
+        ),
+      });
+      return true;
+    };
+  }
+
+  // The lines a new aligned div takes: those of the blocks the main
+  // selection touches, out to the whole of each, a div whole where the
+  // selection reaches one of its ::: lines; null where they do not stand in
+  // one container, the document or one div, or where one is in a list or a
+  // quote. The second reading of 2026-11-26 found a selection out of a div
+  // writing the new closer inside it, so that the div's own closer closed
+  // the new one, a selection into a list splitting the list in two, and two
+  // carets wrapping the paragraph between them as well.
+  function divAlignSpan(state, tree, range) {
+    const doc = state.doc;
+    let first = doc.lineAt(range.from).number;
+    let last = doc.lineAt(range.to).number;
+    if (last > first && range.to === doc.line(last).from) last--;
+    let holder = null;
+    for (let n = first; n <= last; n++) {
+      const line = doc.line(n);
+      if (isBlank(line.text)) continue;
+      let block = blockOfLine(tree, line);
+      if (!block) return null;
+      if (block.name === "CalloutMark" && block.parent) block = block.parent;
+      // Never the header, whose lines are YAML.
+      if (block.name === "FrontMatter") return null;
+      const up = block.parent;
+      if (!up || !/^(?:Document|Callout)$/.test(up.name)) return null;
+      if (holder && (holder.from !== up.from || holder.to !== up.to)) return null;
+      holder = up;
+      first = Math.min(first, doc.lineAt(block.from).number);
+      last = Math.max(last, lastLineOf(doc, block).number);
+    }
+    if (!holder) return null;
+    while (first <= last && isBlank(doc.line(first).text)) first++;
+    while (last >= first && isBlank(doc.line(last).text)) last--;
+    return first <= last ? { first: doc.line(first), last: doc.line(last) } : null;
+  }
+
+  // The rows' tick, Left-aligned's out of any div that names a side, and the
+  // grey of the other two where they have nothing to do.
+  function divAlignRowOn(side) {
+    return function () {
+      if (!view) return false;
+      const div = divAlignAt(view.state, CM.syntaxTree(view.state), view.state.selection.main.head);
+      return side === "left" ? !div || div.side === "left" : !!div && div.side === side;
+    };
+  }
+  function divAlignRowOff() {
+    if (!view) return false;
+    const state = view.state;
+    const tree = CM.syntaxTree(state);
+    const head = state.selection.main.head;
+    return !divAlignAt(state, tree, head) && inListOrQuote(tree, head);
+  }
+
+  // The three rows, which the Paragraph menu shows after Quote and the
+  // Alignment button of the row of favorites opens, as the levels of a
+  // heading are the menu's rows and its button's both (headingMenuItems).
+  // No keys yet, the owner's word ("todavía nada de esto le vamos a poner
+  // keys"). `run` is the toolbar's wrapper of a command (buildToolbar).
+  function alignmentMenuItems(run) {
+    return [
+      { name: "align-left", icon: DIV_LEFT_ICON, tip: "Left-aligned text", click: run(toggleDivAlign("left")), on: divAlignRowOn("left"), caret: true },
+      { name: "align-center", icon: DIV_CENTER_ICON, tip: "Centered text", click: run(toggleDivAlign("center")), on: divAlignRowOn("center"), off: divAlignRowOff, caret: true },
+      { name: "align-right", icon: DIV_RIGHT_ICON, tip: "Right-aligned text", click: run(toggleDivAlign("right")), on: divAlignRowOn("right"), off: divAlignRowOff, caret: true },
+    ];
   }
 
   // ---- Code blocks ----
@@ -15875,6 +16291,154 @@
         if (moved) v.scrollDOM.scrollTop += moved;
       },
     });
+  }
+
+  // ---- The line a press keeps ----
+  //
+  // A press in the text that puts a caret in a fenced div gives back the
+  // div's code, and the opener's row comes in over the line pressed; one
+  // that takes the last caret out of a div takes its two rows away. Either
+  // way the line pressed moved from under the pointer, by the opener's row
+  // (17 px in the roman at 100%, measured) or by both, and the owner asked
+  // for that line to stay and the text over it to move (2026-11-26, "keep
+  // the clicked line and move the text"). The line is noted on the press,
+  // before CodeMirror moves the caret, and put back by the page's scroll
+  // once the update that opened or shut a div's code is laid out, as the
+  // drawing a click opens is held (revealBlock). A press on a drawing is
+  // the drawing's to hold and is left to it: only one on a line is noted.
+  //
+  // A press outside the text puts the div's code away as well (the dead
+  // margin, the bare part of the bar: the document is left to nobody), and
+  // the opener's row going lifted the line the caret was on by that row
+  // (16 px in the harness, the div in the middle of the pane); the owner
+  // asked for it the other way round too (2026-11-26), so such a press
+  // notes the caret's line, the main one, and it is held the same way.
+  // With that line out of sight it is the first line in sight that is
+  // held, which is what is being read: CodeMirror does not make up for
+  // rows that go over the head of the pane (their height is known to it at
+  // the update, and its measure finds nothing to put right), and with the
+  // caret's line 150 px over the pane the text in sight went up by both
+  // rows of the div, 31.7 px (measured in the harness). Not a div's fence,
+  // which is what goes: held by the opener at the head of the pane, the
+  // text in sight went up by 13.8 px (measured the same way). A press on a
+  // line of the text holds that line and not the caret's, which is the line
+  // being read then (the owner, the same day). Noted at the document, ahead
+  // of dismissFromOutside, which moves carets out of the drawings they are
+  // in, and of anything the press itself draws.
+  let pressedLine = null;
+  function notePressedLine(e) {
+    pressedLine = null;
+    if (e.button !== 0 || !view || !e.target || !e.target.closest) return;
+    if (e.target.closest(".cm-content > .cm-line")) {
+      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+      const c = pos === null ? null : view.coordsAtPos(pos);
+      if (c) pressedLine = { pos: pos, top: c.top, divs: openDivsOf(view.state) };
+      return;
+    }
+    if (e.target.closest(".cm-content")) return;
+    const pane = view.scrollDOM.getBoundingClientRect();
+    let pos = view.state.selection.main.head;
+    let c = view.coordsAtPos(pos);
+    if (!c || c.bottom <= pane.top || c.top >= pane.bottom) {
+      c = null;
+      const doc = view.state.doc;
+      const blocks = view.viewportLineBlocks;
+      for (let i = 0; i < blocks.length && !c; i++) {
+        const text = doc.sliceString(blocks[i].from, blocks[i].to);
+        if (/^\s*:::/.test(text)) continue;
+        const at = view.coordsAtPos(blocks[i].from);
+        if (at && at.top >= pane.top && at.top < pane.bottom) {
+          c = at;
+          pos = blocks[i].from;
+        }
+      }
+    }
+    if (c) pressedLine = { pos: pos, top: c.top, divs: openDivsOf(view.state) };
+  }
+
+  // The fenced divs whose code is on screen, by where they start: those a
+  // caret of somebody's document is at (the Callout branch of the walk).
+  function openDivsOf(state) {
+    const ranges = activeRanges(state);
+    if (!ranges.length) return "";
+    const tree = CM.syntaxTree(state);
+    const doc = state.doc;
+    const open = new Set();
+    ranges.forEach(function (r) {
+      tree.iterate({
+        from: doc.lineAt(r.from).from,
+        to: doc.lineAt(r.to).to,
+        enter: function (n) {
+          if (n.name !== "Callout") return;
+          const opener = n.node.getChild("CalloutMark");
+          if (!opener || CM.calloutKind(doc.sliceString(opener.from, opener.to)) || indentedOpener(doc, n.node)) return;
+          if (touchedBy(ranges, doc.lineAt(n.from).from, doc.lineAt(n.to).to)) open.add(n.from);
+        },
+      });
+    });
+    return Array.from(open)
+      .sort(function (a, b) {
+        return a - b;
+      })
+      .join(",");
+  }
+
+  // Called right after the dispatch that draws what a press did, which is
+  // the one the release makes (or the press becoming a drag), the drawing
+  // having waited for it while the button was down (renderField): if the
+  // divs whose code is on screen are others than at the press, the line
+  // pressed is put back where it stood. The update of the press itself drew
+  // nothing yet, so a hold taken there held nothing for a hand, whose press
+  // lasts 30 ms and more, and only a press with no time in it (the second
+  // reading of 2026-11-26).
+  //
+  // CodeMirror's own measure first, and the page moved after it by what is
+  // left, as holdScore and holdZoomPlace do: the measure keeps the line at
+  // the head of the pane still by itself when it finds rows over it of
+  // other heights than it had reckoned, as the rows that come in are, and
+  // adds that to whatever scroll it finds. A hold written inside the
+  // measure (a requestMeasure, as this was) was moved a second time by the
+  // same rows whenever the opener stood over the head of the pane: a div
+  // at the very top of a document whose header is put away, or one
+  // scrolled past its opener, and the line pressed went up by the opener's
+  // row (16 px, measured in the harness on the owner's referee report,
+  // 2026-11-26, scrolled 32 px for 16), the text under the div staying put.
+  //
+  // A document shorter than the pane had no room to scroll (test-doc,
+  // measured: none at all in a 700 px pane), so the room the scroll needs
+  // under the text is added, worked out again at each hold (a pane of
+  // 1200 px over a short text took 497 px of it, measured); upwards nothing
+  // can be added over the text, so a document scrolled less far than the
+  // rows that went (a div at its very top) holds its line by as far as it
+  // can and no further.
+  let holdRoom = 0;
+  function holdPressedLine() {
+    const hold = pressedLine;
+    pressedLine = null;
+    if (!hold || !view || openDivsOf(view.state) === hold.divs) return;
+    view.measure();
+    const c = view.coordsAtPos(Math.min(hold.pos, view.state.doc.length));
+    const moved = c ? Math.round(c.top - hold.top) : 0;
+    if (!moved) return;
+    // How far the page can scroll is read off where the text ends and the
+    // room under it: the column is stretched to the pane while the text is
+    // the shorter, so its own height said the pane's (665 px for a text of
+    // 647, measured), and room added inside the stretch moved nothing.
+    const s = view.scrollDOM;
+    const full = view.contentDOM.offsetTop + view.contentDOM.offsetHeight;
+    const last = view.contentDOM.lastElementChild;
+    const ends = last
+      ? last.getBoundingClientRect().bottom - s.getBoundingClientRect().top + s.scrollTop + parseFloat(getComputedStyle(view.contentDOM).paddingBottom)
+      : full;
+    const height = full > s.clientHeight + 1 ? full : ends;
+    const target = s.scrollTop + moved;
+    const room = target <= 0 ? 0 : Math.max(0, Math.ceil(target - (height - s.clientHeight - holdRoom)));
+    if (room !== holdRoom) {
+      holdRoom = room;
+      const root = document.getElementById("app");
+      if (root) root.style.setProperty("--mdm-hold-room", holdRoom + "px");
+    }
+    s.scrollTop = target;
   }
 
   // ---- Several drawings open at once ----
@@ -21929,6 +22493,45 @@
     definitionKeys = keys;
     return true;
   }
+  // The lines that open a fenced div with a closer below it, as of the last
+  // look. Whether an opener is closed is read off the whole input
+  // (closedOpeners in vendor-src/src/markdown/callout.js), and a parse that
+  // goes on from the last one keeps the paragraphs an opener with no closer
+  // was read as: a closer deleted and written back under them, with nothing
+  // after it but blank lines, left the div unread for good (the owner's
+  // test-doc, 2026-11-26: one colon of the last `:::` taken out and typed
+  // again, and the centering did not come back). So the parse starts over,
+  // as for a definition, when a change on a line that starts with a colon
+  // left another set of closed openers.
+  let fencePairs = null;
+  function fencePairsOf(doc) {
+    return Array.from(CM.closedOpeners(doc.toString()))
+      .map(function (pos) {
+        return doc.lineAt(pos).number;
+      })
+      .sort(function (a, b) {
+        return a - b;
+      })
+      .join(",");
+  }
+  function fencesChanged(update) {
+    let touched = false;
+    const colon = /^[ \t>]*:/m;
+    update.changes.iterChangedRanges(function (fromA, toA, fromB, toB) {
+      if (touched) return;
+      const before = update.startState.doc;
+      const after = update.state.doc;
+      touched =
+        colon.test(before.sliceString(before.lineAt(fromA).from, before.lineAt(toA).to)) ||
+        colon.test(after.sliceString(after.lineAt(fromB).from, after.lineAt(toB).to));
+    });
+    if (!touched) return false;
+    if (fencePairs === null) fencePairs = fencePairsOf(update.startState.doc);
+    const pairs = fencePairsOf(update.state.doc);
+    if (pairs === fencePairs) return false;
+    fencePairs = pairs;
+    return true;
+  }
   function gestureExtensions() {
     return [
       EditorView.clickAddsSelectionRange.of(addsCaret),
@@ -22465,7 +23068,11 @@
             // (see `language`). Listeners run once the update is applied,
             // so this dispatch is a transaction of its own, one that
             // changes no text and comes back through here without it.
-            if (definitionsChanged(update)) view.dispatch({ effects: language.reconfigure(markdownLanguage()) });
+            // And the same when a change opened or closed a fenced div (both
+            // are read, so each keeps its last look).
+            const definitions = definitionsChanged(update);
+            const fences = fencesChanged(update);
+            if (definitions || fences) view.dispatch({ effects: language.reconfigure(markdownLanguage()) });
             if (player) player.pos = update.changes.mapPos(player.pos, 1);
             // What the score mode keeps by a score's position follows the
             // score as the player does, through the mode's own changes and
@@ -22592,7 +23199,10 @@
       if (!pointerHeld) return;
       pointerHeld = false;
       pointerDragged = false;
-      if (heldRebuild && view) view.dispatch({ effects: pointerReleased.of(true) });
+      if (heldRebuild && view) {
+        view.dispatch({ effects: pointerReleased.of(true) });
+        holdPressedLine();
+      }
       // And the header's source a press took the carets out of (leaveHeader).
       releaseHeader();
       if (scrollbarTookFocus && view) {
@@ -22621,7 +23231,10 @@
         if (pointerDragged || !pressedWhere) return;
         if (Math.hypot(e.clientX - pressedWhere[0], e.clientY - pressedWhere[1]) < DRAG_SLOP) return;
         pointerDragged = true;
-        if (heldRebuild && view) view.dispatch({ effects: pointerReleased.of(true) });
+        if (heldRebuild && view) {
+          view.dispatch({ effects: pointerReleased.of(true) });
+          holdPressedLine();
+        }
       },
       true
     );
@@ -22692,6 +23305,19 @@
     view.scrollDOM.addEventListener("mouseleave", leaveRailPointer);
     // Above the scroller, so the margins are dead before CodeMirror hears them.
     view.dom.addEventListener("mousedown", deadMargin, true);
+    // The line a press is on, or the caret's for a press outside the text,
+    // noted before the caret moves (notePressedLine), and let go of once the
+    // press is over.
+    document.addEventListener("mousedown", notePressedLine, true);
+    document.addEventListener(
+      "mouseup",
+      function () {
+        setTimeout(function () {
+          pressedLine = null;
+        }, 0);
+      },
+      true
+    );
     document.addEventListener("mousedown", dismissFromOutside, true);
     document.addEventListener("click", dismissTip, true);
   }
@@ -24861,7 +25487,10 @@
   // written, and a narrow pane, which gathers the row from its right end,
   // keeps it among the last where at the end it went first. The code block
   // stands right of the task list and the music symbols are Insert's alone,
-  // his asks of the same evening.
+  // his asks of the same evening. The Alignment button at the head of that
+  // group, left of the unordered list, his asks of 2026-11-26 ("implementa
+  // el menú y añádelo a favorito", one button that opens the three, and
+  // "haz que el icono esté a la izquierda unordered list").
   //
   // Each button is a row of one of the menus found by its name: the same
   // glyph, the same name and key (in its tip), greyed and lit when the row
@@ -24874,7 +25503,7 @@
     "undo", "redo", "|",
     "mdm-zoom", "|",
     "mdm-text-font", "headings", "bold", "italic", "link", "|",
-    "unordered-list", "ordered-list", "task-list", "code-block", "|",
+    "alignment", "unordered-list", "ordered-list", "task-list", "code-block", "|",
     "insert-equation", "insert-table", "insert-picture",
   ];
 
@@ -25309,17 +25938,25 @@
       word(
         "menu-paragraph",
         "Paragraph",
-        headingMenuItems().concat([
-          "|",
-          { name: "code-block", icon: CODE_BLOCK_ICON, tip: "Code block", key: "C", also: BLOCK_MOD, click: run(toggleCodeBlock), caret: true },
-          { name: "unordered-list", icon: LIST_ICON, tip: "Unordered list", click: run(toggleList(false)), caret: true },
-          { name: "ordered-list", icon: OLIST_ICON, tip: "Ordered list", click: run(toggleList(true)), caret: true },
-          { name: "task-list", icon: TASK_ICON, tip: "Task list", key: "T", also: BLOCK_MOD, click: run(toggleTask), caret: true },
-          { name: "quote", icon: QUOTE_ICON, tip: "Quote", click: run(toggleQuote), caret: true },
-          "|",
-          { name: "line-break", tip: "Line break", bind: { key: "Shift-Enter" }, click: run(hardBreak), caret: true },
-          { name: "leave-block", tip: "Out of the block", bind: { key: "Mod-Enter" }, click: run(leaveBlock), caret: true },
-        ])
+        headingMenuItems()
+          .concat([
+            "|",
+            { name: "code-block", icon: CODE_BLOCK_ICON, tip: "Code block", key: "C", also: BLOCK_MOD, click: run(toggleCodeBlock), caret: true },
+            { name: "unordered-list", icon: LIST_ICON, tip: "Unordered list", click: run(toggleList(false)), caret: true },
+            { name: "ordered-list", icon: OLIST_ICON, tip: "Ordered list", click: run(toggleList(true)), caret: true },
+            { name: "task-list", icon: TASK_ICON, tip: "Task list", key: "T", also: BLOCK_MOD, click: run(toggleTask), caret: true },
+            { name: "quote", icon: QUOTE_ICON, tip: "Quote", click: run(toggleQuote), caret: true },
+            // How the lines stand: in a fenced div the page aligns as well
+            // (toggleDivAlign), after the blocks a line can be, before the
+            // ways out of one.
+            "|",
+          ])
+          .concat(alignmentMenuItems(run))
+          .concat([
+            "|",
+            { name: "line-break", tip: "Line break", bind: { key: "Shift-Enter" }, click: run(hardBreak), caret: true },
+            { name: "leave-block", tip: "Out of the block", bind: { key: "Mod-Enter" }, click: run(leaveBlock), caret: true },
+          ])
       ),
       // Insert: what a document holds beside its words, in the order a
       // reader meets it (the maths inline and on lines of its own, then the
@@ -25555,6 +26192,10 @@
     outlineHead = [outlineItem, outlineItem.nextElementSibling];
     const byName = rowsByName(specs);
     byName.headings = { name: "headings", icon: HEADING_ICON, tip: "Heading", menu: headingMenuItems(), caret: true };
+    // And the three ways a line stands, one button over their rows (the
+    // owner, 2026-11-26: "que aparezca un solo botón que al ser clickeado,
+    // haga aparecer los tres"), in the glyph of the centred one.
+    byName.alignment = { name: "alignment", icon: DIV_CENTER_ICON, tip: "Alignment", menu: alignmentMenuItems(run), caret: true };
     favoritesBar = favoritesRow(byName);
     bar.appendChild(favoritesBar);
     // A press on the chrome must not take the focus off the text. The

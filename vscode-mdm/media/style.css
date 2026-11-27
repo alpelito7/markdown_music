@@ -408,7 +408,10 @@ body {
   hyphens: manual;
   max-width: calc(820px * var(--mdm-zoom));
   margin: 0 auto;
-  padding: calc(18px * var(--mdm-zoom)) 0 40vh;
+  /* Under the text, 40vh, and the room a press that gave a div its code
+     back needed to hold its line where it was in a document too short to
+     scroll that far (--mdm-hold-room, holdPressedLine in main.js). */
+  padding: calc(18px * var(--mdm-zoom)) 0 calc(40vh + var(--mdm-hold-room, 0px));
   cursor: text;
   /* The caret in the brass of the accent: one warm mark that follows the
      live point of the document, invisible when nothing moves. The deep form,
@@ -4069,6 +4072,54 @@ body {
    it (G096). */
 #app .mdm-co-fence-text {
   opacity: 0.5;
+}
+/* The alignment classes of a fenced div on the paragraphs and headings it
+   holds (divAlign in main.js), as the page sets them (mdm-look.css, "The
+   alignment classes"): measured on test-doc and a heading in a centered div,
+   every row ends on the same word as the page's and stands as far from each
+   edge, to the pixel. One class and a :not() more than the justified prose,
+   which they have to outrank; never on a line of source, nor on a caption,
+   which stands as what it captions does (a figure's div at the right inside
+   a centred div kept its caption at the right on the page and lost it here,
+   the second reading of 2026-11-26). */
+#app .cm-content > .cm-line.mdm-div--center:not(.mdm-code-line, .mdm-src-line, .mdm-html-line, .mdm-caption-line) {
+  text-align: center;
+}
+#app .cm-content > .cm-line.mdm-div--right:not(.mdm-code-line, .mdm-src-line, .mdm-html-line, .mdm-caption-line) {
+  text-align: right;
+}
+#app .cm-content > .cm-line.mdm-div--left:not(.mdm-code-line, .mdm-src-line, .mdm-html-line, .mdm-caption-line) {
+  text-align: left;
+}
+/* The bar beside a fenced div while its code is out of sight, which is while
+   no caret is in it (the Callout branch of the walk in main.js): in the
+   margin, 11px out from the words (the number stands 14px out), 2px of the
+   brass of the chrome. The line's ::after, since its ::before is the number;
+   every line is already relative. Its box reaches from the bar to the
+   words, so that a press on the bar or between it and the words is a press
+   on the line, which puts the caret in the div and gives its code back,
+   where the margin would have taken the press for its own. Not on a line of
+   a card of source, whose ::after is the spacer the card scrolls by
+   (above), and there is no line beside a drawing (a table, a score, display
+   maths): the bar pauses beside those, a difference left as it is. */
+#app .cm-content > .cm-line.mdm-div-mark:not(.mdm-code-line, .mdm-math-line, .mdm-table-line, .mdm-fm-line)::after {
+  content: "";
+  position: absolute;
+  left: calc(-11px * var(--mdm-zoom));
+  top: 0;
+  bottom: 0;
+  width: calc(11px * var(--mdm-zoom));
+  background: linear-gradient(to right, var(--mdm-chrome-ink) calc(2px * var(--mdm-zoom)), transparent calc(2px * var(--mdm-zoom)));
+  opacity: 0.55;
+  cursor: pointer;
+}
+#app .cm-content > .cm-line.mdm-div-mark--first:not(.mdm-code-line, .mdm-math-line, .mdm-table-line, .mdm-fm-line)::after {
+  top: 0.35em;
+  border-top-left-radius: 2px;
+}
+#app .cm-content > .cm-line.mdm-div-mark--last:not(.mdm-code-line, .mdm-math-line, .mdm-table-line, .mdm-fm-line)::after {
+  bottom: 0.35em;
+  border-bottom-left-radius: 2px;
 }
 
 /* ---------- Swatches ---------- */

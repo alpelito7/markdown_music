@@ -8178,7 +8178,10 @@ test("the names of a menu stand in one column and its keys at one edge, the glyp
   for (const [word, rows, keyed, drawn] of [
     ["menu-edit", 12, 11, 4],
     ["menu-format", 9, 4, 9],
-    ["menu-paragraph", 14, 11, 6],
+    // Paragraph: the levels, the code block, the lists and the quote, the
+    // three sides of a div's text (2026-11-27, each with its glyph and no
+    // key), and the two ways out of a line.
+    ["menu-paragraph", 17, 11, 9],
     ["menu-insert", 7, 0, 7],
     // Page: the outline, the row of favorites (no glyph yet), the zoom, and
     // the five of the look.

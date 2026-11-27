@@ -357,6 +357,31 @@ body main.content p,
 body main.content li {
   text-align: var(--mdm-text-align);
 }
+/* The alignment classes of Bootstrap on a fenced div (`::: {.text-center}`,
+   `.text-end`, `.text-start`), which the page carries on the div, the side
+   set there with !important, and which the rule above outranked on every
+   paragraph inside it, so nothing was ever centered (measured 2026-11-25).
+   The paragraphs inside one take the side by inheritance again, which is
+   the innermost element's that names one, as the editor takes the
+   innermost div's (divAlign in main.js): rules of one side each gave a div
+   aligned one way inside one aligned another the side of whichever rule
+   came last here, in three of the six nestings (the second reading of
+   2026-11-26). Headings take it as they always did; Pandoc puts a heading
+   and what follows it in a <section> inside the div, which passes it on. A
+   list, a quote and a callout that names no side of its own keep the
+   prose's alignment for what they hold, as in the editor, and a table and
+   code stand at the left, where the editor draws them; a callout that
+   names one is aligned by it, on both surfaces. */
+body main.content :is(.text-center, .text-end, .text-start) p {
+  text-align: inherit;
+}
+body main.content :is(.text-center, .text-end, .text-start) :is(blockquote, li, .callout:not(.text-center, .text-end, .text-start)) {
+  text-align: var(--mdm-text-align);
+}
+body main.content :is(.text-center, .text-end, .text-start) :is(blockquote, li, .callout) :is(h1, h2, h3, h4, h5, h6),
+body main.content :is(.text-center, .text-end, .text-start) :is(pre, table) {
+  text-align: left;
+}
 /* A figure stands across the column where Quarto stands it, by the class it
    writes on the figure from the picture's `fig-align` or the header's, in
    the middle where neither asks: the editor answers the same way
@@ -381,6 +406,12 @@ body main.content .quarto-figure-right > figure > :is(p, div[aria-describedby]) 
 }
 body main.content .quarto-figure-center > figure > figcaption {
   text-align: center;
+}
+/* And at the left by name: a figure at the left inside an aligned div took
+   the div's side for its picture and its caption by inheritance, where the
+   editor keeps it at the left (the second reading of 2026-11-26). */
+body main.content .quarto-figure-left > figure > :is(p, div[aria-describedby], figcaption) {
+  text-align: left;
 }
 body main.content .quarto-figure-right > figure > figcaption {
   text-align: right;

@@ -1466,21 +1466,52 @@ const CASES = [
   },
   {
     id: "D05",
-    name: "a fenced div that is no callout is drawn bare, its fences put away (G051)",
+    // The page prints none of a div's code, so neither does the editor while
+    // you read (the owner, 2026-11-26): its ::: lines are no rows at all,
+    // where they were small pale rows until then.
+    name: "a fenced div that is no callout is drawn bare, its code out of sight while you read (G051)",
     text: "::: {.column width=\"50%\"}\nA generic div.\n:::\n\n::: {#refs}\nA div with an id.\n:::\n",
     rows: [
-      [1, "mdm-co-fence", "::: {.column width=\"50%\"}"],
       [2, "", "A generic div."],
-      [3, "mdm-co-fence", ":::"],
       [4, "mdm-blank", ""],
-      [5, "mdm-co-fence", "::: {#refs}"],
       [6, "", "A div with an id."],
-      [7, "mdm-co-fence", ":::"],
       [8, "mdm-blank", ""],
     ],
     // No bar, no tint: not a callout line among them.
     dom: async (page) => page.evaluate(() => document.querySelectorAll("#app .cm-line.mdm-co-line").length),
     domExpected: 0,
+  },
+  {
+    id: "D08",
+    // Bootstrap's alignment classes, which the page carries on the div: its
+    // paragraphs and headings take the side, in braces or as Pandoc's single
+    // bare word, and a class written inside a quoted value names nothing.
+    name: "a fenced div of .text-center or .text-end aligns its paragraphs and headings, as the page does",
+    text:
+      "::: {.text-center}\nCentered.\n\n## A heading\n:::\n\n::: text-end\nAt the right.\n:::\n\n" +
+      "::: {title=\".text-end\"}\nNamed in a value.\n:::\n",
+    rows: [
+      [2, "mdm-div--center", "Centered."],
+      [3, "mdm-blank", ""],
+      [4, "mdm-h mdm-div--center", "A heading"],
+      [6, "mdm-blank", ""],
+      [8, "mdm-div--right", "At the right."],
+      [10, "mdm-blank", ""],
+      [12, "", "Named in a value."],
+      [14, "mdm-blank", ""],
+    ],
+    dom: async (page) =>
+      page.evaluate(() =>
+        Array.from(document.querySelectorAll("#app .cm-content > .cm-line"))
+          .filter((l) => l.textContent.trim())
+          .map((l) => [l.textContent, getComputedStyle(l).textAlign])
+      ),
+    domExpected: [
+      ["Centered.", "center"],
+      ["A heading", "center"],
+      ["At the right.", "right"],
+      ["Named in a value.", "justify"],
+    ],
   },
   {
     id: "D06",
@@ -1616,8 +1647,12 @@ test("the host is asked about the citations in their order and in their notes, a
     const drawn = await h.page.evaluate(() => {
       const first = document.querySelector("#app .mdm-cited");
       const year = first.querySelector(".mdm-cite-link");
-      const fences = Array.from(document.querySelectorAll("#app .cm-line")).filter((l) => l.textContent === ":::" || l.textContent === "::: {#refs}");
+      const fences = Array.from(document.querySelectorAll("#app .cm-line")).filter((l) => /^:::/.test(l.textContent));
       const list = document.querySelector("#app .mdm-refs");
+      // The rows round the document's `::: {#refs}`, whose code is out of
+      // sight while it is read (the owner, 2026-11-26): the blank line over
+      // its opener (8) and the one under its closer (11).
+      const row = (n) => document.querySelector('#app .cm-line[data-mdm-line="' + n + '"]');
       return {
         // In the ink of the prose, the part the page links in the link blue.
         ink: getComputedStyle(first).color === getComputedStyle(document.querySelector("#app .cm-line")).color,
@@ -1628,10 +1663,11 @@ test("the host is asked about the citations in their order and in their notes, a
           .map((e) => getComputedStyle(e).cursor)
           .filter((c, i, all) => all.indexOf(c) === i),
         entries: Array.from(list.querySelectorAll(".csl-entry")).map((e) => e.textContent.trim().slice(0, 12)),
-        // Between the fences of the document's `::: {#refs}`.
+        // Where the document's `::: {#refs}` stands, its code out of sight.
         inside:
-          list.getBoundingClientRect().top >= fences[0].getBoundingClientRect().bottom - 1 &&
-          list.getBoundingClientRect().bottom <= fences[1].getBoundingClientRect().top + 1,
+          list.getBoundingClientRect().top >= row(8).getBoundingClientRect().bottom - 1 &&
+          list.getBoundingClientRect().bottom <= row(11).getBoundingClientRect().top + 1,
+        fences: fences.length,
         maths: list.querySelectorAll(".katex").length,
         // Nothing of the raw HTML came across, and nothing of it ran.
         images: document.querySelectorAll("#app .mdm-cited img").length,
@@ -1652,6 +1688,7 @@ test("the host is asked about the citations in their order and in their notes, a
       pointer: ["pointer"],
       entries: ["Knuth, Donal", "Partch, Harr", "Rameau, Jean"],
       inside: true,
+      fences: 0,
       maths: 1,
       images: 0,
       ran: false,
@@ -2566,11 +2603,12 @@ test("a labelled figure is numbered in the order of the document, its caption op
       await h.page.evaluate(() => document.querySelector("#app .mdm-figcaption").innerHTML),
       "Figure&nbsp;1: Caption A <em>with</em> emphasis"
     );
-    // Nothing of a label that made a figure is on screen. The one written
-    // after a space is no attribute of its picture and is printed, as on
-    // the page.
+    // Nothing of a label that made a figure is on screen, a div's on its
+    // opener among them, which is out of sight while the div is read (the
+    // owner, 2026-11-26). The one written after a space is no attribute of
+    // its picture and is printed, as on the page.
     const shown = await h.page.evaluate(() => document.querySelector("#app .cm-content").innerText);
-    assert.deepEqual(shown.match(/\{[^}]*#fig-[^}]*\}/g), ["{#fig-div}", "{#fig-subs}", "{#fig-nocap}", "{#fig-nested}", "{#fig-space}"]);
+    assert.deepEqual(shown.match(/\{[^}]*#fig-[^}]*\}/g), ["{#fig-space}"]);
     assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
     assert.deepEqual(h.errors, []);
   } finally {
@@ -3653,8 +3691,9 @@ test("a table is captioned by the paragraph beside it and numbered where that ca
     );
     assert.deepEqual(leads, ["mdm-table-lead|Table\u00a010: Panel caption.", "mdm-figure-lead|Figure\u00a01: Figure caption."]);
     // Nothing of a caption that was taken is left in the text: what stands
-    // there is the prose, the two paragraphs that are no captions, and the
-    // fences of the divs.
+    // there is the prose and the two paragraphs that are no captions, the
+    // code of the divs being out of sight while they are read (the owner,
+    // 2026-11-26).
     assert.deepEqual(await sourceLines(h.page), [
       "Opening.",
       "Between.",
@@ -3662,16 +3701,8 @@ test("a table is captioned by the paragraph beside it and numbered where that ca
       "Prose.",
       "Prose.",
       "TABLE: Not a caption {#tbl-upper}",
-      "::: {#tbl-div}",
-      ":::",
-      "::: {#tbl-bare}",
-      ":::",
-      "::: {#tbl-panel}",
       "Table\u00a010: Panel caption.",
-      ":::",
-      "::: {#fig-holder}",
       "Figure\u00a01: Figure caption.",
-      ":::",
       "Last.",
       "Refs: Table\u00a01; 1; Tab.\u00a02; Table\u00a03; Table\u00a04, Table\u00a05; Table\u00a01?@tbl-zz; Table\u00a06; Table\u00a07; Table\u00a08; Table\u00a09; Table\u00a010; Table\u00a010 (a); Table\u00a010 (b); Table\u00a01 (a); Figure\u00a01; Table\u00a01, Equation\u00a01; Table\u00a011.",
       "Nothing carries: ?@tbl-lost; ?@tbl-upper; ?@tbl-five; ?@tbl-late.",

@@ -4143,6 +4143,579 @@ test("a callout paints its kind and shows a fence only on a touched line", { ski
   await h.close();
 });
 
+// ---- The code of a fenced div ----
+//
+// The page prints none of a div's code, so while no caret is in the div the
+// editor keeps the code out of sight and draws a brass bar beside the div's
+// lines; a caret in any of them, by a click on a line, on the bar or between
+// the bar and the words, or by the arrows, takes the bar away and gives the
+// code back until the caret leaves the div (the owner, 2026-11-26).
+
+const DIV_DOC = "::: {.text-center}\nREFEREE REPORT\n\nThe title\n:::\n\nAfter.\n";
+const DIV_BAR = ["REFEREE REPORT", "", "The title"];
+
+// The ::: lines on screen, the lines the bar stands beside and how many of
+// them draw it, and the line of the main caret.
+function divState(page) {
+  return page.evaluate(() => {
+    const view = window.__mdm.view;
+    return {
+      code: Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).filter((l) => /^:::/.test(l.textContent.trim())).length,
+      bar: Array.from(document.querySelectorAll("#app .cm-line.mdm-div-mark")).map((l) => l.textContent),
+      // Drawn, and not only classed: the line's ::after, in the margin.
+      drawn: Array.from(document.querySelectorAll("#app .cm-line.mdm-div-mark")).filter((l) => {
+        const bar = getComputedStyle(l, "::after");
+        return bar.content !== "none" && parseFloat(bar.width) > 0 && parseFloat(bar.left) < 0;
+      }).length,
+      line: view.state.doc.lineAt(view.state.selection.main.head).number,
+    };
+  });
+}
+
+test("the code of a fenced div is out of sight beside a bar while no caret is in it, and a caret in it takes the bar away and gives the code back", { skip }, async () => {
+  const h = await open({ text: DIV_DOC, scores: 0 });
+  try {
+    await setSelection(h.page, await posOf(h.page, "After"));
+    assert.deepEqual(await divState(h.page), { code: 0, bar: DIV_BAR, drawn: 3, line: 7 });
+    await setSelection(h.page, await posOf(h.page, "The title"));
+    assert.deepEqual(await divState(h.page), { code: 2, bar: [], drawn: 0, line: 4 });
+    // Down onto the closer, still in the div; down again, out of it.
+    await h.page.keyboard.press("ArrowDown");
+    let s = await divState(h.page);
+    assert.deepEqual([s.code, s.line], [2, 5], JSON.stringify(s));
+    await h.page.keyboard.press("ArrowDown");
+    s = await divState(h.page);
+    assert.deepEqual([s.code, s.bar, s.line], [0, DIV_BAR, 6], JSON.stringify(s));
+    // Any div, whatever it says to the page, and from the line above it.
+    await update(h.page, "Intro.\n\n::: {lang=\"es\" .my-format}\nDentro.\n:::\n", false, 0);
+    await setSelection(h.page, 0);
+    s = await divState(h.page);
+    assert.deepEqual([s.code, s.bar], [0, ["Dentro."]], JSON.stringify(s));
+    await h.page.keyboard.press("ArrowDown");
+    await h.page.keyboard.press("ArrowDown");
+    s = await divState(h.page);
+    assert.deepEqual([s.code, s.bar, s.line], [2, [], 3], JSON.stringify(s));
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a press on the bar beside a fenced div, between it and the words, or on its words puts the caret in that line and gives the code back", { skip }, async () => {
+  const h = await open({ text: DIV_DOC, scores: 0 });
+  try {
+    const away = () => h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await away();
+    assert.deepEqual(await divState(h.page), { code: 0, bar: DIV_BAR, drawn: 3, line: 1 });
+    const at = await h.page.evaluate(() => {
+      const line = Array.from(document.querySelectorAll("#app .cm-line.mdm-div-mark")).find((l) => l.textContent === "The title");
+      const box = line.getBoundingClientRect();
+      const bar = box.left + parseFloat(getComputedStyle(line, "::after").left);
+      return { bar: bar + 1, gap: box.left - 3, words: box.left + box.width / 2, y: box.top + box.height / 2 };
+    });
+    for (const x of [at.bar, at.gap, at.words]) {
+      await away();
+      await new Promise((r) => setTimeout(r, 600));
+      await h.page.mouse.click(x, at.y);
+      const s = await divState(h.page);
+      assert.deepEqual([s.code, s.bar, s.line], [2, [], 4], "a press at " + Math.round(x) + ": " + JSON.stringify(s));
+    }
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+test("the code of a fenced div is typed by hand: plain text until its closer is written, then out of sight when the caret leaves the div", { skip }, async () => {
+  const h = await open({ text: "Para.\n\n", scores: 0 });
+  try {
+    await setSelection(h.page, "Para.\n\n".length);
+    await h.page.keyboard.type("::: {.text-center}");
+    await h.page.keyboard.press("Enter");
+    await h.page.keyboard.type("Signed");
+    // No closer yet: no div, the lines are text as typed.
+    assert.equal((await divState(h.page)).code, 1);
+    await h.page.keyboard.press("Enter");
+    await h.page.keyboard.type(":::");
+    assert.equal(await docText(h.page), "Para.\n\n::: {.text-center}\nSigned\n:::");
+    const align = () =>
+      h.page.evaluate(() => {
+        const line = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent === "Signed");
+        return getComputedStyle(line).textAlign;
+      });
+    let s = await divState(h.page);
+    assert.deepEqual([s.code, await align()], [2, "center"], "closed, the caret on the closer: " + JSON.stringify(s));
+    // Up through the div, its code on screen, and out of it above the opener.
+    await h.page.keyboard.press("ArrowUp");
+    await h.page.keyboard.press("ArrowUp");
+    s = await divState(h.page);
+    assert.deepEqual([s.code, s.line], [2, 3], "on the opener: " + JSON.stringify(s));
+    await h.page.keyboard.press("ArrowUp");
+    s = await divState(h.page);
+    assert.deepEqual([s.code, s.bar, s.line, await align()], [0, ["Signed"], 2, "center"], "out of the div: " + JSON.stringify(s));
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+// The owner's test-doc, 2026-11-26: a colon of the last ::: taken out and
+// typed again, with nothing after the closer but blank lines, and the div
+// was not read again, its lines left at the left: the parse went on from the
+// one that read the opener with no closer (fencesChanged in main.js).
+test("a closer of a fenced div taken apart and written back gives the div back, with nothing after it but blank lines", { skip }, async () => {
+  // The owner's own text: the parse goes on from the last one only over a
+  // stretch long enough to keep (CodeMirror's fragments), which a short
+  // title before the closer was not, and the div was read again anyway.
+  const text =
+    "::: {.text-center}\nREFEREE REPORT\n\n" +
+    "**Log-normal Superstatistics Reveals Statistical Resilience in the Panic Response of Confined Ants**\n\n" +
+    "XC10962V/Reyes\n:::\n\n";
+  const h = await open({ text, scores: 0 });
+  try {
+    const read = () =>
+      h.page.evaluate(() => {
+        let divs = 0;
+        window.__mdm.CM.syntaxTree(window.__mdm.view.state).iterate({
+          enter: (n) => {
+            if (n.name === "Callout") divs++;
+          },
+        });
+        const line = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent === "REFEREE REPORT");
+        return [divs, getComputedStyle(line).textAlign];
+      });
+    for (const [col, key] of [[3, "Backspace"], [2, "Backspace"], [0, "Delete"]]) {
+      await setSelection(h.page, text.indexOf("\n:::\n") + 1 + col);
+      await h.page.keyboard.press(key);
+      assert.deepEqual(await read(), [0, "justify"], "a colon taken out at " + col);
+      await h.page.keyboard.type(":");
+      assert.deepEqual(await read(), [1, "center"], "the colon typed back at " + col);
+      assert.equal(await docText(h.page), text);
+    }
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+// The rows Centered text and Right-aligned text of the Paragraph menu (the
+// owner, 2026-11-26): the blocks the selection touches put in a fenced div
+// of Bootstrap's class, the alignment taken off by the row of its side or
+// turned by the other one, and nothing done in a list or a quote.
+test("Left-aligned, Centered and Right-aligned text put the blocks in an aligned div, take it off and turn it", { skip }, async () => {
+  const cases = [
+    // A paragraph, all of it, whatever line the caret is on.
+    ["First line\nsecond line.\n\nNext.\n", 15, "align-center", "::: {.text-center}\nFirst line\nsecond line.\n:::\n\nNext.\n"],
+    // Two paragraphs a selection touches, the blank line between them in.
+    ["One.\n\nTwo.\n\nThree.\n", [{ anchor: 1, head: 8 }], "align-right", "::: {.text-end}\nOne.\n\nTwo.\n:::\n\nThree.\n"],
+    // A blank line over the opener, which Pandoc needs, and under the closer.
+    ["# Title\nText.\nMore.\n", 9, "align-center", "# Title\n\n::: {.text-center}\nText.\nMore.\n:::\n"],
+    // Taken off by the row of its side: the whole div when it says nothing else.
+    ["::: {.text-center}\nX.\n:::\n", 20, "align-center", "X.\n"],
+    // Turned by the other row.
+    ["::: {.text-center}\nX.\n:::\n", 20, "align-right", "::: {.text-end}\nX.\n:::\n"],
+    ["::: text-end\nX.\n:::\n", 14, "align-center", "::: text-center\nX.\n:::\n"],
+    // What else its code says stays.
+    ["::: {.text-center lang=\"es\"}\nX.\n:::\n", 30, "align-center", "::: {lang=\"es\"}\nX.\n:::\n"],
+    // On an empty line: a div with the line in it.
+    ["Text.\n\n\n", 7, "align-center", "Text.\n\n::: {.text-center}\n\n:::\n"],
+    // Left-aligned takes off the code of whatever side the div names, and
+    // does nothing out of one.
+    ["::: {.text-center}\nX.\n:::\n", 20, "align-left", "X.\n"],
+    ["::: {.text-end lang=\"es\"}\nX.\n:::\n", 27, "align-left", "::: {lang=\"es\"}\nX.\n:::\n"],
+    ["Plain.\n", 2, "align-left", "Plain.\n"],
+    // In a list or a quote, nothing.
+    ["- an item\n", 4, "align-center", "- an item\n"],
+    ["> quoted\n", 4, "align-right", "> quoted\n"],
+  ];
+  for (const [text, pos, name, want] of cases) {
+    const out = await buttonOn(text, pos, name);
+    assert.equal(out.text, want, name + " on " + JSON.stringify(text));
+  }
+  // The row of the side the caret's div stands on is ticked, the other not;
+  // both are greyed in a list.
+  const h = await open({ text: "::: {.text-end}\nX.\n:::\n\n- an item\n", scores: 0 });
+  try {
+    await setSelection(h.page, 17);
+    await pressBar(h.page, "menu-paragraph");
+    const ticks = async () => Promise.all(["align-left", "align-center", "align-right"].map(async (n) => (await barState(h.page, n)).on));
+    assert.deepEqual(await ticks(), [false, false, true]);
+    await h.page.keyboard.press("Escape");
+    await setSelection(h.page, 25);
+    await pressBar(h.page, "menu-paragraph");
+    // In a list, out of any div: at the left, the two others greyed.
+    assert.deepEqual(await ticks(), [true, false, false]);
+    assert.deepEqual(
+      [(await barState(h.page, "align-left")).off, (await barState(h.page, "align-center")).off, (await barState(h.page, "align-right")).off],
+      [false, true, true]
+    );
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+// The line pressed stays under the pointer as a div's code comes and goes
+// over it, the page scrolling instead (the owner, 2026-11-26: "keep the
+// clicked line and move the text"), in a document too short to scroll as in
+// a long one, going into the div; and coming out of it under it, where the
+// page is scrolled far enough to give back the rows that went, which a div
+// at the very top of a document is not (holdPressedLine). And with the
+// opener over the head of the pane, where CodeMirror's measure keeps the
+// line at the head still by itself: a hold made inside that measure was
+// added to its own, and the line pressed went up by the opener's row with
+// the text under the div staying put (the owner's referee report,
+// 2026-11-26, a div at the very top of a document whose header is put
+// away), here a div at the head of the text and one scrolled past its
+// opener.
+test("a press that gives a div its code back or takes it away keeps the line pressed where it stood", { skip }, async () => {
+  const block = "::: {.text-center}\nREFEREE REPORT\n\nThe title\n\nXC10962V/Reyes\n:::\n\nAfter the block.\n";
+  const filler = Array.from({ length: 40 }, (_, i) => "Filler paragraph " + i + ".").join("\n\n");
+  const lineTop = (page, text) =>
+    page.evaluate((text) => {
+      const line = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent === text);
+      return line ? line.getBoundingClientRect().top : null;
+    }, text);
+  // A press as a hand makes one, the button held for 120 ms: the drawing
+  // waits for the release (renderField), and a hold taken on the press
+  // itself held the line for a press with no time in it and for no hand's
+  // (the second reading of 2026-11-26).
+  const pressOn = async (page, text) => {
+    const at = await page.evaluate((text) => {
+      const line = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent === text);
+      const r = document.createRange();
+      r.selectNodeContents(line);
+      const b = r.getBoundingClientRect();
+      return { x: b.left + 20, y: b.top + b.height / 2 };
+    }, text);
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await sleep(120);
+    await page.mouse.up();
+    await sleep(400);
+  };
+  const code = (page) =>
+    page.evaluate(() => Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).filter((l) => /^:::/.test(l.textContent.trim())).length);
+  const long = filler + "\n\nBefore the block.\n\n" + block + "\n" + filler + "\n";
+  // The line put at the head of the pane, or null for the page as it opens.
+  const cases = [
+    ["short", "Before the block.\n\n" + block, "center"],
+    ["long", long, "center"],
+    ["head", block + "\n" + filler + "\n", null],
+    ["past", long, "The title"],
+  ];
+  for (const [label, text, place] of cases) {
+    const h = await open({ text, scores: 0, height: 700 });
+    try {
+      // The block in the middle of the pane, or the line asked for at its
+      // head, the text read.
+      if (place) {
+        await h.page.evaluate((place) => {
+          const view = window.__mdm.view;
+          const centre = place === "center";
+          const at = view.state.doc.toString().indexOf(centre ? "REFEREE REPORT" : place);
+          view.dispatch({ effects: window.__mdm.CM.EditorView.scrollIntoView(at, { y: centre ? "center" : "start" }) });
+        }, place);
+        await sleep(300);
+      }
+      await h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+      await sleep(300);
+      // Where the opener is: in sight for the first two, and over the head
+      // of the pane for the last two, which is what they are for.
+      const over = await h.page.evaluate(() => {
+        const head = document.querySelector("#app .cm-scroller").getBoundingClientRect().top;
+        const first = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent === "REFEREE REPORT");
+        return { scrolled: document.querySelector("#app .cm-scroller").scrollTop, past: !!first && first.getBoundingClientRect().bottom <= head };
+      });
+      if (label === "head") assert.equal(over.scrolled, 0, "head: the page was scrolled before the press");
+      if (label === "past") assert.ok(over.past, "past: the opener is in sight");
+      const before = await lineTop(h.page, "XC10962V/Reyes");
+      await pressOn(h.page, "XC10962V/Reyes");
+      assert.equal(await code(h.page), 2, label + ": the code did not come back");
+      assert.ok(Math.abs((await lineTop(h.page, "XC10962V/Reyes")) - before) <= 1, label + ": the line pressed moved, going in");
+      if (label === "short") {
+        await pressOn(h.page, "After the block.");
+        assert.equal(await code(h.page), 0, "the code stayed");
+        const room = await h.page.evaluate(() => document.getElementById("app").style.getPropertyValue("--mdm-hold-room"));
+        assert.equal(room, "0px", "the room under the text was kept");
+      }
+      if (label === "long" || label === "past") {
+        const after = await lineTop(h.page, "After the block.");
+        await pressOn(h.page, "After the block.");
+        assert.equal(await code(h.page), 0, label + ": the code stayed");
+        assert.ok(Math.abs((await lineTop(h.page, "After the block.")) - after) <= 1, label + ": the line pressed moved, coming out");
+      }
+      assert.deepEqual(h.errors, []);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+// The same the other way round (the owner, 2026-11-26): a press outside the
+// text, which leaves the document to nobody and puts the div's code away,
+// keeps the line the caret was on where it stood. The dead margin, whose
+// release draws it, and the bare part of the bar, which is drawn as the
+// focus goes; with the div in the middle of the pane, where its opener's
+// row going lifted that line by the row, and scrolled past its opener
+// (holdPressedLine). And with the caret's line scrolled out of the pane,
+// under it or over it, the line held is the first in sight: over it, the
+// two rows going lifted all the text in sight, which CodeMirror does not
+// make up for, and a line held out of sight would move what is. Nor is
+// it the div's opener when that is the first line in sight.
+test("a press in the dead margin or on the bare bar that puts a div's code away keeps the caret's line where it stood", { skip }, async () => {
+  const block = "::: {.text-center}\nREFEREE REPORT\n\nThe title\n\nXC10962V/Reyes\n:::\n\nAfter the block.\n";
+  const filler = Array.from({ length: 40 }, (_, i) => "Filler paragraph " + i + ".").join("\n\n");
+  const text = filler + "\n\nBefore the block.\n\n" + block + "\n" + filler + "\n";
+  const lineAt = (page, text) =>
+    page.evaluate((text) => {
+      const line = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent === text);
+      if (!line) return null;
+      const r = document.createRange();
+      r.selectNodeContents(line);
+      const b = r.getBoundingClientRect();
+      return { x: b.left + 20, y: b.top + b.height / 2, top: line.getBoundingClientRect().top };
+    }, text);
+  const pressAt = async (page, at) => {
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await sleep(120);
+    await page.mouse.up();
+    await sleep(400);
+  };
+  const code = (page) =>
+    page.evaluate(() => Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).filter((l) => /^:::/.test(l.textContent.trim())).length);
+  const cases = [
+    ["margin", "center"],
+    ["margin", "The title"],
+    ["bar", "center"],
+    ["bar", "The title"],
+    ["margin", "under the pane"],
+    ["margin", "over the pane"],
+  ];
+  for (const [where, place] of cases) {
+    {
+      const label = where + ", " + place;
+      const h = await open({ text, scores: 0, height: 700 });
+      try {
+        await h.page.evaluate((place) => {
+          const view = window.__mdm.view;
+          const centre = place === "center" || place.startsWith("under") || place.startsWith("over");
+          const at = view.state.doc.toString().indexOf(centre ? "REFEREE REPORT" : place);
+          view.dispatch({ effects: window.__mdm.CM.EditorView.scrollIntoView(at, { y: centre ? "center" : "start" }) });
+        }, place);
+        await sleep(300);
+        await h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+        await sleep(300);
+        await pressAt(h.page, await lineAt(h.page, "XC10962V/Reyes"));
+        assert.equal(await code(h.page), 2, label + ": the code did not come back");
+        // The caret's line scrolled 150px out of the pane, which puts nothing
+        // away, and the line held is then the one in the middle of the pane.
+        let held = "XC10962V/Reyes";
+        if (place.startsWith("under") || place.startsWith("over")) {
+          held = await h.page.evaluate((under) => {
+            const s = document.querySelector("#app .cm-scroller");
+            const pane = s.getBoundingClientRect();
+            const line = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent === "XC10962V/Reyes").getBoundingClientRect();
+            s.scrollTop += under ? line.top - pane.bottom - 150 : line.bottom - pane.top + 150;
+            const middle = pane.top + pane.height / 2;
+            const near = Array.from(document.querySelectorAll("#app .cm-content > .cm-line"))
+              .filter((l) => /^Filler paragraph/.test(l.textContent))
+              .sort((a, b) => Math.abs(a.getBoundingClientRect().top - middle) - Math.abs(b.getBoundingClientRect().top - middle))[0];
+            return near ? near.textContent : null;
+          }, place.startsWith("under"));
+          await sleep(300);
+          assert.ok(held && /^Filler paragraph/.test(held), label + ": the middle of the pane is " + held);
+          assert.equal(await code(h.page), 2, label + ": the scroll put the code away");
+        }
+        const before = await lineAt(h.page, held);
+        const outside = await h.page.evaluate(
+          (where, y) => {
+            if (where === "margin") return { x: Math.max(2, document.querySelector("#app .cm-content").getBoundingClientRect().left - 30), y: y };
+            // A stretch of the bar with no control on it, from its right end.
+            const bar = document.querySelector("#app .mdm-toolbar");
+            const b = bar.getBoundingClientRect();
+            for (let x = b.right - 3; x > b.left; x -= 4) {
+              for (let yy = b.top + 3; yy < b.bottom; yy += 4) if (document.elementFromPoint(x, yy) === bar) return { x: x, y: yy };
+            }
+            return null;
+          },
+          where,
+          before.y
+        );
+        assert.ok(outside, label + ": no bare stretch of the bar");
+        await pressAt(h.page, outside);
+        assert.equal(await code(h.page), 0, label + ": the code stayed");
+        assert.equal(await h.page.evaluate(() => window.__mdm.view.hasFocus), false, label + ": the text kept the focus");
+        const after = await lineAt(h.page, held);
+        assert.ok(Math.abs(after.top - before.top) <= 1, label + ": " + held + " moved, " + before.top + " to " + after.top);
+        assert.deepEqual(h.errors, []);
+      } finally {
+        await h.close();
+      }
+    }
+  }
+  // A div taller than the pane, its opener the first line in sight and the
+  // caret's line under the pane: the opener is what goes, and held by it
+  // the text in sight went up by its row.
+  const tall = "::: {.text-center}\n" + Array.from({ length: 40 }, (_, i) => "Inside paragraph " + i + ".").join("\n\n") + "\n:::\n";
+  const h = await open({ text: filler + "\n\n" + tall + "\n" + filler + "\n", scores: 0, height: 700 });
+  try {
+    await h.page.evaluate(() => {
+      const view = window.__mdm.view;
+      const at = view.state.doc.toString().indexOf("Inside paragraph 39.");
+      view.dispatch({ effects: window.__mdm.CM.EditorView.scrollIntoView(at, { y: "center" }) });
+    });
+    await sleep(300);
+    await h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await sleep(300);
+    await pressAt(h.page, await lineAt(h.page, "Inside paragraph 39."));
+    assert.ok((await code(h.page)) >= 1, "tall: the code did not come back");
+    // The opener brought to the head of the pane, which scrolling does
+    // without putting anything away, and set 4px under it.
+    await h.page.evaluate(() => {
+      const view = window.__mdm.view;
+      const at = view.state.doc.toString().indexOf("::: {.text-center}");
+      view.dispatch({ effects: window.__mdm.CM.EditorView.scrollIntoView(at, { y: "start" }) });
+    });
+    await sleep(300);
+    const opener = await h.page.evaluate(() => {
+      const s = document.querySelector("#app .cm-scroller");
+      const pane = s.getBoundingClientRect();
+      const line = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent === "::: {.text-center}");
+      if (!line) return null;
+      s.scrollTop += line.getBoundingClientRect().top - pane.top - 4;
+      const caret = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent === "Inside paragraph 39.");
+      return { below: !caret || caret.getBoundingClientRect().top >= pane.bottom };
+    });
+    assert.ok(opener, "tall: the opener is not drawn");
+    assert.ok(opener.below, "tall: the caret's line is in sight");
+    await sleep(300);
+    assert.ok((await code(h.page)) >= 1, "tall: the scroll put the code away");
+    const before = await lineAt(h.page, "Inside paragraph 3.");
+    const margin = await h.page.evaluate((y) => ({ x: Math.max(2, document.querySelector("#app .cm-content").getBoundingClientRect().left - 30), y: y }), before.y);
+    await pressAt(h.page, margin);
+    assert.equal(await code(h.page), 0, "tall: the code stayed");
+    const after = await lineAt(h.page, "Inside paragraph 3.");
+    assert.ok(Math.abs(after.top - before.top) <= 1, "tall: the text in sight moved, " + before.top + " to " + after.top);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+// What the second reading of 2026-11-26 found the rows doing, and the code
+// of a div hidden where a caret could stand on it unseen.
+test("the alignment rows leave the header, a div's edges and a list alone, keep two paragraphs apart and the caret in the text", { skip }, async () => {
+  const cases = [
+    // A selection out of a div, and one into a list: nothing, where the
+    // closer went inside the div and the list was split in two.
+    ["::: {.column}\nB inside.\n:::\n\nC outside.\n", [{ anchor: 16, head: 33 }], "align-center", "::: {.column}\nB inside.\n:::\n\nC outside.\n"],
+    ["Para.\n\n- item a\n- item b\n", [{ anchor: 1, head: 12 }], "align-center", "Para.\n\n- item a\n- item b\n"],
+    ["Para.\n\n- item a\n- item b\n", [{ anchor: 10, head: 6 }], "align-center", "Para.\n\n- item a\n- item b\n"],
+    // Two carets: the main one's paragraph alone, not the one between.
+    ["One.\n\nTwo.\n\nThree.\n", [{ anchor: 1 }, { anchor: 14 }], "align-center", "::: {.text-center}\nOne.\n:::\n\nTwo.\n\nThree.\n"],
+    // Text straight under the closer stays a paragraph of its own.
+    ["::: {.text-center}\nClosing words.\n:::\nNext paragraph.\n", 21, "align-center", "Closing words.\n\nNext paragraph.\n"],
+    // Left-aligned in a div a div around it aligns otherwise: the left named.
+    ["::: {.text-center}\n::: {.text-end}\nX.\n:::\n:::\n", 36, "align-left", "::: {.text-center}\n::: {.text-start}\nX.\n:::\n:::\n"],
+    // A side in a class attribute, taken off.
+    ["::: {class=\"text-center\"}\nX.\n:::\n", 28, "align-center", "X.\n"],
+    // A list inside a centred div: nothing, and the div left as it is.
+    ["::: {.text-center}\n- an item\n:::\n", 23, "align-center", "::: {.text-center}\n- an item\n:::\n"],
+  ];
+  for (const [text, pos, name, want] of cases) {
+    const out = await buttonOn(text, pos, name);
+    assert.equal(out.text, want, name + " on " + JSON.stringify(text));
+  }
+  // The caret at the end of the last line stays in the div, before its
+  // closer, and so the code stays on screen.
+  const end = await buttonOn("Line one.\n", 9, "align-center");
+  assert.equal(end.text, "::: {.text-center}\nLine one.\n:::\n");
+  assert.deepEqual(end.ranges, [[28, 28]]);
+  // The header: nothing written over it.
+  const header = "---\ntitle: \"My document\"\nauthor: Someone\n---\n\nBody.\n";
+  const h = await open({ text: header, scores: 0, withFrontMatter: true, seed: { settings: { frontMatter: "shown" } } });
+  try {
+    await setSelection(h.page, await posOf(h.page, "Someone"));
+    await pressBar(h.page, "align-center");
+    await sleep(150);
+    assert.equal(await docText(h.page), header);
+    // In a list inside a centred div, Left-aligned is ticked and Centered not.
+    await update(h.page, "::: {.text-center}\n- an item\n:::\n", false, 0);
+    await setSelection(h.page, 23);
+    await pressBar(h.page, "menu-paragraph");
+    assert.deepEqual(
+      [(await barState(h.page, "align-left")).on, (await barState(h.page, "align-center")).on],
+      [true, false]
+    );
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+test("the code of a div in a quote comes back when the caret is on its line, and a top-level opener set in is no div", { skip }, async () => {
+  const lines = (page) =>
+    page.evaluate(() => Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).map((l) => l.textContent));
+  const h = await open({ text: "Intro.\n\n> ::: {.text-center}\n> Quoted centred.\n> :::\n\nAfter.\n", scores: 0 });
+  try {
+    // Down from the blank line onto the opener's line: the caret is on a
+    // line on screen, the code back, where it stood on a hidden one.
+    await setSelection(h.page, "Intro.\n".length);
+    await h.page.keyboard.press("ArrowDown");
+    const shown = (await lines(h.page)).filter((t) => /:::/.test(t));
+    assert.equal(shown.length, 2, "the code is not on screen with the caret on its line: " + JSON.stringify(await lines(h.page)));
+    // Set in by a space, at the top level, Pandoc reads no div: nothing put
+    // away and nothing aligned, as it was drawn before.
+    await update(h.page, "Intro.\n\n ::: {.text-center}\nNot a div.\n:::\n\nAfter.\n", false, 0);
+    await h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await sleep(200);
+    const drawn = await h.page.evaluate(() => {
+      const all = Array.from(document.querySelectorAll("#app .cm-content > .cm-line"));
+      const line = all.find((l) => l.textContent === "Not a div.");
+      return { code: all.filter((l) => /:::/.test(l.textContent)).length, align: getComputedStyle(line).textAlign };
+    });
+    assert.deepEqual(drawn, { code: 2, align: "justify" });
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+// A figure's div inside a centred div: its caption stands where the figure
+// does, at the right by the header here, as on the page; the div's centre
+// took it (the second reading of 2026-11-26: the caption at the right on the
+// page and in the middle in the editor).
+test("a caption inside a centred div stands where what it captions does", { skip }, async () => {
+  const picture = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDAiIGhlaWdodD0iNzAiLz4=";
+  const text = "---\nfig-align: right\n---\n\n::: {.text-center}\nCentred words.\n\n::: {#fig-z}\n![Alt](" + picture + ")\n\nA caption of the figure div.\n:::\n:::\n";
+  const h = await open({ text, scores: 0, withFrontMatter: true });
+  try {
+    await h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await sleep(300);
+    const sides = await h.page.evaluate(() =>
+      Array.from(document.querySelectorAll("#app .cm-content > .cm-line"))
+        .filter((l) => /Centred words|A caption of/.test(l.textContent))
+        .map((l) => getComputedStyle(l).textAlign)
+    );
+    assert.deepEqual(sides, ["center", "right"]);
+    // A picture alone in its paragraph inside the centred div, its source
+    // open: set as typed, its drawing standing where the prose is set.
+    await update(h.page, "::: {.text-center}\n![](" + picture + ")\n:::\n", false, 0);
+    await setSelection(h.page, await posOf(h.page, "![]"));
+    await sleep(200);
+    const source = await h.page.evaluate(() => {
+      const line = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent.indexOf("![]") === 0);
+      return line ? getComputedStyle(line).textAlign : null;
+    });
+    assert.notEqual(source, "center");
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
 test("a blockquote hides its > until the caret is on that line", { skip }, async () => {
   const h = await open({ text: "Intro.\n\n> first\n\n> second\n", scores: 0 });
   let line = await lineAt(h.page, await posOf(h.page, "first"));
@@ -6358,6 +6931,10 @@ const MENUS = {
     "task-list",
     "quote",
     "|",
+    "align-left",
+    "align-center",
+    "align-right",
+    "|",
     "line-break",
     "leave-block",
   ],
@@ -6523,6 +7100,9 @@ const ROWS = [
   ["ordered-list", "Ordered list", null, null, true],
   ["task-list", "Task list", "Ctrl+Shift+T", "\u2325\u2318T", true],
   ["quote", "Quote", null, null, true],
+  ["align-left", "Left-aligned text", null, null, true],
+  ["align-center", "Centered text", null, null, true],
+  ["align-right", "Right-aligned text", null, null, true],
   ["line-break", "Line break", "Shift+Enter", "\u21e7Return", false],
   ["leave-block", "Out of the block", "Ctrl+Enter", "\u2318Return", false],
   ["insert-equation", "Equation", null, null, true],

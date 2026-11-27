@@ -5805,6 +5805,206 @@ test("a paragraph that cites breaks on the same words in the editor as on the pa
   assert.deepEqual(ed[0].ends, pg[0].ends);
 });
 
+// ---------- Aligned divs ----------
+//
+// Bootstrap's alignment classes on a fenced div were on the page and never
+// took (the justified prose of mdm-look.css outranked them, 2026-11-25), and
+// the editor drew them at the left with the div's code over and under them.
+// Now both align the paragraphs and headings of the div, and the editor puts
+// its code out of sight (the owner, 2026-11-26): every row of them ends on
+// the same word on both surfaces and stands as far from each edge. A list
+// and code inside the div stay where they stand outside one, on both. The
+// heading and what follows it are in a <section> inside the div on the page
+// (Pandoc), which is what the paragraph after the heading is here for.
+const ALIGNED =
+  "::: {.text-center}\nA report on the second version of the manuscript, read against the authors' replies to the first round and the supplementary material that came with them.\n\n" +
+  "## Summary\n\nWhat follows takes the sections in order.\n\n- an item of a list\n\n```\nsome code\n```\n:::\n\n" +
+  "::: {.text-end}\nMadrid, 25 November 2026\n:::\n";
+
+// Each row of each block whose text holds a needle: the word it ends on and
+// its gaps to the column's edges, the ink of its letters measured one by one.
+const ROW_PLACES = function (arg) {
+  const col = document.querySelector(arg.col).getBoundingClientRect();
+  const out = {};
+  arg.needles.forEach((needle) => {
+    const el = Array.from(document.querySelectorAll(arg.blocks)).find((b) => b.textContent.indexOf(needle) >= 0 && !/^:::/.test(b.textContent));
+    if (!el) return;
+    const rows = [];
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walk.nextNode())) {
+      for (let i = 0; i < n.data.length; i++) {
+        const rg = document.createRange();
+        rg.setStart(n, i);
+        rg.setEnd(n, i + 1);
+        const box = Array.from(rg.getClientRects()).filter((b) => b.width > 0)[0];
+        if (!box) continue;
+        let row = rows.find((r) => Math.abs(r.top - box.top) < 4);
+        if (!row) rows.push((row = { top: box.top, text: "", l: Infinity, r: -Infinity }));
+        row.text += n.data[i];
+        if (/\S/.test(n.data[i])) {
+          row.l = Math.min(row.l, box.left);
+          row.r = Math.max(row.r, box.right);
+        }
+      }
+    }
+    out[needle] = rows
+      .filter((r) => r.text.trim())
+      .sort((a, b) => a.top - b.top)
+      .map((r) => ({ end: r.text.trim().split(/\s+/).pop(), left: Math.round(r.l - col.left), right: Math.round(col.right - r.r) }));
+  });
+  return out;
+};
+
+test("a div of .text-center or .text-end stands its paragraphs and headings the same in the editor as on the page, and leaves a list and code where they were", { skip }, async () => {
+  fs.writeFileSync(
+    path.join(DIR, "aligned.mdm"),
+    "---\nformat:\n  html:\n    embed-resources: true\nfilters:\n  - mdm\n---\n\n" + ALIGNED
+  );
+  const look = ["-M", "mdm-text-font:roman", "-M", "mdm-text-align:justify", "-M", "mdm-hyphenation:none", "-M", "mdm-look:light"];
+  const r = spawnSync(MDM, ["render", "aligned.mdm", "--to", "html"].concat(look), { cwd: DIR, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const needles = ["A report on", "Summary", "What follows", "an item of a list", "some code", "Madrid"];
+  const { open: openEditor } = require("./webview/helpers.js");
+  const h = await openEditor({
+    text: ALIGNED,
+    scores: 0,
+    seed: { settings: { textFont: "roman", textAlign: "justify", hyphenation: "none", theme: "light" } },
+  });
+  let editor;
+  try {
+    await h.page.setViewport({ width: SIDE_BY_SIDE_WIDTH, height: 1200 });
+    await h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await new Promise((r) => setTimeout(r, 500));
+    editor = await h.page.evaluate(
+      (fn, arg) => eval("(" + fn + ")")(arg),
+      ROW_PLACES.toString(),
+      { col: "#app .cm-content", blocks: "#app .cm-content > .cm-line", needles: needles }
+    );
+    // While it is read, none of the code of the two divs is on screen.
+    const code = await h.page.evaluate(() =>
+      Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).filter((l) => /^:::/.test(l.textContent.trim())).length
+    );
+    assert.equal(code, 0, "the code of a div is on screen while it is read");
+  } finally {
+    await h.close();
+  }
+  const pageRows = await readPlaces("file://" + path.join(DIR, "aligned.html"), needles);
+  for (const needle of ["A report on", "Summary", "What follows", "Madrid"]) {
+    assert.ok(editor[needle] && editor[needle].length, "not found in the editor: " + needle);
+    assert.deepEqual(editor[needle], pageRows[needle], needle + ": editor " + JSON.stringify(editor[needle]) + " page " + JSON.stringify(pageRows[needle]));
+  }
+  // The long paragraph is two rows or more, each centred to the pixel; the
+  // date ends on the right edge.
+  assert.ok(editor["A report on"].length >= 2, JSON.stringify(editor["A report on"]));
+  editor["A report on"].forEach((row) => assert.ok(Math.abs(row.left - row.right) <= 1, JSON.stringify(row)));
+  assert.equal(editor["Madrid"][0].right, 0);
+  // A list and code inside the div stand at the left on both surfaces.
+  for (const needle of ["an item of a list", "some code"]) {
+    for (const rows of [editor[needle], pageRows[needle]]) {
+      assert.ok(rows && rows.length && rows[0].left < rows[0].right / 4, needle + " is not at the left: " + JSON.stringify(rows));
+    }
+  }
+});
+
+// What the second reading of 2026-11-26 found the two surfaces setting
+// apart: a div centred inside one at the right (the page took whichever
+// rule came last, the editor the innermost), a callout that carries the
+// class itself (centred on the page alone), a picture with no caption in a
+// centred div (centred on the page alone) and the caption of a figure at
+// the left in one (centred on the page alone).
+const ALIGNED_TOO =
+  "::: {.text-end}\n::: {.text-center}\nCentred inside a div at the right, written long enough to run over to a second row of the column so that both rows can be read.\n:::\n:::\n\n" +
+  "::: {.callout-note .text-center}\nA callout that carries the class itself, written long enough to run over to a second row of the column of the page.\n:::\n\n" +
+  "::: {.text-center}\n![](icon.png)\n\n![A caption at the left](icon.png){fig-align=\"left\"}\n:::\n\n" +
+  "::: {.text-center}\n::: {.callout-note}\nA callout with no side of its own in a centred div, written long enough to run over to a second row.\n:::\n:::\n";
+
+test("a div centred inside one at the right, a callout of the class, a picture with no caption and a figure at the left stand alike in the editor and on the page", { skip }, async () => {
+  fs.copyFileSync(path.join(ROOT, "vscode-mdm", "media", "icon.png"), path.join(DIR, "icon.png"));
+  fs.writeFileSync(
+    path.join(DIR, "aligned-too.mdm"),
+    "---\nformat:\n  html:\n    embed-resources: true\nfilters:\n  - mdm\n---\n\n" + ALIGNED_TOO
+  );
+  const look = ["-M", "mdm-text-font:roman", "-M", "mdm-text-align:justify", "-M", "mdm-hyphenation:none", "-M", "mdm-look:light"];
+  const r = spawnSync(MDM, ["render", "aligned-too.mdm", "--to", "html"].concat(look), { cwd: DIR, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const { open: openEditor } = require("./webview/helpers.js");
+  const h = await openEditor({
+    text: ALIGNED_TOO,
+    scores: 0,
+    seed: { settings: { textFont: "roman", textAlign: "justify", hyphenation: "none", theme: "light" }, docBase: "file://" + DIR + "/" },
+  });
+  let editor;
+  try {
+    await h.page.setViewport({ width: SIDE_BY_SIDE_WIDTH, height: 1200 });
+    await h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await new Promise((r) => setTimeout(r, 800));
+    editor = await h.page.evaluate(
+      (fn, arg) => eval("(" + fn + ")")(arg),
+      ROW_PLACES.toString(),
+      { col: "#app .cm-content", blocks: "#app .cm-content > .cm-line, #app .mdm-figcaption", needles: ["Centred inside", "A callout that carries", "A caption at the left", "A callout with no side"] }
+    );
+    editor.pictures = await h.page.evaluate(() =>
+      Array.from(document.querySelectorAll("#app .mdm-figure")).map((f) => (f.className.match(/mdm-figure--(\w+)/) || [, "left"])[1])
+    );
+  } finally {
+    await h.close();
+  }
+  const page = await readPlaces("file://" + path.join(DIR, "aligned-too.html"), ["Centred inside", "A callout that carries", "A caption at the left", "A callout with no side"], "main.content :is(p, figcaption)");
+  const pictures = await readCiting("file://" + path.join(DIR, "aligned-too.html"), () => {
+    const col = document.querySelector("main.content").getBoundingClientRect();
+    return Array.from(document.querySelectorAll("main.content img")).map((i) => {
+      const b = i.getBoundingClientRect();
+      const left = Math.round(b.left - col.left);
+      const right = Math.round(col.right - b.right);
+      return Math.abs(left - right) <= 1 ? "center" : left < right ? "left" : "right";
+    });
+  });
+  // Centred inside the div at the right, the same rows to the pixel.
+  assert.deepEqual(editor["Centred inside"], page["Centred inside"]);
+  assert.ok(editor["Centred inside"].length >= 2 && editor["Centred inside"].every((row) => Math.abs(row.left - row.right) <= 1), JSON.stringify(editor["Centred inside"]));
+  // The callout's rows centred on both, its box set in by a few pixels more
+  // in the editor than on the page, as any callout's.
+  for (const rows of [editor["A callout that carries"], page["A callout that carries"]]) {
+    const last = rows[rows.length - 1];
+    assert.ok(rows.length >= 2 && Math.abs(last.left - last.right) <= 10, "the callout's last row is not centred: " + JSON.stringify(rows));
+  }
+  // The picture with no caption in the middle, the figure at the left with
+  // its caption, on both.
+  assert.deepEqual(editor.pictures, ["center", "left"]);
+  assert.deepEqual(pictures, ["center", "left"]);
+  assert.equal(editor["A caption at the left"][0].left, 0);
+  assert.equal(page["A caption at the left"][0].left, 0);
+  // A callout with no side of its own inside the centred div keeps the
+  // prose's own, justified from its left edge, on both.
+  for (const rows of [editor["A callout with no side"], page["A callout with no side"]]) {
+    assert.ok(rows && rows.length >= 2 && rows[rows.length - 1].left < 20, "the callout took the div's centre: " + JSON.stringify(rows));
+  }
+});
+
+// The rows ROW_PLACES reads, from an exported page at the side-by-side width.
+async function readPlaces(url, needles, blocks) {
+  const browser = await puppeteer.launch({
+    executablePath: CHROME,
+    args: ["--no-sandbox", "--allow-file-access-from-files"],
+    defaultViewport: { width: SIDE_BY_SIDE_WIDTH, height: 1200 },
+  });
+  OPEN_BROWSERS.add(browser);
+  try {
+    const page = await browser.newPage();
+    await page.goto(url, { waitUntil: "networkidle0" });
+    await page.evaluate(() => document.fonts.ready);
+    return await page.evaluate(
+      (fn, arg) => eval("(" + fn + ")")(arg),
+      ROW_PLACES.toString(),
+      { col: "main.content", blocks: blocks || "main.content :is(p, h2, li, pre)", needles: needles }
+    );
+  } finally {
+    await browser.close();
+    OPEN_BROWSERS.delete(browser);
+  }
+}
+
 // ---------- Addresses ----------
 //
 // An address printed as it is written, a link whose words are its own
