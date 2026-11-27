@@ -4290,14 +4290,20 @@ test(
   }
 );
 
-test("a callout paints its kind and shows a fence only on a touched line", { skip }, async () => {
+// Its fences are code, drawn as a comment is on a touched line too (the
+// owner, 2026-11-26: code keeps the look of code while its `:::` is there;
+// 2026-11-27: every code as a comment); until then a touched fence was set
+// as prose.
+test("a callout paints its kind and draws its fences as a comment is, on a touched line too", { skip }, async () => {
   const h = await open({ text: "Intro.\n\n::: {.callout-warning}\nMind the gap.\n:::\n\nAfter.\n", scores: 0 });
   assert.equal(await count(h.page, ".cm-line.mdm-co-line.mdm-co--warning"), 3);
   assert.equal(await count(h.page, ".cm-line.mdm-co-first"), 1);
   assert.equal(await count(h.page, ".cm-line.mdm-co-last"), 1);
   assert.equal(await count(h.page, ".cm-line.mdm-co-fence"), 2);
+  assert.equal(await count(h.page, ".mdm-co-fence-text"), 2);
   await setSelection(h.page, await posOf(h.page, "callout-warning"));
-  assert.equal(await count(h.page, ".cm-line.mdm-co-fence"), 1);
+  assert.equal(await count(h.page, ".cm-line.mdm-co-fence"), 2, "the touched fence still drawn as code");
+  assert.equal(await count(h.page, ".mdm-co-fence-text"), 2, "in the comment's ink");
   assert.match((await lineAt(h.page, await posOf(h.page, "Mind"))).className, /\bmdm-co-line\b/);
   // Without its closing fence the callout is plain text.
   await update(h.page, "Intro.\n\n::: {.callout-warning}\nMind the gap.\n\nAfter.\n", true, 0);

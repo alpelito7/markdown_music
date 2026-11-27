@@ -569,73 +569,127 @@ test("under the caret the code is drawn as it was before it went out of sight: a
   }
 });
 
-// A page break that shows is drawn as the code of a div is (the owner,
-// 2026-11-26: "{{<pagebreak>}} es código de Quarto, por lo que debería
-// verse como ::: {some code}"): off the caret's line as a fence off it,
-// small, in the code's face and faded; on it as a fence under the caret, at
-// the text's size and faint; in one ink, `<pagebreak>` written without
-// spaces too, which took the colour of HTML's tags. Between paragraphs, in
-// a paragraph's gap and in an empty div, each against the fences of a div
-// beside them.
-test("a page break that shows is drawn as the ::: of a div: small, in the code's face and faded off the caret's line, faint at the text's size on it, and in one ink", { skip }, async () => {
-  const text =
-    "Above.\n\n{{<pagebreak>}}\n\nMiddle,\n{{< pagebreak >}}\nits end.\n\n::: {.text-end}\n{{< pagebreak >}}\n:::\n\n" +
-    "::: {.text-center}\nCentred.\n:::\n\nBelow.\n";
-  const h = await open({ text, scores: 0, height: 700 });
+// Every code the page does not print as written is drawn as a comment is
+// (the owner, 2026-11-27: "Quiero que todos los códigos luzcan como los
+// comentarios, el mismo tamaño y el mismo color de los comentarios"): in the
+// code's face, at the comment's size and in its ink, never faded, and the
+// same on the caret's line as off it, so the row keeps its height as the
+// caret comes and goes (code keeps the look of code under the caret, his of
+// 2026-11-26). Every kind, each against the comment of line 3: a div's
+// `:::` and a callout's, a page break that shows (with a comment, in a
+// paragraph's gap, in an empty div), a shortcode alone on its line and
+// inside a line, an address inside one, a meta under the caret, a link's
+// definition, a processing instruction, raw TeX alone, in a block and
+// inside a line, and the address and the attribute block of a picture open
+// for editing. Until then the `:::` family was at 0.72em in a mark's faint
+// ink, faded to half off the caret, and the rest at 60% of the text's ink.
+test("every code the page does not print is drawn as a comment is, in its face, size and ink, never faded, the same on the caret's line as off it: the ::: of a div and of a callout, a page break, a shortcode alone or inside a line, a definition, a processing instruction, raw TeX, an attribute and an address", { skip }, async () => {
+  const text = [
+    "Above.",
+    "",
+    "<!-- a note -->",
+    "{{<pagebreak>}}",
+    "",
+    "Middle,",
+    "{{< pagebreak >}}",
+    "its end.",
+    "",
+    "::: {.text-end}",
+    "{{< pagebreak >}}",
+    ":::",
+    "",
+    "::: {.text-center}",
+    "Centred.",
+    ":::",
+    "",
+    "::: {.callout-note}",
+    "A note.",
+    ":::",
+    "",
+    "{{< video https://example.org/v.mp4 >}}",
+    "",
+    "A line with {{< kbd Ctrl-C >}} inside, and {{< meta title >}} too.",
+    "",
+    "[r]: https://example.org",
+    "",
+    "<?php echo 1; ?>",
+    "",
+    "\\newpage",
+    "",
+    "\\begin{center}",
+    "x",
+    "\\end{center}",
+    "",
+    "A line with \\hfill raw TeX.",
+    "",
+    "![A picture](p.png){#fig-a}",
+    "",
+    "Below.",
+    "",
+  ].join("\n");
+  const h = await open({ text, scores: 0, height: 1200 });
   const p = h.page;
   try {
-    // Every caret at the head of its line; what each named line looks like.
-    const look = async (carets, names) => {
+    // The carets, at the head of their lines or at a column; each line's
+    // runs of the code's face, every letter with its size, its colour and
+    // the opacities of the spans it stands in, multiplied.
+    const look = async (carets) => {
       await p.evaluate((carets) => {
         const v = window.__mdm.view;
         const S = window.__mdm.CM.EditorSelection;
         v.focus();
-        v.dispatch({ selection: S.create(carets.map((n) => S.cursor(v.state.doc.line(n).from))) });
+        v.dispatch({ selection: S.create(carets.map((c) => S.cursor(v.state.doc.line(Array.isArray(c) ? c[0] : c).from + (Array.isArray(c) ? c[1] : 0)))) });
       }, carets);
       await pause(300);
-      return p.evaluate((names) => {
+      return p.evaluate(() => {
         const out = {};
-        for (const n of names) {
-          const l = document.querySelector('#app .cm-content > .cm-line[data-mdm-line="' + n + '"]');
-          if (!l) {
-            out[n] = null;
-            continue;
-          }
-          const cs = getComputedStyle(l);
-          // The ink each letter is drawn in: its colour and the opacities of
-          // the spans it stands in, multiplied.
-          const inks = new Set();
+        document.querySelectorAll("#app .cm-content > .cm-line[data-mdm-line]").forEach((l) => {
+          const runs = [];
           const walk = (el, alpha) => {
             for (const c of el.childNodes) {
-              if (c.nodeType === 3 && c.textContent.trim()) inks.add(getComputedStyle(el).color + "@" + Math.round(alpha * 100) / 100);
+              if (c.nodeType === 3 && c.textContent.trim()) {
+                const cs = getComputedStyle(el);
+                if (/mono/i.test(cs.fontFamily)) runs.push({ text: c.textContent, look: cs.fontFamily + " " + cs.fontSize + " " + cs.color + " @" + Math.round(alpha * 100) / 100 });
+              }
               if (c.nodeType === 1) walk(c, alpha * Number(getComputedStyle(c).opacity));
             }
           };
           walk(l, 1);
-          out[n] = { face: cs.fontFamily, size: cs.fontSize, inks: Array.from(inks) };
-        }
+          out[l.getAttribute("data-mdm-line")] = { h: Math.round(l.getBoundingClientRect().height * 10) / 10, runs, text: l.textContent };
+        });
         return out;
-      }, names);
+      });
     };
-    // Off the caret's line: the page break of line 10, opened with the div
-    // it is in by a caret on the div's opener, and the closer of the div a
-    // caret is inside. One alone between paragraphs shows only with a caret
-    // on it, the blank lines round it being rows of their own.
-    let got = await look([9, 14], [10, 15]);
-    for (const n of [10]) {
-      assert.ok(got[n], "line " + n + " shown");
-      assert.deepEqual({ face: got[n].face, size: got[n].size }, { face: got[15].face, size: got[15].size }, "line " + n + " in the fence's face and size");
-      assert.deepEqual(got[n].inks, got[15].inks, "line " + n + " in the fence's one ink");
-    }
-    assert.equal(got[15].inks.length, 1, "the fence in one ink");
-    // On the caret's line: the three page breaks and the opener of the div,
-    // at the text's size and faint.
-    got = await look([3, 6, 10, 13], [3, 6, 10, 13, 14]);
-    assert.equal(got[13].size, got[14].size, "the opener under the caret at the text's size");
-    for (const n of [3, 6, 10]) {
-      assert.ok(got[n], "line " + n + " shown");
-      assert.deepEqual({ face: got[n].face, size: got[n].size }, { face: got[13].face, size: got[13].size }, "line " + n + " in the opener's face and size");
-      assert.deepEqual(got[n].inks, [got[13].inks[0]], "line " + n + " in the opener's faint ink");
+    const line24 = text.split("\n")[23];
+    const kbdAt = line24.indexOf("{{< kbd") + 4;
+    const metaAt = line24.indexOf("{{< meta") + 4;
+    // Off the caret's line: a page break opened by a caret on the comment
+    // over it and one by a caret on the opener of its div, that div's
+    // closer, the fences of a div and of a callout a caret is inside, the
+    // shortcode alone and the one inside a line, and a raw TeX block's
+    // lines under its first.
+    const off = await look([3, 10, 15, 19, 32]);
+    const comment = off["3"];
+    assert.equal(comment.runs.length, 1, "the comment in one run: " + JSON.stringify(comment.runs));
+    const like = comment.runs[0].look;
+    assert.match(like, / @1$/, "the comment not faded");
+    const asComment = (got, n, where) => {
+      assert.ok(got[n], "line " + n + " shown " + where);
+      assert.ok(got[n].runs.length > 0, "line " + n + " has code: " + got[n].text);
+      for (const r of got[n].runs) assert.equal(r.look, like, "line " + n + " (" + got[n].text + "), " + JSON.stringify(r.text) + ", " + where + ": as the comment");
+    };
+    for (const n of ["4", "11", "12", "14", "16", "18", "20", "22", "33", "34"]) asComment(off, n, "off the caret");
+    asComment(off, "24", "off the caret, the kbd");
+    // On it: the same lines, the page break of a paragraph's gap, and the
+    // kinds that show only with a caret on them.
+    const on = await look([4, 7, 11, 14, 18, 22, [24, kbdAt], [24, metaAt], 26, 28, 30, 32, [36, 13], [38, 18]]);
+    const on2 = await look([12, 16, 20]);
+    for (const n of ["12", "16", "20"]) on[n] = on2[n];
+    for (const n of ["4", "7", "11", "12", "14", "16", "18", "20", "22", "24", "26", "28", "30", "32", "36", "38"]) asComment(on, n, "on the caret");
+    assert.ok(on["24"].runs.some((r) => r.text.includes("meta")), "the meta under the caret: " + JSON.stringify(on["24"].runs));
+    assert.ok(on["38"].runs.map((r) => r.text).join("").includes("{#fig-a}"), "the attribute block of the picture: " + JSON.stringify(on["38"].runs));
+    for (const n of ["4", "11", "12", "14", "16", "18", "20", "22"]) {
+      assert.equal(on[n].h, off[n].h, "line " + n + ": the row as high on the caret's line as off it");
     }
     assert.equal(await p.evaluate(() => window.__mdm.checkDecorations()), null);
     assert.deepEqual(h.errors, []);

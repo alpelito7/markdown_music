@@ -2019,7 +2019,8 @@ test("a meta shortcode is drawn as the page prints the header's value, with its 
     assert.deepEqual(r.em, ["study"]);
     assert.deepEqual(r.strong, ["?invalid meta type:keys", "?meta:missing"]);
     assert.ok(await row("Plain words"), "one alone in its paragraph, written without spaces");
-    // Under the caret, its code, faint at the text's size.
+    // Under the caret, its code, drawn as every code is, as a comment
+    // (the owner, 2026-11-26 and 2026-11-27).
     await p.evaluate((at) => {
       const v = window.__mdm.view;
       v.focus();
@@ -2028,7 +2029,9 @@ test("a meta shortcode is drawn as the page prints the header's value, with its 
     await new Promise((res) => setTimeout(res, 300));
     r = await row("T: ");
     assert.ok(r.text.startsWith("T: {{< meta title >}}. S: Plain words."), r.text);
-    assert.deepEqual(r.code, [["{{< meta title >}}", r.size, "mdm-mark mdm-shortcode"]]);
+    assert.equal(r.code.length, 1, JSON.stringify(r.code));
+    assert.deepEqual([r.code[0][0], r.code[0][2]], ["{{< meta title >}}", "mdm-co-fence-text mdm-mark mdm-shortcode mdm-shortcode--inline"]);
+    assert.equal(parseFloat(r.code[0][1]).toFixed(3), (parseFloat(r.size) * 0.88).toFixed(3), "a comment's size, 0.88em of the line's");
     // A value typed over in the header, the caret there: every place that
     // prints it drawn again, as a whole rebuild draws it, though the blocks
     // the change and the caret reach are the header's alone (metaIndex).
@@ -2068,7 +2071,7 @@ test("a meta shortcode is drawn as the page prints the header's value, with its 
   }
 });
 
-test("every other shortcode is drawn as code: alone on its line as the ::: of a div, inside a line in its face and size, under the caret faint at the text's size; its quotes straight; in code and with its braces tripled as written", { skip }, async () => {
+test("every other shortcode is drawn as code: alone on its line as the ::: of a div, inside a line in its face and size, under the caret as off it; its quotes straight; in code and with its braces tripled as written", { skip }, async () => {
   const text =
     "Press {{< kbd Ctrl-C >}} or {{<kbd Ctrl-V>}}.\n\n{{< video clip.mp4 title=\"A clip\" >}}\n\n> {{< pagebreak >}}\n\n" +
     "::: {.text-center}\nCentred.\n:::\n\n`{{< kbd X >}}` and {{{< kbd Y >}}}.\n";
@@ -2123,11 +2126,14 @@ test("every other shortcode is drawn as code: alone on its line as the ::: of a 
     }
     assert.equal(got[11].text, "{{< kbd X >}} and {{{< kbd Y >}}}.");
     assert.deepEqual(got[11].codes, [], "in code and tripled, as written");
-    // Under the caret: faint at the text's size.
+    // Under the caret: the same face and size, not faded, as code keeps the
+    // look of code under the caret (the owner, 2026-11-26).
     got = await look([1, 3]);
-    assert.equal(got[3].size, got[1].size);
-    assert.equal(got[3].codes[0].size, got[1].size);
-    // One inside a line under the caret: faint at the text's size too.
+    assert.deepEqual({ face: got[3].face, size: got[3].size }, { face: fence.face, size: fence.size }, "alone on its line, as a fence under the caret too");
+    assert.equal(got[3].codes[0].size, fence.size);
+    assert.equal(got[3].codes[0].color, fenceText.color, "in the fence's ink");
+    assert.equal(got[3].codes[0].opacity, "1", "not faded");
+    // One inside a line under the caret: in its face and size too.
     await p.evaluate((at) => {
       const v = window.__mdm.view;
       v.dispatch({ selection: { anchor: at } });
@@ -2136,9 +2142,9 @@ test("every other shortcode is drawn as code: alone on its line as the ::: of a 
     const under = await p.evaluate(() => {
       const l = document.querySelector('#app .cm-content > .cm-line[data-mdm-line="1"]');
       const e = l.querySelector(".mdm-shortcode");
-      return { size: getComputedStyle(e).fontSize, line: getComputedStyle(l).fontSize, cls: e.className, text: e.textContent };
+      return { size: getComputedStyle(e).fontSize, opacity: getComputedStyle(e).opacity, cls: e.className, text: e.textContent };
     });
-    assert.deepEqual(under, { size: under.line, line: under.line, cls: "mdm-mark mdm-shortcode", text: "{{< kbd Ctrl-C >}}" });
+    assert.deepEqual(under, { size: fence.size, opacity: "1", cls: "mdm-co-fence-text mdm-mark mdm-shortcode mdm-shortcode--inline", text: "{{< kbd Ctrl-C >}}" });
     assert.equal(await p.evaluate(() => window.__mdm.checkDecorations()), null);
     assert.deepEqual(h.errors, []);
   } finally {

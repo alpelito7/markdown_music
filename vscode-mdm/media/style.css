@@ -2071,7 +2071,7 @@ body {
 #app .mdm-link-dest *,
 #app .mdm-link .mdm-link-dest,
 #app .mdm-link .mdm-link-dest * {
-  color: color-mix(in srgb, var(--mdm-ink) 60%, transparent);
+  color: var(--mdm-syn-comment);
 }
 /* An address printed as it is written, which is a link whose words are its
    own address: a bare URL, one in angle brackets, a mail address, the URL
@@ -2140,7 +2140,16 @@ body {
 #app .mdm-attr {
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: 0.88em;
-  color: color-mix(in srgb, var(--mdm-ink) 60%, transparent);
+  color: var(--mdm-syn-comment);
+}
+/* In the comment's ink, as every code the page does not print as written is
+   (the owner, 2026-11-27: "todos los códigos luzcan como los comentarios, el
+   mismo tamaño y el mismo color"), where it was the text's ink at 60%. And
+   at one size in a block of its own: the line is the monospace at 0.88em
+   already, and its raw TeX took 0.88em of that (`\begin{center}` at 10.04 px
+   beside the comment's 11.40, measured). */
+#app .cm-line.mdm-rawtex-line .mdm-rawtex {
+  font-size: 1em;
 }
 /* One size for a label wherever it is written. On a card the line is already
    the monospace at 0.88em, and the label took 0.88em of that: the `{#eq-x}`
@@ -2698,9 +2707,16 @@ body {
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: 0.88em;
 }
-#app .cm-line.mdm-html-line,
-#app .cm-line.mdm-linkref-line {
+#app .cm-line.mdm-html-line {
   color: color-mix(in srgb, var(--mdm-ink) 60%, transparent);
+}
+/* A definition and a processing instruction print nothing, and are drawn
+   as a comment is: its face, its size and its ink (the owner, 2026-11-27).
+   An element is raw HTML the page prints, in the colours of HTML. */
+#app .cm-line.mdm-linkref-line,
+#app .cm-line.mdm-pi-line,
+#app .cm-line.mdm-pi-line * {
+  color: var(--mdm-syn-comment);
 }
 /* A link reference definition, `[label]: url "title"`, is not prose: set
    like an HTML block, small and faint, and kept as written (G025). */
@@ -2708,12 +2724,12 @@ body {
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: 0.88em;
 }
-/* Faint in every part, which it was not: the highlighter painted its label,
-   its address and its title over the line's ink in the colours of the code
-   (a green label and a purple address on the dark side). Its colon keeps
-   the grey of a mark. The address of an open link is drawn as this line
-   is (.mdm-link-dest). */
-#app .cm-line.mdm-linkref-line *:not(.mdm-mark) {
+/* In one ink, which it was not: the highlighter painted its label, its
+   address and its title over the line's ink in the colours of the code (a
+   green label and a purple address on the dark side). Its colon too, which
+   kept the grey of a mark until every code took the comment's ink. The
+   address of an open link is drawn as this line is (.mdm-link-dest). */
+#app .cm-line.mdm-linkref-line * {
   color: inherit;
 }
 
@@ -4146,27 +4162,45 @@ body {
   padding-bottom: 0.4em;
   border-bottom-right-radius: 4px;
 }
+/* The `:::` of a div, a page break that shows and a shortcode alone on its
+   line, drawn as a comment is: the code face at 0.88em and the comment's
+   ink, never faded, under the caret and off it (the owner, 2026-11-27:
+   "todos los códigos luzcan como los comentarios, el mismo tamaño y el
+   mismo color"). They were at 0.72em in the faint ink of a mark, faded to
+   half off the caret. The ink is the text's and not the row's: the faded
+   row of old took the bar and the number with it (G096). Heavier than a
+   mark's grey and a highlighter's colour inside it. */
 #app .cm-line.mdm-co-fence {
-  font-size: 0.72em;
+  font-size: 0.88em;
   font-family: var(--vscode-editor-font-family, monospace);
 }
-/* The fading is the text's: on the row it took the bar and the number with
-   it (G096). */
-#app .mdm-co-fence-text {
-  opacity: 0.5;
+#app .cm-line .mdm-co-fence-text,
+#app .cm-line .mdm-co-fence-text * {
+  color: var(--mdm-syn-comment);
 }
 /* A shortcode of Quarto's drawn as code (a page break that shows, by the
    decorations of quietCode in main.js, and every other one but a meta, by
    the pass of SHORTCODE), as a div's fence is, in the faint ink of a mark,
    faded or not, and nothing inside it in a colour of its own, which
    `<pagebreak>` or `<kbd Ctrl-C>` written without spaces took from HTML's
-   tags. Inside a line, in the fence's face and size. */
-#app .mdm-shortcode * {
+   tags, nor a web address inside it, which took the link's blue from
+   `.mdm-link *:not(.mdm-mark)`, a selector heavier than this one was
+   (found 2026-11-26 on `{{< video https://... >}}`). Inside a line, in the
+   fence's face and size. */
+#app .mdm-shortcode *,
+#app .mdm-shortcode .mdm-link,
+#app .mdm-shortcode .mdm-link *:not(.mdm-mark) {
   color: inherit;
 }
 #app .mdm-shortcode--inline {
   font-family: var(--vscode-editor-font-family, monospace);
-  font-size: 0.72em;
+  font-size: 0.88em;
+}
+/* An address inside one is its code, at its size: as an address in prose
+   it took 0.88em of the shortcode's 0.88em (10.04 px beside 11.40, measured
+   2026-11-27, `{{< video https://... >}}`). */
+#app .mdm-shortcode .mdm-address {
+  font-size: 1em;
 }
 /* The alignment classes of a fenced div on the paragraphs and headings it
    holds (divAlign in main.js), as the page sets them (mdm-look.css, "The

@@ -10161,22 +10161,17 @@
         quietOpen.push([run.from, run.to]);
         // While it shows, a page break is drawn as the `:::` of a div is
         // (the owner, 2026-11-26: "{{<pagebreak>}} es código de Quarto, por
-        // lo que debería verse como ::: {some code}"): small, in the code's
-        // face and faded off the caret's line, and on it at the text's size
-        // and faint, as a fence under the caret is (the Callout branch
-        // below). In one ink: written without spaces, its `<pagebreak>` is
-        // an HTML tag to CommonMark and took the tags' colour.
+        // lo que debería verse como ::: {some code}"), which is as a comment
+        // is, under the caret and off it (2026-11-27, .mdm-co-fence-text).
+        // In one ink: written without spaces, its `<pagebreak>` is an HTML
+        // tag to CommonMark and took the tags' colour.
         run.breaks.forEach(function (at) {
           const line = doc.lineAt(at);
           let head = line.from;
           while (head < line.to && /[ \t]/.test(doc.sliceString(head, head + 1))) head++;
           if (head === line.to) return;
-          if (touched(line.from, line.to)) {
-            decos.push(Decoration.mark({ class: "mdm-mark mdm-shortcode" }).range(head, line.to));
-          } else {
-            lines.mark(line.from, line.from, "mdm-co-fence");
-            decos.push(Decoration.mark({ class: "mdm-co-fence-text mdm-mark mdm-shortcode" }).range(head, line.to));
-          }
+          lines.mark(line.from, line.from, "mdm-co-fence");
+          decos.push(Decoration.mark({ class: "mdm-co-fence-text mdm-mark mdm-shortcode" }).range(head, line.to));
         });
         return;
       }
@@ -10725,14 +10720,18 @@
               hideLines(line.from, line.to);
               return;
             }
-            if (!touched(line.from, line.to)) {
-              lines.mark(m.from, m.from, "mdm-co-fence");
-              // The fading goes on the fence's text and not on the row: an
-              // opacity on the row faded its bar and its number with it,
-              // and the bar arrived in three bands (G096).
-              if (m.to > m.from) {
-                decos.push(Decoration.mark({ class: "mdm-co-fence-text" }).range(m.from, m.to));
-              }
+            // Drawn as a comment is, under the caret and off it: code keeps
+            // the look of code while its `:::` is there (the owner,
+            // 2026-11-26), and every code looks as a comment does, its size
+            // and its ink (2026-11-27). So the row keeps its height as the
+            // caret comes and goes (it grew from 15.8 to 22 px when the
+            // caret's line was set at the text's size, as it had been since
+            // Vditor, "for editing"). The ink goes on the fence's text and
+            // not on the row (.mdm-co-fence-text): the faded row of old took
+            // its bar and its number with it (G096).
+            lines.mark(m.from, m.from, "mdm-co-fence");
+            if (m.to > m.from) {
+              decos.push(Decoration.mark({ class: "mdm-co-fence-text" }).range(m.from, m.to));
             }
           });
           return true;
@@ -11031,6 +11030,10 @@
 
         if (RAW_HTML_BLOCK.test(name)) {
           lines.add(n.from, n.to, "mdm-html-line");
+          // A processing instruction prints nothing and is drawn as a
+          // comment is (2026-11-27); an element is raw HTML the page prints,
+          // and keeps the colours of HTML.
+          if (name === "ProcessingInstructionBlock") lines.add(n.from, n.to, "mdm-pi-line");
           return false;
         }
 
@@ -11561,9 +11564,9 @@
       }
       // Quarto's shortcodes (SHORTCODE): a meta as the page prints it, and
       // under the caret its code; the rest as code, a line of one alone as
-      // the `:::` of a div is and one inside a line in the fence's face and
-      // size, and under the caret faint at the text's size, as a fence
-      // under the caret is. Not a page break quietCode draws.
+      // the `:::` of a div is and one inside a line in the same face, size
+      // and ink, a comment's, under the caret too (2026-11-27). Not a page
+      // break quietCode draws.
       shortcodesOf(line.text).forEach(function (s) {
         const from = line.from + s.at;
         const to = line.from + s.end;
@@ -11575,14 +11578,8 @@
         }
         // Alone on its line, the marks of a quote it stands in aside.
         const alone = s.name !== "meta" && line.text.replace(/^[ \t>]*/, "").trim() === s.text;
-        if (s.name === "meta" || (alone ? touched(line.from, line.to) : touched(from, to))) {
-          decos.push(Decoration.mark({ class: "mdm-mark mdm-shortcode" }).range(from, to));
-        } else if (alone) {
-          lines.mark(line.from, line.from, "mdm-co-fence");
-          decos.push(Decoration.mark({ class: "mdm-co-fence-text mdm-mark mdm-shortcode" }).range(from, to));
-        } else {
-          decos.push(Decoration.mark({ class: "mdm-co-fence-text mdm-mark mdm-shortcode mdm-shortcode--inline" }).range(from, to));
-        }
+        if (alone) lines.mark(line.from, line.from, "mdm-co-fence");
+        decos.push(Decoration.mark({ class: "mdm-co-fence-text mdm-mark mdm-shortcode" + (alone ? "" : " mdm-shortcode--inline") }).range(from, to));
       });
       // Under the caret, the characters that draw nothing are named (G058).
       if (touched(line.from, line.to) && SPECIAL_CHAR.test(line.text)) {

@@ -7582,7 +7582,9 @@ test("a quote in a quote and a callout in a quote wear one bar per level, and a 
   assert.equal(got.ruleX, 2 * STEP, "the rule is drawn from the inset");
   assert.equal(got.ruleNumber, "4", "the rule carries its line's number");
   assert.equal(got.fenceRow, "1", "the fence row itself is not faded");
-  assert.equal(got.fenceText, "0.5", "the fence text is");
+  // Nor its text since every code is drawn as a comment is, never faded
+  // (the owner, 2026-11-27); until then the text was faded to half.
+  assert.equal(got.fenceText, "1", "nor its text");
   assert.deepEqual(h.errors, []);
   await h.close();
 });
