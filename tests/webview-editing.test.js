@@ -1547,11 +1547,13 @@ test("a word opens its menu on a press, and with one open the pointer on another
   let [is, want] = await ground("menu-page", 12);
   assert.equal(is, want, "a word under the pointer does not wear the wash");
 
-  await h.page.click('#app button[data-type="menu-format"]');
+  // Words that work on no caret: with nobody in the document, Format,
+  // Paragraph and Insert are greyed (atCaret in main.js, 2026-11-26).
+  await h.page.click('#app button[data-type="menu-score"]');
   await sleep(80);
   let seen = await open_();
-  assert.deepEqual(seen.map((s) => s.slice(0, 2)), [["menu-format", "block"]]);
-  [is, want] = await ground("menu-format", 22);
+  assert.deepEqual(seen.map((s) => s.slice(0, 2)), [["menu-score", "block"]]);
+  [is, want] = await ground("menu-score", 22);
   assert.equal(is, want, "the word whose menu is open does not stand on the disc");
   // The focus stays where it was: the bar is not somewhere to be, and it
   // makes no document somebody's. Nobody has been in this one yet, and it
@@ -1561,8 +1563,8 @@ test("a word opens its menu on a press, and with one open the pointer on another
   assert.equal(await h.page.evaluate(() => window.__mdm.view.hasFocus), false, "opening a menu put a caret in a document nobody had been in");
 
   // The pointer on another word, with no press.
-  await over("menu-insert");
-  assert.deepEqual((await open_()).map((s) => s.slice(0, 2)), [["menu-insert", "block"]], "the pointer on Insert did not open it in place of Format");
+  await over("menu-page");
+  assert.deepEqual((await open_()).map((s) => s.slice(0, 2)), [["menu-page", "block"]], "the pointer on Page did not open it in place of Score");
   await over("menu-edit");
   assert.deepEqual((await open_()).map((s) => s.slice(0, 2)), [["menu-edit", "block"]]);
   // Not on a button of the bar: the outline is not a menu, and the menu that
@@ -1578,7 +1580,7 @@ test("a word opens its menu on a press, and with one open the pointer on another
   await h.page.click('#app button[data-type="menu-edit"]');
   await sleep(80);
   assert.deepEqual(await open_(), [], "a second press left the menu open");
-  await over("menu-format");
+  await over("menu-score");
   assert.deepEqual(await open_(), [], "the pointer opened a menu after the last one was shut");
 
   // Escape, and a press in the text.
@@ -2007,6 +2009,8 @@ const SYMBOL_PANEL = [
 // under the words (2026-10-13).
 test("the Music symbol row of the Insert menu opens its notes, rests and accidentals, a family to a row and flush left", { skip }, async () => {
   const h = await open({ text: "Text.\n", scores: 0 });
+  // Insert works where the caret is, and greys with nobody in the document.
+  await setSelection(h.page, 0);
   await pressBar(h.page, "insert-symbol");
   await sleep(120);
   assert.equal(
@@ -2116,11 +2120,16 @@ test("a music symbol goes in at every caret and over a selection, with the caret
 });
 
 // From the keyboard: a cell with the focus names itself on the caption,
-// Enter writes its symbol and hands the keyboard back to the text, and the
-// panel opens blank the next time, with no name left over from the focus.
-// The pointer never takes the focus off the text (the bar's mousedown keeps
-// it there), so the keyboard is the one road these two can be seen on.
-test("a music symbol can be chosen from the keyboard, and the panel opens blank again", { skip }, async () => {
+// and the panel opens blank the next time, with no name left over from the
+// focus. The pointer never takes the focus off the text (the bar's mousedown
+// keeps it there), so the keyboard is the one road these two can be seen on.
+// The focus on a cell leaves the document nobody's (syncFocus), with no
+// caret on screen, and what works where the caret is writes nothing then
+// (atCaret in main.js; the owner's ask of 2026-11-26, after Centered text
+// had centred a paragraph the caret had left): Enter on the cell is stopped
+// with the rest. It wrote the symbol and handed the keyboard back to the
+// text until then (NBP2 in tests/README.md).
+test("a music symbol's cell names itself from the keyboard, writes nothing with the focus on it, and the panel opens blank again", { skip }, async () => {
   const h = await open({ text: "In B .\n", scores: 0 });
   await setSelection(h.page, [{ anchor: 4 }]);
   await pressBar(h.page, "insert-symbol");
@@ -2131,12 +2140,8 @@ test("a music symbol can be chosen from the keyboard, and the panel opens blank 
   assert.equal(await caption(), "Flat");
   await h.page.keyboard.press("Enter");
   await sleep(120);
-  assert.equal(await docText(h.page), "In B\u266D .\n");
-  assert.equal(
-    await h.page.evaluate(() => !!document.activeElement.closest(".cm-content")),
-    true,
-    "the keyboard was not handed back to the text"
-  );
+  assert.equal(await docText(h.page), "In B .\n", "a cell wrote with the focus on it and no caret on screen");
+  await setSelection(h.page, [{ anchor: 4 }]);
   await pressBar(h.page, "insert-symbol");
   await sleep(120);
   assert.equal(await caption(), "\u00a0");
@@ -2147,6 +2152,7 @@ test("a music symbol can be chosen from the keyboard, and the panel opens blank 
   assert.equal(await caption(), "Sharp");
   await h.page.keyboard.press("Escape");
   await sleep(120);
+  await setSelection(h.page, [{ anchor: 4 }]);
   await pressBar(h.page, "insert-symbol");
   await sleep(120);
   assert.equal(await caption(), "\u00a0", "the name the focus left was still there after Escape");
@@ -2782,14 +2788,32 @@ test("a press on the bar that writes nothing leaves a document nobody has been i
     assert.deepEqual(h.errors, []);
     await h.close();
   }
-  // What writes into the text takes the reader there, a row under a word and
-  // a button of the row of favorites alike, so that what is typed next goes
-  // where the mark was written.
+  // What writes into the text works where the caret is, and a document
+  // nobody has been in has no caret on screen: Bold is greyed there, from
+  // the menu and from the row of favorites, and a press writes nothing (the
+  // owner's ask of 2026-11-26, after Centered text had centred a paragraph
+  // the caret had left; until then Bold took the reader in and wrote at
+  // character 0). Once a click has put a caret in the text, Bold takes the
+  // reader back there, a row under a word and a button of the row of
+  // favorites alike, so that what is typed next goes where the mark was
+  // written.
   for (const [how, press] of [
     ["the Bold row", (page) => pressBar(page, "bold")],
     ["the Bold button", (page) => page.click('#app .mdm-favorites button[data-type="bold"]')],
   ]) {
     const h = await open({ text: "Some words.\n", scores: 0, seed: { settings: { favorites: "shown" } } });
+    assert.equal((await barState(h.page, "bold")).off, true, how + ": Bold is not greyed in a document nobody has been in");
+    await h.page.evaluate(() => document.querySelector('#app .mdm-favorites button[data-type="bold"]').click());
+    await sleep(150);
+    assert.equal(await docText(h.page), "Some words.\n", how + ": Bold wrote into a document nobody has been in");
+    const words = await h.page.evaluate(() => {
+      const b = document.querySelector("#app .cm-content > .cm-line").getBoundingClientRect();
+      return { x: b.left + 40, y: b.top + b.height / 2 };
+    });
+    await h.page.mouse.click(words.x, words.y);
+    await sleep(150);
+    assert.equal((await barState(h.page, "bold")).off, false, how + ": Bold still greyed with a caret in the text");
+    await setSelection(h.page, 0);
     await press(h.page);
     await sleep(150);
     assert.equal(await h.page.evaluate(() => window.__mdm.view.hasFocus), true, how + " left the text without the focus");
@@ -2799,6 +2823,145 @@ test("a press on the bar that writes nothing leaves a document nobody has been i
     assert.deepEqual(h.errors, []);
     await h.close();
   }
+});
+
+// The other half of a document that is nobody's: what works where the caret
+// is has no caret on screen to work at, and greys out (atCaret in main.js).
+// The owner, 2026-11-26: a click left of the line numbers and then Centered
+// text centred the paragraph the caret had just left, "quiero que el botón
+// se deshabilite en ese caso". Every control of the bar that says it works
+// on the selection or writes into the text is walked by what it says it is
+// (mdm-btn--caret, mdm-btn--edit, a cell of a panel of such), not by a list
+// of names, so that one added later is greyed or named here: the ones that
+// stay live with nobody in are named, each for why, and greyed only by a
+// state of their own (nothing to undo, no score to walk). Three ways to a
+// document that is nobody's, each followed by Centered text: the document
+// as it opens, a click in the dead margin, and a second click on a drawing,
+// which puts its source away. A press on what is greyed writes nothing and
+// opens nothing, from the pointer and from the keyboard; a click in the text
+// gives every one of them back.
+const LIVE_WITH_NOBODY = {
+  "menu-edit": "a word over rows that do not all work at the caret (Undo, Find)",
+  undo: "the history is undone wherever the caret is",
+  redo: "the same",
+  find: "the search opens on its matches, and from outside the text on purpose (openSearch, G118)",
+  replace: "the same",
+  "mdm-hyphenation": "writes the language into the header, wherever the caret is",
+  "menu-score": "a word over rows that do not all work at the caret (Score navigation)",
+  "mdm-score-navigation": "the mode starts on a score in sight, and holds no caret of the text",
+  "favorites-more": "the », whose rows say it one by one",
+};
+test("what works where the caret is greys out while nobody is in the document, and a press on it does nothing, until a caret is in the text", { skip }, async () => {
+  const TEXT = "First paragraph.\n\nSecond paragraph.\n\n$$\ne^{i\\pi} + 1 = 0\n$$\n\nLast paragraph.\n";
+  const h = await open({ text: TEXT, scores: 0, seed: { settings: { favorites: "shown" } } });
+  // Every flagged control: its name, where it is, greyed, greyed by a state
+  // of its own, and whether it is in sight to be pressed by the pointer.
+  const walk = () =>
+    h.page.evaluate(() =>
+      Array.from(document.querySelectorAll("#app .mdm-toolbar [data-type]"))
+        .filter((el) => el.matches(".mdm-btn--caret, .mdm-btn--edit, .mdm-btn--caret [data-type]"))
+        .map((el) => {
+          const style = getComputedStyle(el);
+          const glyph = el.classList.contains("mdm-btn") && el.querySelector(":scope > svg");
+          return {
+            name: el.getAttribute("data-type"),
+            where: el.closest(".mdm-favorites") ? "row" : el.classList.contains("mdm-word") ? "word" : "menu",
+            greyed: (style.pointerEvents === "none" && Number(style.opacity) < 1) || (!!glyph && Number(getComputedStyle(glyph).opacity) < 1),
+            own: el.classList.contains("mdm-menu__item--off") || el.classList.contains("mdm-btn--off"),
+          };
+        })
+    );
+  const nobody = async (how) => {
+    const all = await walk();
+    assert.ok(all.length > 60, how + ": the walk found " + all.length + " controls");
+    for (const c of all) {
+      const live = Object.prototype.hasOwnProperty.call(LIVE_WITH_NOBODY, c.name);
+      assert.equal(c.greyed, live ? c.own : true, how + ": " + c.where + " " + c.name + (c.greyed ? " greyed" : " not greyed") + " with nobody in the document");
+    }
+    for (const name of Object.keys(LIVE_WITH_NOBODY)) assert.ok(all.some((c) => c.name === name), how + ": " + name + " is no longer on the bar");
+    for (const name of ["menu-format", "menu-paragraph", "menu-insert", "bold", "align-center", "alignment", "headings", "insert-table", "symbol-quarter"]) {
+      assert.ok(all.some((c) => c.name === name && c.greyed), how + ": " + name + " is not greyed");
+    }
+    // The pointer: the greyed words open nothing, the greyed buttons of the
+    // row neither open nor write. The keyboard: Enter on a row or a button
+    // left focused, a click by script, writes nothing either, Centered text
+    // of the menu and of the Alignment button, and a music symbol's cell.
+    const text = await docText(h.page);
+    const selection = await selectionRanges(h.page);
+    // Each read on its own: a press on a button without a panel shuts
+    // whatever one is open, which would hide one that a greyed press opened.
+    const shut = async (what) => {
+      await sleep(80);
+      assert.equal(await h.page.$$eval("#app .mdm-toolbar__item--open", (els) => els.length), 0, how + ": " + what + ", greyed, opened its panel");
+    };
+    for (const name of ["menu-format", "menu-paragraph", "menu-insert"]) {
+      await h.page.click('#app .mdm-toolbar button[data-type="' + name + '"]');
+      await shut(name);
+    }
+    for (const name of ["bold", "alignment", "headings", "insert-table", "code-block"]) {
+      await h.page.click('#app .mdm-favorites button[data-type="' + name + '"]');
+      await shut("the row's " + name);
+    }
+    await h.page.evaluate(() => {
+      document.querySelectorAll('#app .mdm-toolbar [data-type="align-center"], #app .mdm-toolbar [data-type="bold"], #app .mdm-toolbar [data-type="insert-rule"], #app .mdm-toolbar [data-type="symbol-quarter"], #app .mdm-toolbar [data-type="unordered-list"]').forEach((el) => el.click());
+    });
+    await sleep(200);
+    assert.equal(await docText(h.page), text, how + ": a greyed control wrote into the text");
+    assert.deepEqual(await selectionRanges(h.page), selection, how + ": a greyed control moved the selection");
+    assert.equal(await h.page.evaluate(() => window.__mdm.view.hasFocus), false, how + ": a greyed control took the reader into the text");
+  };
+  // A click in the text: nothing is greyed but by a state of its own.
+  const somebody = async (how) => {
+    for (const c of await walk()) assert.equal(c.greyed, c.own, how + ": " + c.where + " " + c.name + (c.greyed ? " greyed" : " not greyed") + " with a caret in the text");
+  };
+  const clickOn = async (needle) => {
+    const at = await h.page.evaluate((needle) => {
+      const l = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((x) => x.textContent === needle);
+      const b = l.getBoundingClientRect();
+      return { x: b.left + 30, y: b.top + b.height / 2, margin: b.left - 60 };
+    }, needle);
+    await sleep(700);
+    await h.page.mouse.click(at.x, at.y);
+    await sleep(200);
+    return at;
+  };
+
+  await nobody("a document just opened");
+  await clickOn("Second paragraph.");
+  await somebody("a click in the text");
+  // The owner's way: the caret in a paragraph, then a click out in the
+  // margin left of the line numbers.
+  const at = await clickOn("Second paragraph.");
+  await sleep(700);
+  await h.page.mouse.click(at.margin, at.y);
+  await sleep(200);
+  await nobody("a click in the dead margin");
+  await clickOn("Last paragraph.");
+  await somebody("a click in the text after the margin");
+  // A drawing opened by a click and put away by a second one.
+  const eq = await h.page.evaluate(() => {
+    const b = document.querySelector("#app .mdm-math--block .katex-display").getBoundingClientRect();
+    return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+  });
+  await sleep(700);
+  await h.page.mouse.click(eq.x, eq.y);
+  await sleep(300);
+  await somebody("a click on a drawing");
+  const again = await h.page.evaluate(() => {
+    const b = document.querySelector("#app .mdm-math--block .katex-display").getBoundingClientRect();
+    return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+  });
+  await sleep(700);
+  await h.page.mouse.click(again.x, again.y);
+  await sleep(300);
+  await nobody("a second click on a drawing");
+  // And with a caret back in, Centered text does its work where the caret is.
+  await clickOn("Last paragraph.");
+  await pressBar(h.page, "align-center");
+  await sleep(200);
+  assert.match(await docText(h.page), /::: \{\.text-center\}\nLast paragraph\.\n:::/, "Centered text did nothing with a caret in the text");
+  assert.deepEqual(h.errors, []);
+  await h.close();
 });
 
 // ---- The rest of the block keys ----

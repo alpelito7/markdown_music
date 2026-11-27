@@ -1232,10 +1232,13 @@ body {
    one, the Audio rows of the export panel in a document with no score, and
    whatever writes into the text while the score mode freezes it (scoreMode
    in main.js), a button, a row, or a word with nothing but such rows under
-   it. One weight for all of them, so that a row of a menu greys out at
-   exactly the weight a button of the bar does. */
+   it, and whatever works where the caret is while nobody is in the document
+   and no caret is on screen (atCaret in main.js). One weight for all of
+   them, so that a row of a menu greys out at exactly the weight a button of
+   the bar does. */
 #app .mdm-menu__item--off,
-#app.mdm--score-mode .mdm-btn--edit:not(.mdm-btn) {
+#app.mdm--score-mode .mdm-btn--edit:not(.mdm-btn),
+#app.mdm--nobody .mdm-btn--at-caret:not(.mdm-btn) {
   opacity: 0.35;
   pointer-events: none;
 }
@@ -1251,15 +1254,18 @@ body {
    pointer, with it. A row of a menu and a word have no tip and keep the
    pointer off. */
 #app .mdm-btn.mdm-btn--off,
-#app.mdm--score-mode .mdm-btn.mdm-btn--edit {
+#app.mdm--score-mode .mdm-btn.mdm-btn--edit,
+#app.mdm--nobody .mdm-btn.mdm-btn--at-caret {
   cursor: default;
 }
 #app .mdm-btn.mdm-btn--off > *,
-#app.mdm--score-mode .mdm-btn.mdm-btn--edit > * {
+#app.mdm--score-mode .mdm-btn.mdm-btn--edit > *,
+#app.mdm--nobody .mdm-btn.mdm-btn--at-caret > * {
   opacity: 0.35;
 }
 #app .mdm-btn.mdm-btn--off:hover,
-#app.mdm--score-mode .mdm-btn.mdm-btn--edit:hover {
+#app.mdm--score-mode .mdm-btn.mdm-btn--edit:hover,
+#app.mdm--nobody .mdm-btn.mdm-btn--at-caret:hover {
   background: none;
 }
 #app .mdm-btn svg {

@@ -2107,7 +2107,9 @@ test("every button and every row draws a glyph of its own, and the row of the sc
 test("the four block glyphs are one drawing: the task bars, and a marker of their weight", { skip }, async () => {
   const h = await open({ scores: 0 });
   // The four are rows of the Paragraph menu, and a glyph that is not drawn
-  // has no box to measure: the menu is open while they are read.
+  // has no box to measure: the menu is open while they are read, with a
+  // caret in the text, the menu being greyed with nobody in (atCaret).
+  await setSelection(h.page, 0);
   await h.page.click('#app button[data-type="menu-paragraph"]');
   await sleep(120);
   const read = (name) =>
@@ -2860,6 +2862,8 @@ test("the small caps glyph sets two shapes at one height, where the heading glyp
       })
     );
   // Each is read with its menu open: a glyph that is not drawn has no box.
+  // A caret in the text: both menus are greyed with nobody in (atCaret).
+  await setSelection(h.page, 0);
   await h.page.click('#app button[data-type="menu-format"]');
   await sleep(120);
   const caps = await read("small-caps");

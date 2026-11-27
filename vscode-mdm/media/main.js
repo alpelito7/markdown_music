@@ -5242,6 +5242,31 @@
     if (view && view.state.field(focusField, false)) view.focus();
   }
 
+  // Whether a control of the bar works where the caret is: it writes at the
+  // selection or goes from it (Bold, a heading's level, Centered text, a
+  // table put in, a line moved, a caret added below). Such a control is
+  // greyed while nobody is in the document (nobodyIn): the dead margin
+  // pressed, a drawing put away, a document opened and not clicked into yet.
+  // There is no caret on screen then, and what it did went where the last
+  // caret had been, out of sight: a click left of the line numbers and then
+  // Centered text centred the paragraph the caret had left (the owner,
+  // 2026-11-26, "quiero que el botón se deshabilite en ese caso"). `caret`
+  // is what says it works on the selection; `ownPlace` that it finds a place
+  // of its own instead, as the search does, which opens on the matches and
+  // is opened from outside the text on purpose (openSearch).
+  function atCaret(entry) {
+    return !!(entry && entry.caret && !entry.ownPlace);
+  }
+  function nobodyIn() {
+    return !!view && !view.state.field(focusField, false);
+  }
+  // #app says it, for the stylesheet to grey them (.mdm-btn--at-caret), as
+  // it says the score mode (mdm--score-mode); the press is stopped where it
+  // is answered (fillMenu, toolbarButton), as the score mode's is.
+  function markNobody(state) {
+    app().classList.toggle("mdm--nobody", !state.field(focusField, false));
+  }
+
   // ---- KaTeX ----
 
   // Rendered HTML per source: the same equation is asked for on every
@@ -13211,7 +13236,8 @@
       family.items.forEach(function (symbol) {
         const cell = document.createElement("button");
         cell.type = "button";
-        cell.className = "mdm-menu__item mdm-menu__glyph";
+        // Each one writes at the caret, and greys with nobody in (atCaret).
+        cell.className = "mdm-menu__item mdm-menu__glyph mdm-btn--at-caret";
         cell.setAttribute("data-type", "symbol-" + symbol[0]);
         cell.setAttribute("aria-label", symbol[2]);
         cell.textContent = symbol[1];
@@ -13219,8 +13245,9 @@
           e.stopPropagation();
           closeMenus();
           // Nothing written into the text the score mode freezes, for a
-          // press of the keyboard either (fillMenu's rows).
-          if (!view || scoreMode) return;
+          // press of the keyboard either (fillMenu's rows), nor where no
+          // caret is on screen (atCaret).
+          if (!view || scoreMode || nobodyIn()) return;
           insertText(symbol[1])(view);
           view.focus();
         });
@@ -23564,6 +23591,7 @@
         hyphenationField,
         EditorView.lineWrapping,
         EditorView.updateListener.of(function (update) {
+          if (update.state.field(focusField, false) !== update.startState.field(focusField, false)) markNobody(update.state);
           if (update.docChanged) {
             if (!applying) {
               noteLocalChange(update.changes);
@@ -23622,6 +23650,8 @@
       parent: document.querySelector("#app .mdm-editor"),
     });
     startSync(text);
+    // Nobody is in a document that has just opened (markNobody).
+    markNobody(view.state);
     // applyHyphenation ran above with no view to read the header from.
     updateHyphenationRows();
     // The citations of the document as it opens.
@@ -24835,6 +24865,9 @@
     // greys out under the score mode, as the buttons these rows were did.
     if (entry.caret || entry.readsCaret) row.classList.add("mdm-btn--caret");
     if (entry.caret || entry.edit) row.classList.add("mdm-btn--edit");
+    // One that works where the caret is greys out while nobody is in the
+    // document (atCaret).
+    if (atCaret(entry)) row.classList.add("mdm-btn--at-caret");
     if (glyphs) {
       const glyph = document.createElement("span");
       glyph.className = "mdm-menu__icon";
@@ -24934,6 +24967,9 @@
           // of an open menu wrote into the frozen text before the row of
           // favorites came, and the row put such buttons a key away.
           if (scoreMode && (entry.caret || entry.edit)) return;
+          // Nor while nobody is in the document, a row that works where the
+          // caret is (atCaret): there is no caret on screen to work at.
+          if (atCaret(entry) && nobodyIn()) return;
           // A row that writes into the text, or works where the caret is,
           // takes the reader into the text, and before it does its work, as
           // the press on its word used to: the word gives the focus back
@@ -25843,6 +25879,9 @@
     // A word with nothing but rows that write into the text under it greys
     // out while the score mode freezes it.
     if (spec.edit) btn.classList.add("mdm-btn--edit");
+    // And one that works where the caret is, or a word with nothing but
+    // such rows under it, while nobody is in the document (atCaret).
+    if (spec.atCaret) btn.classList.add("mdm-btn--at-caret");
     item.appendChild(btn);
     if (spec.menu || spec.draw || spec.fill) {
       const panel = document.createElement("div");
@@ -25883,6 +25922,7 @@
         // Greyed under the score mode, its panel stays shut: the button takes
         // the pointer, for its tip (style.css), and not the press.
         if (spec.edit && scoreMode) return;
+        if (spec.atCaret && nobodyIn()) return;
         // A press shuts the panel a press opened. One the pointer opened on
         // its way along the words is left open by the press that comes
         // after: a hand that presses a word means to see its menu, and with
@@ -25924,6 +25964,7 @@
         // Enter, found by the second reading of the row of favorites,
         // 2026-11-16).
         if (spec.edit && scoreMode) return;
+        if (spec.atCaret && nobodyIn()) return;
         spec.click();
         // What writes goes on in the text, where what is typed next has to
         // land; anything else gives the focus back to a text that had it
@@ -26060,6 +26101,7 @@
       panel: entry.panel,
       readsCaret: !!(entry.caret || entry.readsCaret),
       edit: !!(entry.caret || entry.edit),
+      atCaret: atCaret(entry),
     });
     const btn = item.querySelector(":scope > button");
     // A reading beside the glyph, in the words' type, for a row that has one
@@ -26266,6 +26308,7 @@
         edit: real.every(function (row) {
           return !!(row.caret || row.edit);
         }),
+        atCaret: real.every(atCaret),
       };
     };
     // The bar was two rows of buttons, thirty-seven of them, and is one row
@@ -26336,6 +26379,7 @@
             openSearch(false);
           },
           caret: true,
+          ownPlace: true,
         },
         {
           name: "replace",
@@ -26345,6 +26389,7 @@
             openSearch(true);
           },
           caret: true,
+          ownPlace: true,
         },
         "|",
         // The carets: one more on the next match, one on every match, and

@@ -522,6 +522,8 @@ test("put away from the Page menu, the row goes and the bar is the bar of words,
 test("a menu of the words opens over the row, the pointer crossing a button of the row leaves it open, and no tip of the row is drawn meanwhile (FV09)", { skip }, async () => {
   const h = await withRow();
   await h.page.setViewport({ width: 920, height: 700 });
+  // Insert works where the caret is, and greys with nobody in the document.
+  await setSelection(h.page, 0);
   await pressBar(h.page, "menu-insert");
   await sleep(150);
   const over = await h.page.evaluate(() => {
