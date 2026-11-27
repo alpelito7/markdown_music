@@ -1978,6 +1978,174 @@ for (const c of CASES) {
   });
 }
 
+// ---------- Quarto's shortcodes ----------
+//
+// The owner, 2026-11-26, of `{{< meta >}}` and `{{< video >}}`: "si son
+// código quarto que el editor puede usar, deberían lucir como código", and
+// of the three ways put to him, B: a meta drawn as the page prints it, its
+// code under the caret as a citation's, and every other one drawn as code,
+// as the `:::` of a div is. What the page prints is Quarto 1.11.9's, read
+// off the export of the same text (tests/tmp/pagebreak-rows/quarto/).
+
+const META_HEADER =
+  "---\ntitle: \"A *study* in thirds\"\nsubtitle: Plain words\nauthor:\n  - name: Ana Ruiz\ncomposer:\n  name: \"J. S. Bach\"\n  born: 1685\ntempo: 120\ndraft: true\nkeys: [C, G, D]\ninstrument: piano\n---\n\n";
+const META_LINE =
+  "T: {{< meta title >}}. S: {{< meta subtitle >}}. N: {{< meta composer.name >}}. B: {{< meta composer.born >}}. Q: {{< meta tempo >}}. " +
+  "D: {{< meta draft >}}. K: {{< meta keys >}}. A: {{< meta author >}}. Q2: {{< meta \"subtitle\" >}}. M: {{< meta composer >}}. X: {{< meta missing >}}.";
+
+test("a meta shortcode is drawn as the page prints the header's value, with its Markdown, a dotted key, a number, a list and a missing key; its code under the caret; and drawn again as the header is typed over", { skip }, async () => {
+  // Paragraphs under it, so that a keystroke in the header rebuilds a few
+  // blocks and not the document, as it does in a document of some length.
+  const filler = Array.from({ length: 80 }, (_, i) => "Filler paragraph " + (i + 1) + ".").join("\n\n") + "\n";
+  const h = await open({ text: META_HEADER + META_LINE + "\n\n{{<meta subtitle>}}\n\n" + filler, scores: 0, height: 900 });
+  const p = h.page;
+  try {
+    await reading(p);
+    const row = (start) =>
+      p.evaluate((start) => {
+        const l = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((x) => x.textContent.startsWith(start));
+        if (!l) return null;
+        return {
+          text: l.textContent,
+          em: Array.from(l.querySelectorAll(".mdm-meta em")).map((e) => e.textContent),
+          strong: Array.from(l.querySelectorAll(".mdm-meta strong")).map((e) => e.textContent),
+          size: getComputedStyle(l).fontSize,
+          code: Array.from(l.querySelectorAll(".mdm-shortcode")).map((e) => [e.textContent, getComputedStyle(e).fontSize, e.className]),
+        };
+      }, start);
+    // The page's own paragraph, word for word (`<p>` of the export).
+    let r = await row("T: ");
+    assert.equal(r.text, "T: A study in thirds. S: Plain words. N: J. S. Bach. B: 1685. Q: 120. D: true. K: ?invalid meta type:keys. A: Ana Ruiz. Q2: Plain words. M: . X: ?meta:missing.");
+    assert.deepEqual(r.em, ["study"]);
+    assert.deepEqual(r.strong, ["?invalid meta type:keys", "?meta:missing"]);
+    assert.ok(await row("Plain words"), "one alone in its paragraph, written without spaces");
+    // Under the caret, its code, faint at the text's size.
+    await p.evaluate((at) => {
+      const v = window.__mdm.view;
+      v.focus();
+      v.dispatch({ selection: { anchor: at } });
+    }, (META_HEADER + "T: {{").length);
+    await new Promise((res) => setTimeout(res, 300));
+    r = await row("T: ");
+    assert.ok(r.text.startsWith("T: {{< meta title >}}. S: Plain words."), r.text);
+    assert.deepEqual(r.code, [["{{< meta title >}}", r.size, "mdm-mark mdm-shortcode"]]);
+    // A value typed over in the header, the caret there: every place that
+    // prints it drawn again, as a whole rebuild draws it, though the blocks
+    // the change and the caret reach are the header's alone (metaIndex).
+    await p.evaluate((at) => {
+      const v = window.__mdm.view;
+      v.dispatch({ selection: { anchor: at } });
+    }, META_HEADER.indexOf("Plain words"));
+    await new Promise((res) => setTimeout(res, 300));
+    const before = await p.evaluate(() => window.__mdm.rebuilds.whole);
+    await p.evaluate((at) => {
+      const v = window.__mdm.view;
+      v.dispatch({ changes: { from: at + "Plain words".length, insert: "!" } });
+    }, META_HEADER.indexOf("Plain words"));
+    await new Promise((res) => setTimeout(res, 300));
+    assert.equal(await p.evaluate(() => window.__mdm.rebuilds.whole), before + 1, "a value changed: the whole drawn again");
+    await p.evaluate((at) => {
+      const v = window.__mdm.view;
+      v.dispatch({ changes: { from: at, to: at + "Plain words!".length, insert: "Other words" } });
+    }, META_HEADER.indexOf("Plain words"));
+    await new Promise((res) => setTimeout(res, 300));
+    r = await row("T: ");
+    assert.ok(/S: Other words\..*Q2: Other words\./.test(r.text), r.text);
+    assert.ok(await row("Other words"), "the one alone drawn again");
+    // A keystroke in the header that changes no value printed draws a few
+    // blocks (`instrument`, which no shortcode reads).
+    const whole = await p.evaluate(() => window.__mdm.rebuilds.whole);
+    await p.evaluate((at) => {
+      const v = window.__mdm.view;
+      v.dispatch({ changes: { from: at, insert: "x" }, selection: { anchor: at + 1 } });
+    }, META_HEADER.indexOf("piano") + "piano".length);
+    await new Promise((res) => setTimeout(res, 300));
+    assert.equal(await p.evaluate(() => window.__mdm.rebuilds.whole), whole, "no value changed: a few blocks drawn again");
+    assert.equal(await p.evaluate(() => window.__mdm.checkDecorations()), null);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+test("every other shortcode is drawn as code: alone on its line as the ::: of a div, inside a line in its face and size, under the caret faint at the text's size; its quotes straight; in code and with its braces tripled as written", { skip }, async () => {
+  const text =
+    "Press {{< kbd Ctrl-C >}} or {{<kbd Ctrl-V>}}.\n\n{{< video clip.mp4 title=\"A clip\" >}}\n\n> {{< pagebreak >}}\n\n" +
+    "::: {.text-center}\nCentred.\n:::\n\n`{{< kbd X >}}` and {{{< kbd Y >}}}.\n";
+  const h = await open({ text, scores: 0, height: 700 });
+  const p = h.page;
+  try {
+    const look = async (carets) => {
+      await p.evaluate((carets) => {
+        const v = window.__mdm.view;
+        const S = window.__mdm.CM.EditorSelection;
+        v.focus();
+        v.dispatch({ selection: S.create(carets.map((n) => S.cursor(v.state.doc.line(n).from))) });
+      }, carets);
+      await new Promise((res) => setTimeout(res, 300));
+      return p.evaluate(() => {
+        const out = {};
+        for (const l of document.querySelectorAll("#app .cm-content > .cm-line")) {
+          const n = l.getAttribute("data-mdm-line");
+          const cs = getComputedStyle(l);
+          out[n] = {
+            text: l.textContent,
+            face: cs.fontFamily,
+            size: cs.fontSize,
+            codes: Array.from(l.querySelectorAll(".mdm-shortcode")).map((e) => {
+              const c = getComputedStyle(e);
+              return { text: e.textContent, face: c.fontFamily, size: c.fontSize, color: c.color, opacity: c.opacity, inks: Array.from(new Set(Array.from(e.querySelectorAll("*")).map((x) => getComputedStyle(x).color))) };
+            }),
+          };
+        }
+        return out;
+      });
+    };
+    // The caret in the div, its closer drawn as a fence off the caret.
+    let got = await look([8]);
+    const fence = got[9];
+    const fenceText = await p.evaluate(() => {
+      const e = document.querySelector('#app .cm-content > .cm-line[data-mdm-line="9"] .mdm-co-fence-text');
+      const c = getComputedStyle(e);
+      return { color: getComputedStyle(e.querySelector(".mdm-mark") || e).color, opacity: c.opacity };
+    });
+    for (const n of ["3", "5"]) {
+      assert.deepEqual({ face: got[n].face, size: got[n].size }, { face: fence.face, size: fence.size }, "line " + n + " as a fence");
+      assert.equal(got[n].codes.length, 1);
+      assert.equal(got[n].codes[0].color, fenceText.color);
+      assert.equal(got[n].codes[0].opacity, fenceText.opacity);
+    }
+    assert.equal(got[3].text, "{{< video clip.mp4 title=\"A clip\" >}}", "its quotes straight");
+    assert.deepEqual(got[1].codes.map((c) => c.text), ["{{< kbd Ctrl-C >}}", "{{<kbd Ctrl-V>}}"]);
+    for (const c of got[1].codes) {
+      assert.deepEqual({ face: c.face, size: c.size, color: c.color, opacity: c.opacity }, { face: fence.face, size: fence.size, color: fenceText.color, opacity: fenceText.opacity }, c.text + " in the fence's face, size and ink");
+      assert.ok(c.inks.every((x) => x === c.color), c.text + " in one ink: " + c.inks.join(", "));
+    }
+    assert.equal(got[11].text, "{{< kbd X >}} and {{{< kbd Y >}}}.");
+    assert.deepEqual(got[11].codes, [], "in code and tripled, as written");
+    // Under the caret: faint at the text's size.
+    got = await look([1, 3]);
+    assert.equal(got[3].size, got[1].size);
+    assert.equal(got[3].codes[0].size, got[1].size);
+    // One inside a line under the caret: faint at the text's size too.
+    await p.evaluate((at) => {
+      const v = window.__mdm.view;
+      v.dispatch({ selection: { anchor: at } });
+    }, text.indexOf("kbd Ctrl-C"));
+    await new Promise((res) => setTimeout(res, 300));
+    const under = await p.evaluate(() => {
+      const l = document.querySelector('#app .cm-content > .cm-line[data-mdm-line="1"]');
+      const e = l.querySelector(".mdm-shortcode");
+      return { size: getComputedStyle(e).fontSize, line: getComputedStyle(l).fontSize, cls: e.className, text: e.textContent };
+    });
+    assert.deepEqual(under, { size: under.line, line: under.line, cls: "mdm-mark mdm-shortcode", text: "{{< kbd Ctrl-C >}}" });
+    assert.equal(await p.evaluate(() => window.__mdm.checkDecorations()), null);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
 // ---------- Citations, as the page prints them ----------
 //
 // The host runs the export's own Pandoc over the citations of the document

@@ -4155,12 +4155,18 @@ body {
 #app .mdm-co-fence-text {
   opacity: 0.5;
 }
-/* A page break that shows, drawn as a div's fence is (the decorations of
-   quietCode in main.js), in the faint ink of a mark, faded or not, and
-   nothing inside it in a colour of its own, which `<pagebreak>` written
-   without spaces took from HTML's tags. */
+/* A shortcode of Quarto's drawn as code (a page break that shows, by the
+   decorations of quietCode in main.js, and every other one but a meta, by
+   the pass of SHORTCODE), as a div's fence is, in the faint ink of a mark,
+   faded or not, and nothing inside it in a colour of its own, which
+   `<pagebreak>` or `<kbd Ctrl-C>` written without spaces took from HTML's
+   tags. Inside a line, in the fence's face and size. */
 #app .mdm-shortcode * {
   color: inherit;
+}
+#app .mdm-shortcode--inline {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 0.72em;
 }
 /* The alignment classes of a fenced div on the paragraphs and headings it
    holds (divAlign in main.js), as the page sets them (mdm-look.css, "The

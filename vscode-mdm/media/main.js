@@ -5069,6 +5069,153 @@
     return item.about + (item.listed ? "\n" + followHint() : "");
   }
 
+  // ---- Quarto's shortcodes ----
+  //
+  // `{{< name args >}}`, which Quarto reads before Pandoc does, with or
+  // without the spaces inside its brackets (`{{<pagebreak>}}` is a page
+  // break, measured), and printed as written, less a brace each side, when
+  // its braces are tripled (`{{{< meta x >}}}`). A page break is code that
+  // draws nothing (quietCode). `{{< meta key >}}` is drawn as the page
+  // prints it, the value of the key in the YAML header, and its code is back
+  // under the caret, as a citation's is; every other one (`video`, `kbd`,
+  // `var`, `include`, ...) is drawn as code, as the `:::` of a div is, until
+  // the editor draws what it stands for. The owner, 2026-11-26: "si son
+  // código quarto que el editor puede usar, deberían lucir como código", and
+  // of the three ways put to him for meta and video, B ("B hazlo"). Only in
+  // prose and headings (shortcodeAt): Quarto reads them inside code too
+  // (`` `{{< meta x >}}` `` prints the value in a code span, measured), and
+  // the editor leaves code as it is written (HCP14).
+  const SHORTCODE = /(?<!\{)\{\{<\s*([A-Za-z][\w-]*)((?:[^>]|>(?!\}\}))*)>\}\}/g;
+  function shortcodesOf(text) {
+    if (text.indexOf("{{<") < 0) return [];
+    return Array.from(text.matchAll(SHORTCODE), function (m) {
+      return { at: m.index, end: m.index + m[0].length, name: m[1], args: m[2], text: m[0] };
+    });
+  }
+  // Whether a position is inside one, which the curly quotes keep out of:
+  // `{{< meta "subtitle" >}}` is code, its quotes straight.
+  function inShortcode(doc, pos) {
+    const line = doc.lineAt(pos);
+    return shortcodesOf(line.text).some(function (s) {
+      return pos >= line.from + s.at && pos < line.from + s.end;
+    });
+  }
+  const SHORTCODE_OUT = /^(?:FencedCode|CodeBlock|CodeText|InlineCode|InlineMath|InlineBlockMath|BlockMath|Comment|CommentBlock|HTMLBlock|ProcessingInstruction|ProcessingInstructionBlock|FrontMatter|Table|LinkReference|URL|Autolink|LinkTitle|LinkLabel|RawTeX|RawTeXBlock)$/;
+  const SHORTCODE_IN = /^(?:Paragraph|ATXHeading[1-6]|SetextHeading[12])$/;
+  function shortcodeAt(tree, from, to) {
+    let prose = false;
+    for (let n = tree.resolveInner(from, 1); n; n = n.parent) {
+      if (SHORTCODE_OUT.test(n.name)) return false;
+      if (SHORTCODE_IN.test(n.name) && n.to >= to) prose = true;
+    }
+    return prose;
+  }
+
+  // What `{{< meta key >}}` prints, as Quarto's handleMeta prints it
+  // (Quarto 1.11.9, measured on every kind): the value of the key, its
+  // quotes taken off, a dotted key walking into the maps
+  // (`composer.name`); a text as Markdown (`A *study*` sets the italic), a
+  // number or `true` as written; nothing for a map or an empty value;
+  // `?meta:key` in bold for a key the header has not, and `?invalid meta
+  // type:key` for a list, but `author`, which Quarto makes the one name
+  // when there is one author (two are a list).
+  let metaHeader = null;
+  let metaTree = {};
+  function headerTreeOf(header) {
+    if (header !== metaHeader) {
+      metaHeader = header;
+      // A header the reader cannot make sense of prints what none would:
+      // this runs inside the walk, where an error would leave the document
+      // undrawn (titleOf).
+      try {
+        metaTree = header ? window.MDM_CROSSREF.readHeader(header) : {};
+      } catch (e) {
+        metaTree = {};
+      }
+    }
+    return metaTree;
+  }
+  function metaValue(tree, args) {
+    let key = args.trim().split(/\s+/)[0] || "";
+    if (/^"[^"]*"$|^'[^']*'$/.test(key)) key = key.slice(1, -1);
+    let v = tree;
+    key.split(".").forEach(function (part) {
+      v = v && typeof v === "object" && !Array.isArray(v) && Object.prototype.hasOwnProperty.call(v, part) ? v[part] : undefined;
+    });
+    if (key === "author" && Array.isArray(v) && v.length === 1) {
+      v = v[0] && typeof v[0] === "object" && typeof v[0].name === "string" ? v[0].name : v[0];
+    }
+    if (v === undefined) return { bold: "?meta:" + key };
+    if (Array.isArray(v)) return { bold: "?invalid meta type:" + key };
+    if (v === null || typeof v === "object") return { text: "" };
+    return { text: String(v).replace(/\s*\n\s*/g, " ").trim() };
+  }
+  // The header the document's shortcodes read: the one in the text, or the
+  // one kept out of it (titleOf's).
+  function metaTreeOf(state, tree) {
+    const fm = editorFrontMatter ? tree.topNode.getChild("FrontMatter") : null;
+    return headerTreeOf(fm ? state.doc.sliceString(fm.from, fm.to) : editorFrontMatter ? "" : headerText);
+  }
+  // The values the document's meta shortcodes print, read once per tree
+  // and header, which a rebuild of a few blocks compares (remember,
+  // rebuilt): a value typed over in the header draws again every place that
+  // prints it, and a keystroke elsewhere in the header draws nothing again.
+  const NO_META = { key: "" };
+  const metaKeysByTree = new WeakMap();
+  function metaIndex(state) {
+    const tree = CM.syntaxTree(state);
+    let keys = metaKeysByTree.get(tree);
+    if (!keys) {
+      keys = [];
+      const text = state.doc.toString();
+      if (text.indexOf("meta") >= 0) {
+        shortcodesOf(text).forEach(function (s) {
+          if (s.name === "meta") keys.push(s.args);
+        });
+      }
+      metaKeysByTree.set(tree, keys);
+    }
+    if (!keys.length) return NO_META;
+    const header = metaTreeOf(state, tree);
+    return {
+      key: JSON.stringify(
+        keys.map(function (k) {
+          return metaValue(header, k);
+        })
+      ),
+    };
+  }
+
+  // `{{< meta key >}}` as the page prints it (metaValue): its value painted
+  // as a string of the header is (stringParts), or the bold words of a key
+  // Quarto cannot print. A click is CodeMirror's, which puts the caret on
+  // it and gives its code back, as a citation's (CiteWidget).
+  class MetaWidget extends WidgetType {
+    constructor(shown) {
+      super();
+      this.shown = shown;
+      this.key = JSON.stringify(shown);
+    }
+    eq(other) {
+      return other.key === this.key;
+    }
+    toDOM() {
+      const el = document.createElement("span");
+      el.className = "mdm-meta";
+      if (this.shown.bold !== undefined) {
+        const b = document.createElement("strong");
+        b.textContent = this.shown.bold;
+        el.appendChild(b);
+      } else if (this.shown.text) {
+        paintParts(el, stringParts(this.shown.text), true);
+      }
+      return el;
+    }
+    ignoreEvent() {
+      return false;
+    }
+  }
+
   class CiteWidget extends WidgetType {
     constructor(item) {
       super();
@@ -9069,7 +9216,7 @@
   function smartWidgets(node, limit, text, doc, touched, decos) {
     smartMarks(node, limit, text).forEach(function (t) {
       const line = doc.lineAt(t.pos);
-      if (!t.glyph || touched(line.from, line.to)) return;
+      if (!t.glyph || touched(line.from, line.to) || inShortcode(doc, t.pos)) return;
       decos.push(Decoration.replace({ widget: new TextWidget(t.glyph, "mdm-smart") }).range(t.pos, t.pos + t.len));
     });
   }
@@ -9112,8 +9259,9 @@
   //
   // What the page leaves out altogether, so that nothing of it is on the
   // screen there: a div with nothing in it (`::: {.text-center}` over
-  // `:::`, with no blank line between, roomInside), a page break (`{{< pagebreak >}}`, an empty div that ends the
-  // sheet in the printed PDF), a comment, a processing instruction, a link's
+  // `:::`, with no blank line between, roomInside), a page break
+  // (`{{< pagebreak >}}`, an empty div that ends the sheet in the printed
+  // PDF), a comment, a processing instruction, a link's
   // definition, raw TeX alone in its paragraph (`\newpage`) or in a block of
   // its own, a raw block for another format (```{=latex}), and a quote with
   // nothing else in it. The owner, 2026-11-26: every kind of code that
@@ -9992,9 +10140,15 @@
     // on (the Callout branch of the walk below).
     const quietOpen = [];
     const quietShut = new Set();
+    // The lines of the page breaks it draws, open or shut, which the pass
+    // of the shortcodes leaves to it (below).
+    const quietBreaks = new Set();
     const inlineDone = new Set();
     quietCode(doc, tree).runs.forEach(function (run) {
       if (region && (run.from < region.from || run.from > region.to)) return;
+      run.breaks.forEach(function (at) {
+        quietBreaks.add(at);
+      });
       const gapLine = run.place === "gap" ? doc.lineAt(run.gap) : null;
       // A caret on a line of the code, or on a gap's line, shows the run. The
       // blank lines round it are rows of their own, and a caret on them
@@ -11405,6 +11559,31 @@
       if (lines.bare(n) && blank.test(line.text)) {
         lines.add(line.from, line.from, "mdm-blank");
       }
+      // Quarto's shortcodes (SHORTCODE): a meta as the page prints it, and
+      // under the caret its code; the rest as code, a line of one alone as
+      // the `:::` of a div is and one inside a line in the fence's face and
+      // size, and under the caret faint at the text's size, as a fence
+      // under the caret is. Not a page break quietCode draws.
+      shortcodesOf(line.text).forEach(function (s) {
+        const from = line.from + s.at;
+        const to = line.from + s.end;
+        if (s.name === "pagebreak" && quietBreaks.has(line.from)) return;
+        if (!shortcodeAt(tree, from, to)) return;
+        if (s.name === "meta" && !touched(from, to)) {
+          decos.push(Decoration.replace({ widget: new MetaWidget(metaValue(metaTreeOf(state, tree), s.args)) }).range(from, to));
+          return;
+        }
+        // Alone on its line, the marks of a quote it stands in aside.
+        const alone = s.name !== "meta" && line.text.replace(/^[ \t>]*/, "").trim() === s.text;
+        if (s.name === "meta" || (alone ? touched(line.from, line.to) : touched(from, to))) {
+          decos.push(Decoration.mark({ class: "mdm-mark mdm-shortcode" }).range(from, to));
+        } else if (alone) {
+          lines.mark(line.from, line.from, "mdm-co-fence");
+          decos.push(Decoration.mark({ class: "mdm-co-fence-text mdm-mark mdm-shortcode" }).range(from, to));
+        } else {
+          decos.push(Decoration.mark({ class: "mdm-co-fence-text mdm-mark mdm-shortcode mdm-shortcode--inline" }).range(from, to));
+        }
+      });
       // Under the caret, the characters that draw nothing are named (G058).
       if (touched(line.from, line.to) && SPECIAL_CHAR.test(line.text)) {
         for (let i = 0; i < line.text.length; i++) {
@@ -11540,6 +11719,7 @@
       sections: sectionIndex(state),
       inks: sectionInkIndex(state).key,
       classInks: classInks(state).key,
+      meta: metaIndex(state).key,
     });
     return set;
   }
@@ -11667,7 +11847,9 @@
       built.inks !== sectionInkIndex(state).key ||
       // The colours classes are given, which the header or a `<style>` in
       // another block writes (classInks).
-      built.classInks !== classInks(state).key
+      built.classInks !== classInks(state).key ||
+      // What a `{{< meta >}}` prints, which the header writes (metaIndex).
+      built.meta !== metaIndex(state).key
     ) {
       rebuilds.whole++;
       return remember(buildDecorations(state), state);
