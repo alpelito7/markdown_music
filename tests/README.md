@@ -11244,6 +11244,16 @@ Seen to fail: the changed tests on a copy with the tests and without the change 
 
 Left open, in Pending: HCP18.
 
+### The arrow keys stop on a rule's line (2026-11-30)
+
+The owner, of a `***` between two blank lines: a click on the rule shows its `***`, and ArrowDown and ArrowUp go past it without showing it ("pasando con el teclado de abajo hacia arriba o de arriba hacia abajo, no se muestran"). The rule's drawing is a block replacement of its whole line, so CodeMirror's vertical move went over it to the line beyond, and the line could only be reached by the mouse; *ArrowDown and ArrowUp walk past a rule* (2026-09-19, the G102 round) held that as it was found, "as it always has", and no record says the owner chose it. Now `stepIntoBlock` takes a rule's line by number as it takes a short blank row, at the column the caret was at and with the goal column kept, Shift extending onto it; the caret on the line shows the source as the click does, and the next press leaves it as from any line of text. A rule glued to a table or a score (G101) no longer stands between the caret and the block: the caret stops on the rule, and the block is the neighbouring line from there, so the walk past rules that G101 had added goes.
+
+Code: `main.js` (`stepIntoBlock` asks `ruleLineAt` of the line it moves to before the short-row rule, and no longer walks past rules to a hidden block; the comments of `hiddenBlockAt` and `replacedLineAt`).
+
+Tests, `webview-editing.test.js`: *the arrow keys stop on a rule's line and show its source, as a click does*, in place of *ArrowDown and ArrowUp walk past a rule*: `***`, `---` and `___` between two blank lines, in both faces, walked down and up line by line with the rule drawn on every line but its own and its source a line of the page on it, Shift+ArrowDown onto it, and ArrowRight and ArrowLeft onto it from the blank lines either side (those two went through CodeMirror's move by the character and already worked; they are there so the line stays reachable by every arrow). *Up and Down stop on a rule glued to a hidden block, and step into the block from it (G101)*, in place of *...step into a hidden block past a rule glued to it*: the first press on the rule, the second in the table, from above and from below.
+
+Seen to fail: both, with the rule's clause taken out of `stepIntoBlock` (mutated, run and restored in one command, the file checked back by its hash), each on its own assertion (`roman ***: down`; `Up did not stop on the rule: 8`). No mutation round past that one, a change of this size. Run with the change: the twelve tests of `webview-editing.test.js` that press ArrowUp or ArrowDown or draw a rule (the blank rows of the roman, the carets added with Ctrl+Alt, the hidden equation, the wrapped rows before a score, the fenced divs, the rule button), `webview-hidden-code.test.js` whole (15 of 15), *the source a click opened is put away when the carets leave it* of `webview-title.test.js` and two of `webview-look.test.js` (the rail of a selection over several blocks, the number of a rule), all green; `test:fast` 479 of 492, the 12 failing the Mac's own. Not run: the other Chrome files. Not seen in a real VS Code window.
+
 ## Pending
 
 1. A long line of code is whole on both surfaces and each of them now

@@ -14142,9 +14142,9 @@
     field.between(pos, pos, function (from, to, deco) {
       // Source taken out of the flow: a block replacement carrying nothing of
       // its own, or carrying the cover that says which line the block starts
-      // at. A block replacement that draws something instead (the rule) is not
-      // source behind a drawing, it is the drawing, and the arrow keys walk
-      // past it as they always have.
+      // at. A block replacement that draws something instead (the rule) is
+      // not a hidden block: its line is one line, and the arrow keys put the
+      // caret on it (ruleLineAt, stepIntoBlock).
       const hidden =
         deco.block &&
         deco.isReplace &&
@@ -14165,8 +14165,9 @@
     return found;
   }
   // A line taken out of the flow by a block replacement, whether covered
-  // (hidden source) or drawn in its place (the rule): no row the caret can
-  // be put on by line number.
+  // (hidden source) or drawn in its place (the rule). A covered line is no
+  // row the caret can be put on by line number; a rule's line is, and
+  // stepIntoBlock asks ruleLineAt before it asks this.
   function replacedLineAt(state, pos) {
     const field = state.field(renderField, false);
     if (!field) return false;
@@ -14187,6 +14188,13 @@
   // them (G102). A drawn row that the move would skip, shorter than a line
   // of text, is taken by line number instead, at the column the caret was
   // at, and the goal column is kept for the move after it.
+  //
+  // A rule's line is taken the same way. Its drawing replaces the line, so
+  // CodeMirror's move went over it to the line beyond: a click on the rule
+  // showed its `***` and the arrow keys never did, and a caret could only
+  // reach the line by the mouse (reported 2026-11-30). On the line, the
+  // caret shows the source as the click does, and the next press leaves it
+  // as from any line of text.
   function stepIntoBlock(dir, extend) {
     return function (v) {
       const sel = v.state.selection;
@@ -14205,9 +14213,10 @@
       const target = v.state.doc.line(n);
       const col = main.head - line.from;
       if (
-        v.state.doc.lineAt(natural.head).number !== n &&
-        !replacedLineAt(v.state, target.from) &&
-        v.lineBlockAt(target.from).height < v.defaultLineHeight
+        ruleLineAt(v.state, target.from) ||
+        (v.state.doc.lineAt(natural.head).number !== n &&
+          !replacedLineAt(v.state, target.from) &&
+          v.lineBlockAt(target.from).height < v.defaultLineHeight)
       ) {
         const pos = Math.min(target.from + col, target.to);
         let goal = main.goalColumn;
@@ -14228,16 +14237,10 @@
         return true;
       }
       if (extend || !main.empty) return false;
-      // A rule drawn between the caret and the block is walked past, as the
-      // arrow keys always did, and the block beyond it is still stepped into
-      // (G101: the neighbouring line alone was asked, and a rule glued to a
-      // table or a score shielded the whole of it).
-      let beyond = target;
-      for (let m = n; ruleLineAt(v.state, beyond.from) && m + dir >= 1 && m + dir <= v.state.doc.lines; ) {
-        m += dir;
-        beyond = v.state.doc.line(m);
-      }
-      const block = hiddenBlockAt(v.state, dir > 0 ? beyond.from : beyond.to);
+      // A rule glued to a table or a score no longer stands between the
+      // caret and the block (G101): the caret stops on the rule's line
+      // above, and from there the block is the neighbouring line.
+      const block = hiddenBlockAt(v.state, dir > 0 ? target.from : target.to);
       if (!block) return false;
       const into = dir > 0 ? v.state.doc.lineAt(block.from) : v.state.doc.lineAt(block.to);
       const pos = Math.min(into.from + col, into.to);

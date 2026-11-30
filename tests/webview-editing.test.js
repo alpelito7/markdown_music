@@ -644,28 +644,64 @@ test("ArrowDown and ArrowUp stop on every blank row in the roman face", { skip }
   await h.close();
 });
 
-test("ArrowDown and ArrowUp walk past a rule, whose line is drawn and not a row", { skip }, async () => {
-  // The rule replaces its line with a drawing; the caret goes over it, as
-  // it always has, and the short-row rule above does not put the caret
-  // on the `---` by number.
+test("the arrow keys stop on a rule's line and show its source, as a click does", { skip }, async () => {
+  // The rule's drawing replaces its line, and CodeMirror's own move went
+  // over it to the line beyond: a click on the rule showed its `***` and
+  // ArrowDown and ArrowUp never did (reported 2026-11-30). The caret is
+  // put on the line by number, which shows the source, and the next press
+  // leaves it as from a line of text. Every marker a rule is written
+  // with, in both faces; Shift too, and ArrowRight and ArrowLeft, which
+  // reach the line by the character.
   for (const font of ["roman", "sans"]) {
-    const h = await open({ text: "Para.\n\n---\n\nAfter.\n", scores: 0, seed: { settings: { textFont: font } } });
-    await setSelection(h.page, 0);
-    await h.page.evaluate(() => window.__mdm.view.focus());
-    const down = [];
-    for (let i = 0; i < 3; i++) {
+    for (const mark of ["***", "---", "___"]) {
+      const what = font + " " + mark;
+      const h = await open({ text: "Para.\n\n" + mark + "\n\nAfter.\n", scores: 0, seed: { settings: { textFont: font } } });
+      // The caret's line, whether the rule is drawn, and whether its
+      // source is a line of the page.
+      const look = () =>
+        h.page.evaluate((mark) => {
+          const s = window.__mdm.view.state;
+          return [
+            s.doc.lineAt(s.selection.main.head).number,
+            document.querySelectorAll("#app .mdm-hr").length,
+            [...document.querySelectorAll("#app .cm-line")].some((l) => l.textContent === mark),
+          ];
+        }, mark);
+      const walk = async (key, times) => {
+        const out = [];
+        for (let i = 0; i < times; i++) {
+          await h.page.keyboard.press(key);
+          out.push(await look());
+        }
+        return out;
+      };
+      await setSelection(h.page, 0);
+      await h.page.evaluate(() => window.__mdm.view.focus());
+      assert.deepEqual(await look(), [1, 1, false], what + ": the rule is not drawn to begin with");
+      assert.deepEqual(
+        await walk("ArrowDown", 4),
+        [[2, 1, false], [3, 0, true], [4, 1, false], [5, 1, false]],
+        what + ": down"
+      );
+      assert.deepEqual(
+        await walk("ArrowUp", 4),
+        [[4, 1, false], [3, 0, true], [2, 1, false], [1, 1, false]],
+        what + ": up"
+      );
+      // Shift extends onto the line as the move goes onto it.
+      await setSelection(h.page, "Para.\n".length);
+      await h.page.keyboard.down("Shift");
       await h.page.keyboard.press("ArrowDown");
-      down.push(await caretLine(h.page));
+      await h.page.keyboard.up("Shift");
+      assert.deepEqual(await look(), [3, 0, true], what + ": Shift+ArrowDown");
+      // By the character, from the blank line on either side.
+      await setSelection(h.page, "Para.\n".length);
+      assert.deepEqual(await walk("ArrowRight", 1), [[3, 0, true]], what + ": ArrowRight");
+      await setSelection(h.page, ("Para.\n\n" + mark + "\n").length);
+      assert.deepEqual(await walk("ArrowLeft", 1), [[3, 0, true]], what + ": ArrowLeft");
+      assert.deepEqual(h.errors, []);
+      await h.close();
     }
-    assert.deepEqual(down, [2, 4, 5], font);
-    const up = [];
-    for (let i = 0; i < 3; i++) {
-      await h.page.keyboard.press("ArrowUp");
-      up.push(await caretLine(h.page));
-    }
-    assert.deepEqual(up, [4, 2, 1], font);
-    assert.deepEqual(h.errors, []);
-    await h.close();
   }
 });
 
@@ -3785,17 +3821,27 @@ test("a paste that carries no text leaves the selection as it was (G082)", { ski
   await h.close();
 });
 
-test("Up and Down step into a hidden block past a rule glued to it (G101)", { skip }, async () => {
+test("Up and Down stop on a rule glued to a hidden block, and step into the block from it (G101)", { skip }, async () => {
+  // A rule glued to a table shielded it from the arrow keys, which asked
+  // the neighbouring line alone. The caret stops on the rule's line now
+  // (the arrow keys stop on a rule's line...), and the table is the
+  // neighbouring line from there.
   let text = "Before.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n***\nAfter.\n";
+  const below = text.indexOf("***");
   let out = await pressOn(text, text.indexOf("After"), ["ArrowUp"]);
+  assert.ok(out.head >= below && out.head <= below + 3, "Up did not stop on the rule: " + out.head);
+  out = await pressOn(text, text.indexOf("After"), ["ArrowUp", "ArrowUp"]);
   assert.equal(out.text, text);
   const last = text.indexOf("| 1 | 2 |");
-  assert.ok(out.head >= last && out.head <= last + 9, "Up did not enter the table past the rule: " + out.head);
+  assert.ok(out.head >= last && out.head <= last + 9, "Up did not enter the table from the rule: " + out.head);
   text = "Before.\n***\n| a | b |\n|---|---|\n| 1 | 2 |\n\nAfter.\n";
+  const above = text.indexOf("***");
   out = await pressOn(text, 3, ["ArrowDown"]);
+  assert.ok(out.head >= above && out.head <= above + 3, "Down did not stop on the rule: " + out.head);
+  out = await pressOn(text, 3, ["ArrowDown", "ArrowDown"]);
   assert.equal(out.text, text);
   const first = text.indexOf("| a | b |");
-  assert.ok(out.head >= first && out.head <= first + 9, "Down did not enter the table past the rule: " + out.head);
+  assert.ok(out.head >= first && out.head <= first + 9, "Down did not enter the table from the rule: " + out.head);
 });
 
 // ---- The outline and the search ----
