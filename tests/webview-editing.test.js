@@ -7172,6 +7172,7 @@ const MENUS = {
       ["none", "de", "en", "es", "fr", "it", "nl", "pl", "pt", "ru", "uk"].map((tag) => "mdm-hyphenation-" + tag),
     ],
     "mdm-front-matter",
+    "mdm-code",
   ],
   "menu-score": [
     "mdm-score-navigation",
@@ -7340,6 +7341,7 @@ const ROWS = [
   ["mdm-text-align", "Justified text", null, null, true],
   ["mdm-hyphenation", "Hyphenation", null, null, true],
   ["mdm-front-matter", "YAML header", null, null, true],
+  ["mdm-code", "Show code", null, null, true],
   ["mdm-score-navigation", "Score navigation", null, null, true],
   ["mdm-score-panel", "Side panel", null, null, true],
   ["score-notes", "Notes", null, null, false],

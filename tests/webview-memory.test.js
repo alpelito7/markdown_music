@@ -51,6 +51,7 @@ const LAMPS = [
   "mdm-text-align",
   "mdm-hyphenation",
   "mdm-front-matter",
+  "mdm-code",
   "mdm-staff-lines",
   "mdm-follow",
 ];
@@ -69,6 +70,7 @@ const ASKED = (names) => {
         (row) => row.getAttribute("data-type") !== "mdm-hyphenation-none" && row.querySelector(".mdm-swatch__tick")
       ),
     "mdm-front-matter": () => ticked("mdm-front-matter"),
+    "mdm-code": () => ticked("mdm-code"),
     "mdm-staff-lines": () => ticked("mdm-staff-lines"),
     "mdm-follow": () => !ticked("mdm-follow"),
   };

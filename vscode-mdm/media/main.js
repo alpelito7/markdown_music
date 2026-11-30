@@ -4675,6 +4675,29 @@
     },
   });
 
+  // Whether every code the editor puts out of sight is in sight: what the
+  // signs in the margin stand for, a run of lines or a piece inside a line,
+  // and the `:::` of a div that holds text, each drawn as a caret on it
+  // draws it, with no sign and no bar (the owner, 2026-11-30: "un botón para
+  // que muestre todos los codes del documento y desaparezcan todos estos
+  // íconos de la derecha"). The Show code row of the Page menu writes it
+  // (mdm.code), for every document, as the YAML header row writes its own.
+  // Held in the state, as the header is, so that the rendering is drawn
+  // again whole when it changes, which no change of the text says.
+  let codeShown = SETTINGS.code === "shown";
+  const setCodeShown = CM.StateEffect.define();
+  const codeShownField = StateField.define({
+    create: function () {
+      return codeShown;
+    },
+    update: function (value, tr) {
+      for (let i = 0; i < tr.effects.length; i++) {
+        if (tr.effects[i].is(setCodeShown)) value = tr.effects[i].value;
+      }
+      return value;
+    },
+  });
+
   // ---------- Citations, as the page prints them ----------
   //
   // A citation is drawn as what the page prints for it, "Knuth (1984)", and
@@ -9648,6 +9671,45 @@
     return found;
   }
 
+  // Whether a document holds code the editor puts out of sight while no
+  // caret is on it, which is what the Show code row has to show (greyed
+  // where there is none, as the YAML header row is in a file with no
+  // header): a run behind a sign, a piece inside a line (quietInline in
+  // buildDecorations), or the `:::` of a div that is no callout (`bare`
+  // there). Not inside what the rendering draws as a whole and never walks
+  // into, which keeps such code in its own drawing. Read once per tree, of
+  // the tree parsed so far: the parse forced to the end, as scoreless forces
+  // it on the press of an Export row, held a long document's opening for
+  // as long as it was given, and took its first parse past where a test
+  // reads it stopping. A document not parsed to its end may hold such code
+  // further down, and the row is live until the parse says it does not.
+  const codeByTree = new WeakMap();
+  const CODE_WHOLE_DRAWN = /^(?:Table|FencedCode|CodeBlock|BlockMath|FrontMatter|HTMLBlock)$/;
+  function holdsCode(state) {
+    const tree = CM.syntaxTree(state);
+    if (codeByTree.has(tree)) return codeByTree.get(tree);
+    const doc = state.doc;
+    let found = quietCode(doc, tree).runs.length > 0;
+    if (!found) {
+      tree.iterate({
+        enter: function (n) {
+          if (found || CODE_WHOLE_DRAWN.test(n.name)) return false;
+          if (QUIET_INLINE.test(n.name)) {
+            if (n.name !== "ProcessingInstruction" || QUIET_PI.test(doc.sliceString(n.from, n.to))) found = true;
+            return false;
+          }
+          if (n.name === "Callout") {
+            const marks = n.node.getChildren("CalloutMark");
+            if (marks.length && !CM.calloutKind(doc.sliceString(marks[0].from, marks[0].to)) && !indentedOpener(doc, n.node)) found = true;
+          }
+        },
+      });
+    }
+    if (!found && tree.length < state.doc.length) found = true;
+    codeByTree.set(tree, found);
+    return found;
+  }
+
   // The definitions of a document (`[label]: url "title"`, anywhere in it),
   // read once per tree and not once per rebuild: a rebuild of a few blocks
   // (below) would otherwise walk the whole tree for them every time. A label
@@ -9796,6 +9858,11 @@
     const shown = function (from, to) {
       return touched(from, to) || (held.length > 0 && touchedBy(held, from, to));
     };
+    // Every code the editor puts out of sight shown as a caret on it shows
+    // it (codeShownField): the runs of code that draws nothing, the pieces
+    // of it inside a line, the `:::` of a div. Nothing else: a drawing keeps
+    // its source behind it, and the marks of the prose their place.
+    const allCode = state.field(codeShownField, false) === true;
     // ---- The frame a line stands in ----
     //
     // A line inside a quote or a callout is drawn inside it: a bar for every
@@ -10155,7 +10222,8 @@
       // shows nothing (the owner, 2026-11-26, of the blank line under a page
       // break: "si el cursor cuando está en la línea 7 no se muestra el
       // código, tampoco debería mostrarse estando en la 9").
-      if (run.hidden.some(function (h) {
+      // And every run shows while the Show code row asks for all of them.
+      if (allCode || run.hidden.some(function (h) {
         return touched(h[0], h[1]);
       }) || (gapLine && touched(gapLine.from, gapLine.to))) {
         quietOpen.push([run.from, run.to]);
@@ -10215,7 +10283,7 @@
         // stand beside its row. A caret at it gives it back, as a mark is
         // given back, and the branches below draw it then.
         if (inlineDone.size && QUIET_INLINE.test(name) && inlineDone.has(n.from)) return false;
-        if (quietInline(node) && !touched(n.from, n.to)) {
+        if (!allCode && quietInline(node) && !touched(n.from, n.to)) {
           const line = doc.lineAt(n.from);
           let end = n.to;
           let last = node;
@@ -10340,7 +10408,12 @@
           const closeLine = marks.length > 1 ? doc.lineAt(marks[1].from) : null;
           const blockFrom = openLine.from;
           const blockTo = scoreEnd(doc, node, n.to);
-          const open = shown(blockFrom, blockTo);
+          // A raw block for a format the page is not (```{=latex}) is code
+          // that draws nothing, and stands open with the rest of it while
+          // the Show code row asks for all of it, fences and all, as a caret
+          // in it opens it: shut, it was a card of code, which is what a
+          // block the page prints looks like.
+          const open = shown(blockFrom, blockTo) || (allCode && drawsNothing(doc, node));
           const active = open && holdsMainHead(state, blockFrom, blockTo);
           if (open) delim(node, "CodeMark");
           // The options at the head of the block (blockOptionsOf): put away
@@ -10628,6 +10701,7 @@
           // of the div (found 2026-11-26).
           const hideCode =
             bare &&
+            !allCode &&
             !touched(doc.lineAt(n.from).from, doc.lineAt(n.to).to) &&
             !quietOpen.some(function (r) {
               return n.from >= r[0] && n.to <= r[1];
@@ -11707,6 +11781,7 @@
       tree: CM.syntaxTree(state),
       hidden: state.field(hiddenLinesField, false) || 0,
       header: state.field(headerField, false) || "",
+      code: state.field(codeShownField, false) === true,
       lines: state.doc.lines,
       cites: (state.field(citesField, false) || NO_CITES).version,
       equations: equationIndex(state).key,
@@ -11836,6 +11911,8 @@
       // The header kept out of the text, or whether its source is open: the
       // title block stands on no line of the text (TitleWidget).
       built.header !== (state.field(headerField, false) || "") ||
+      // Every code shown, or put away again (codeShownField).
+      built.code !== (state.field(codeShownField, false) === true) ||
       built.cites !== cites || built.equations !== equationIndex(state).key ||
       built.figures !== figureIndex(state).key ||
       built.tables !== tableIndex(state).key ||
@@ -11997,6 +12074,7 @@
         tr.docChanged ||
         tr.state.field(hiddenLinesField) !== tr.startState.field(hiddenLinesField) ||
         tr.state.field(headerField) !== tr.startState.field(headerField) ||
+        tr.state.field(codeShownField) !== tr.startState.field(codeShownField) ||
         tr.state.field(citesField).version !== tr.startState.field(citesField).version ||
         CM.syntaxTree(tr.state) !== CM.syntaxTree(tr.startState) ||
         // What the equations were drawn by against what they are now: a
@@ -24432,6 +24510,7 @@
         heldField,
         hiddenLinesField,
         headerField,
+        codeShownField,
         citesField,
         renderField,
         hyphenationField,
@@ -27476,6 +27555,28 @@
             pinHeader(!headerShown());
           },
         },
+        // Every code the editor puts out of sight, in sight (mdm.code,
+        // codeShownField), in every document: after the header's row, the
+        // other row that keeps code in view, ticked and greyed as that one
+        // is, greyed where the document holds none. Its name is the tip of
+        // every sign it takes away, and its glyph the sign of a stretch of
+        // several kinds, the dots, since it shows every kind at once (the
+        // owner's to choose: design/design-show-code.html).
+        {
+          name: "mdm-code",
+          icon: QUIET_ICON,
+          tip: "Show code",
+          on: function () {
+            return codeShown && !!view && holdsCode(view.state);
+          },
+          off: function () {
+            return !view || !holdsCode(view.state);
+          },
+          click: function () {
+            if (!view || !holdsCode(view.state)) return;
+            askSetting("code", codeShown ? "hidden" : "shown");
+          },
+        },
       ]),
       // Score: the music. The switch of the mode, and of the panel that
       // keeps the mode's keys in sight at the side while it is on; what
@@ -27708,6 +27809,7 @@
     applyOutlineWidth();
     applyOutline();
     syncRow("mdm-match-substring");
+    syncRow("mdm-code");
     updateScoreRows();
     watchOutlineRoom();
     watchTheme();
@@ -27780,6 +27882,21 @@
       textFont = next.textFont || "roman";
       textAlign = next.textAlign || "justify";
       hyphenation = next.hyphenation || "none";
+      // Every code in sight or out of it, drawn again whole (codeShownField).
+      // The reader's place held as a change of zoom holds it (zoomPlace):
+      // the lines that come or go over the top of the pane moved the page
+      // under the reader by their height (measured in the harness: the
+      // paragraph at the top was the 52nd, and the 36th once the code over
+      // it showed).
+      const nextCode = next.code === "shown";
+      if (nextCode !== codeShown) {
+        codeShown = nextCode;
+        if (view) {
+          const place = zoomPlace();
+          view.dispatch({ effects: setCodeShown.of(codeShown) });
+          holdZoomPlace(place);
+        }
+      }
       // Drawn in place, with its own guards against an answer that is
       // behind the reader's hand (takeZoom).
       takeZoom(next.zoom);
@@ -27801,6 +27918,7 @@
       applyOutlineWidth();
       applyOutline();
       syncRow("mdm-match-substring");
+      syncRow("mdm-code");
       applyFollowPlayhead();
       applyTextFont();
       applyTextAlign();

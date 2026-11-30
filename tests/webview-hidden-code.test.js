@@ -10,7 +10,9 @@
 // named for every kind, the places of the dots, and the heights the page
 // gives. The same day the sign came to name the command where it is one of
 // the four written most (design/design-hidden-code-icons.html, the first
-// drawing of each), and stays the dots for the rest.
+// drawing of each), and stays the dots for the rest. And on 2026-11-30 a
+// row of the Page menu that keeps all of it in sight (Show code, mdm.code),
+// the last two tests.
 //
 // Run with: node --test --test-concurrency=1 tests/webview-hidden-code.test.js
 
@@ -19,7 +21,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { open, skip, rows } = require("./webview/helpers.js");
+const { open, skip, rows, postSettings, setSettingPosts, pressBar, barState } = require("./webview/helpers.js");
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -930,6 +932,206 @@ test("a long document whose first parse stops inside a run of code loses nothing
     });
     assert.ok(hidden.parsed, "the first tree stops short of the end, which is the case this is about");
     assert.equal(hidden.tail, 0, "no prose under a cover");
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+// ---- Show code (mdm.code) ----
+//
+// The owner, 2026-11-30, over a picture of the rail with four signs down it:
+// "Hay que hacer un botón para que muestre todos los codes del documento y
+// desaparezcan todos estos íconos de la derecha". The Show code row of the
+// Page menu writes mdm.code for every document, as the YAML header row writes
+// mdm.frontMatter: shown, every code the editor puts out of sight is in
+// sight, drawn as a caret on it draws it, with no sign in the margin, and the
+// `:::` of a div that holds text with no bar beside it, whether anybody is in
+// the document or not and as text is typed. The rows of each are read
+// against the same code opened by a caret with the switch off, so that the
+// two cannot part.
+
+// Each row as a reader sees it: its text, its height, its classes, and the
+// face, size, ink and fade of what it holds. Not the class that says a card
+// holds the main caret, which no card the switch opens does.
+function looks(page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).map((l) => {
+      const spans = Array.from(l.querySelectorAll("span")).map((s) => {
+        const c = getComputedStyle(s);
+        return [s.className.replace(/\s*mdm-chrome--active\b/, ""), s.textContent, c.fontFamily, c.fontSize, c.color, c.opacity].join("|");
+      });
+      return [l.textContent, Math.round(l.getBoundingClientRect().height * 10) / 10, l.className].concat(spans).join(" / ");
+    })
+  );
+}
+
+const bars = (page) => page.evaluate(() => document.querySelectorAll("#app .mdm-div-mark").length);
+
+// A div that holds text has no sign: its `:::` go behind the bar beside its
+// lines (text-centering), and come back with the rest.
+const WITH_TEXT = { name: "a div that holds text", text: "Above.\n\n::: {.text-center}\nMiddle.\n:::\n\nBelow.\n", head: [3, 0], lines: [3, 5], div: true };
+
+test("Show code shows every kind of code the editor puts out of sight as a caret on it shows it, with no sign in the margin, and the ::: of a div that holds text with no bar; with nobody in the document and as text is typed; unticked, all of it goes back", { skip }, async () => {
+  for (const k of KINDS.concat([WITH_TEXT])) {
+    const h = await open({ text: k.text, scores: 0, height: 700, seed: { settings: { code: "shown" } } });
+    const p = h.page;
+    try {
+      await reading(p);
+      let s = await state(p);
+      assert.equal(s.inside, false, k.name + ": nobody in the document");
+      assert.equal(s.dots, 0, k.name + ": no sign while every code shows");
+      assert.equal(await bars(p), 0, k.name + ": no bar beside a div");
+      if (k.inline) assert.ok(s.texts.includes(k.inline), k.name + ": its code in sight");
+      else assert.ok(shown(s, k.lines), k.name + ": its lines in sight " + JSON.stringify(s.rows));
+      assert.equal(s.check, null, k.name + ": shown, " + s.check);
+      const on = await looks(p);
+
+      // Unticked: the host's word puts it all away again.
+      await postSettings(p, { code: "hidden" });
+      await pause(300);
+      s = await state(p);
+      assert.equal(s.dots, k.div ? 0 : 1, k.name + ": the sign back");
+      assert.equal(await bars(p), k.div ? 1 : 0, k.name + ": the bar back");
+      if (k.inline) assert.ok(!s.texts.includes(k.inline), k.name + ": its code out of sight");
+      else assert.ok(hidden(s, k.lines), k.name + ": its lines out of sight " + JSON.stringify(s.rows));
+      assert.equal(s.check, null, k.name + ": put away, " + s.check);
+
+      // A caret on it shows it as the switch did, row for row.
+      await p.evaluate((at) => {
+        const v = window.__mdm.view;
+        v.focus();
+        v.dispatch({ selection: { anchor: v.state.doc.line(at[0]).from + at[1] } });
+      }, k.head);
+      await pause(300);
+      assert.deepEqual(await looks(p), on, k.name + ": the switch shows it as a caret on it does");
+
+      // Ticked again, with text typed at the foot: a rebuild of a few blocks
+      // gives what the whole gives, and nothing goes out of sight.
+      await postSettings(p, { code: "shown" });
+      await pause(300);
+      await p.evaluate(() => {
+        const v = window.__mdm.view;
+        v.dispatch({ selection: { anchor: v.state.doc.length } });
+      });
+      await p.keyboard.type("More.");
+      await pause(300);
+      await reading(p);
+      s = await state(p);
+      assert.equal(s.dots, 0, k.name + ": typed, no sign");
+      assert.equal(await bars(p), 0, k.name + ": typed, no bar");
+      if (k.inline) assert.ok(s.texts.includes(k.inline), k.name + ": typed, its code in sight");
+      else assert.ok(shown(s, k.lines), k.name + ": typed, its lines in sight " + JSON.stringify(s.rows));
+      assert.equal(s.check, null, k.name + ": typed, " + s.check);
+      assert.deepEqual(h.errors, [], k.name);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+// The row: after YAML header, the other row that keeps code in view, and
+// greyed as that one is where there is nothing for it to show; its glyph
+// the dots, the sign of a stretch of several kinds, since it shows them
+// all, and its name the tip of every sign. The setting is the host's to
+// store (askSetting), and the rows come and go under the reader's eyes, so
+// the line at the top of the pane holds as a change of zoom holds it: it
+// was the 52nd paragraph and the 36th once the code over it showed.
+test("the Show code row stands in the Page menu after YAML header with the dots, greyed where the document holds no such code; pressed it asks the host for mdm.code, and is ticked while that is shown; the line at the top of the pane holds as the code comes and goes", { skip }, async () => {
+  let h = await open({ text: "Above.\n\nBelow.\n", scores: 0, height: 700 });
+  try {
+    const row = await barState(h.page, "mdm-code");
+    assert.equal(row.under, "menu-page");
+    assert.equal(row.name, "Show code");
+    assert.equal(row.off, true, "greyed with no code to show");
+    await pressBar(h.page, "mdm-code");
+    await pause(200);
+    assert.deepEqual(await setSettingPosts(h.page), [], "a greyed row asks nothing");
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+
+  // A document opens with the row live where it holds such code, before
+  // any menu is opened.
+  h = await open({ text: "Above.\n\n\\newpage\n\nBelow.\n", scores: 0, height: 700 });
+  try {
+    const p = h.page;
+    let row = await barState(p, "mdm-code");
+    assert.equal(row.off, false, "live in a document with code to show");
+    assert.equal(row.on, false);
+    const order = await p.evaluate(() => {
+      const word = document.querySelector('#app .mdm-toolbar button[data-type="menu-page"]');
+      return Array.from(word.parentNode.querySelectorAll("button.mdm-menu__item[data-type]")).map((b) => b.getAttribute("data-type"));
+    });
+    assert.equal(order[order.indexOf("mdm-front-matter") + 1], "mdm-code", "after YAML header: " + order.join(", "));
+    const dots = await p.evaluate(() => document.querySelector("#app .mdm-quiet__dots svg").outerHTML);
+    assert.equal(row.glyph, dots, "the sign's own dots");
+    await pressBar(p, "mdm-code");
+    await pause(200);
+    assert.deepEqual((await setSettingPosts(p)).map((m) => [m.key, m.value]), [["code", "shown"]]);
+    await postSettings(p, { code: "shown" });
+    await pause(300);
+    row = await barState(p, "mdm-code");
+    assert.equal(row.on, true, "ticked while shown");
+    await pressBar(p, "mdm-code");
+    await pause(200);
+    assert.deepEqual((await setSettingPosts(p)).map((m) => [m.key, m.value]), [["code", "shown"], ["code", "hidden"]]);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+
+  // Live as well where the only such code is the `:::` of a div that holds
+  // text, which has no sign, or a piece inside a line.
+  for (const text of ["::: {.text-center}\nMiddle.\n:::\n", "Above <!-- a note --> it.\n"]) {
+    h = await open({ text, scores: 0, height: 700 });
+    try {
+      assert.equal((await barState(h.page, "mdm-code")).off, false, "live: " + JSON.stringify(text));
+    } finally {
+      await h.close();
+    }
+  }
+
+  // And in a long document whose first parse stops short of its one
+  // comment, at the foot: the row reads the tree parsed so far, and what is
+  // not read yet may hold such code.
+  let long = "";
+  for (let i = 1; long.length < 300000; i++) long += "Paragraph number " + i + " with some words to make it a little longer than usual.\n\n";
+  h = await open({ text: long + "<!-- the one note -->\n", scores: 0, height: 700 });
+  try {
+    const short = await h.page.evaluate(() => window.__mdm.CM.syntaxTree(window.__mdm.view.state).length < window.__mdm.view.state.doc.length);
+    assert.ok(short, "the first tree stops short of the end, which is the case this is about");
+    assert.equal((await barState(h.page, "mdm-code")).off, false, "live while the foot is not read yet");
+  } finally {
+    await h.close();
+  }
+
+  // The reader's place, scrolled past a stretch of every kind.
+  const pieces = ["<!-- a note -->", "{{< pagebreak >}}", "::: {.text-center}\n:::", "[r]: https://example.org", "\\newpage"];
+  const text = Array.from({ length: 80 }, (_, i) => "Paragraph " + (i + 1) + " with a few words in it.\n\n" + pieces[i % pieces.length] + "\n").join("\n");
+  h = await open({ text, scores: 0, height: 700 });
+  try {
+    const p = h.page;
+    const top = () =>
+      p.evaluate(() => {
+        const box = window.__mdm.view.scrollDOM.getBoundingClientRect();
+        const l = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find(
+          (x) => x.getBoundingClientRect().top >= box.top && x.textContent.startsWith("Paragraph")
+        );
+        return [l.textContent, Math.round(l.getBoundingClientRect().top - box.top)];
+      });
+    await reading(p);
+    await p.evaluate(() => (window.__mdm.view.scrollDOM.scrollTop = 3000));
+    await pause(400);
+    const before = await top();
+    await postSettings(p, { code: "shown" });
+    await pause(500);
+    assert.deepEqual(await top(), before, "the line at the top as the code comes");
+    assert.equal(await p.evaluate(() => document.querySelectorAll("#app .mdm-quiet__dots").length), 0);
+    await postSettings(p, { code: "hidden" });
+    await pause(500);
+    assert.deepEqual(await top(), before, "and as it goes");
     assert.deepEqual(h.errors, []);
   } finally {
     await h.close();

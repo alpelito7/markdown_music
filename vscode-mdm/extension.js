@@ -107,6 +107,11 @@ const SETTINGS = {
   // Hidden first: a header is put away until it is asked for (headerOpen,
   // in the provider).
   frontMatter: ["hidden", "shown"],
+  // Hidden first: code that prints nothing on the page stays out of sight
+  // behind its sign in the margin, and a div's `:::` behind its bar, until
+  // the Show code row of the Page menu asks for all of it (the owner,
+  // 2026-11-30).
+  code: ["hidden", "shown"],
   outline: ["hidden", "shown"],
   // Shown first, the fallback as well as the default: the row of favorite
   // buttons stands under the words until the Favorites row of the Page menu

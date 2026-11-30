@@ -63,6 +63,7 @@ The row of favorites holds what is used on every page: the outline of the headin
   - **Justified text**: paragraphs justified, or ragged on the right. The lines break on the same words either way.
   - **Hyphenation**: words stay whole until a language is chosen here. It is written into the YAML header as `lang:`, in a new, hidden header if the file had none; the hyphen is only drawn, never saved.
   - **YAML header**: a header with a title, an author or an abstract is drawn as the page's title block, and a click on the block opens its YAML, as a table opens. This row shows the YAML in place of the block, in every document, until it is unticked.
+  - **Show code**: code the page does not print, such as a comment, a page break or the `:::` of a div, waits out of sight behind a sign in the right margin, or a bar beside the div, and a click shows it. This row keeps all of it in view, in every document, until it is unticked.
 - **Score**: the music.
   - **Score navigation** (above), and **Side panel**, on unless you turn it off, which keeps the mode in sight down the right edge while it is on, with both switches at its head, on one of two faces: **Buttons**, the note lengths and what the keys do as buttons, or **Keys**, the keys of the mode, to read beside the score as you write.
   - **Notes**, **Bars**, **Move and select**: what the keys of Score navigation do, each beside its key.

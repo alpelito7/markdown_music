@@ -8223,9 +8223,9 @@ test("the names of a menu stand in one column and its keys at one edge, the glyp
     // key), and the two ways out of a line.
     ["menu-paragraph", 17, 11, 9],
     ["menu-insert", 7, 0, 7],
-    // Page: the outline, the row of favorites (no glyph yet), the zoom, and
-    // the five of the look.
-    ["menu-page", 8, 0, 7],
+    // Page: the outline, the row of favorites (no glyph yet), the zoom, the
+    // five of the look, and Show code.
+    ["menu-page", 9, 0, 8],
     // Score: its ten rows, the one that names a key (the play), and the
     // seven that wear a glyph (the mode, the side panel, the play, the
     // playhead and the three of the look).

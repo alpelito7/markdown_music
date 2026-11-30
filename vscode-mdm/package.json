@@ -96,6 +96,16 @@
           "default": "hidden",
           "description": "What the editor shows of a document's YAML header: its YAML, or what the header prints at the head of the page. The YAML header row of the Page menu switches between the two, and the choice is remembered for every document. It changes nothing of an export, which always opens with the title block the header asks for. A header the hyphenation menu writes into a file that had none comes up put away whatever this says, so that choosing a language never puts YAML on screen."
         },
+        "mdm.code": {
+          "type": "string",
+          "enum": ["hidden", "shown"],
+          "enumDescriptions": [
+            "Code the page does not print (a comment, a page break, a link's definition, raw TeX, an empty div) is put away with a sign in the right margin, and the ::: lines of a div with a bar beside its text. A click on the sign or a caret on the code shows it until the caret leaves.",
+            "All of that code stays in view in every document, as the code it is, with no sign in the margin and no bar beside a div."
+          ],
+          "default": "hidden",
+          "description": "Whether the editor keeps in view the code the page does not print. The Show code row of the Page menu switches between the two, and the choice is remembered for every document. It changes nothing of an export."
+        },
         "mdm.outline": {
           "type": "string",
           "enum": ["hidden", "shown"],
