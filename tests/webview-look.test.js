@@ -7703,7 +7703,10 @@ test("a score and a card inside a list or a quote are read whole: engraved, and 
   await h.close();
 });
 
-test("a setext heading of two lines draws its air above the first line and its rule under the last", { skip }, async () => {
+// The air under it is the last line's, and no line draws a rule: the one
+// under `#` and `##` came off the editor and the page on 2026-12-05 (the
+// owner), and html.test.js reads the six levels on both surfaces.
+test("a setext heading of two lines draws its air above the first line and under the last, and no rule under either", { skip }, async () => {
   const h = await open({ text: "First line\nsecond line\n===\n\nAfter.\n", scores: 0 });
   const got = await h.page.evaluate(() => {
     const lines = Array.from(document.querySelectorAll("#app .cm-line.mdm-h"));
@@ -7717,7 +7720,8 @@ test("a setext heading of two lines draws its air above the first line and its r
   assert.equal(got[0].bb, "0px", "no rule under the first line");
   assert.equal(got[0].pb, "0px", "no air under the first line");
   assert.equal(got[1].pt, "0px", "no air above the second line");
-  assert.equal(got[1].bb, "1px", "the rule under the last line");
+  assert.notEqual(got[1].pb, "0px", "air under the last line");
+  assert.equal(got[1].bb, "0px", "no rule under the last line");
   assert.deepEqual(h.errors, []);
   await h.close();
 });

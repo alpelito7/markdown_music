@@ -194,7 +194,7 @@ body .quarto-title-block .quarto-title-meta-heading {
 /* A title written as a block of YAML (`title: >`), which is how a long one
    is broken over lines in the source, reaches the page as a paragraph inside
    the heading, and the paragraph's own margin stood between the words and
-   the rule under them: 32 px of air that a title written on one line does
+   the foot of the heading: 32 px of air that a title written on one line does
    not have (measured, 81 px of heading against 49). The editor draws the two
    alike. */
 body .quarto-title-block .title > p {
@@ -203,10 +203,10 @@ body .quarto-title-block .title > p {
 
 /* ---------- Headings, quotes, rules, links ---------- */
 
-/* The sizes and the weight of the editor, and the hairline under the first
-   two levels. The margins here are the title's, and those of any heading
-   Quarto draws outside the text column; the headings of the document take
-   the editor's air from the rules after the ladder. */
+/* The sizes and the weight of the editor. The margins here are the title's,
+   and those of any heading Quarto draws outside the text column; the
+   headings of the document take the editor's air from the rules after the
+   ladder. */
 body h1,
 body h2,
 body h3,
@@ -231,12 +231,22 @@ body h1,
 body .title {
   font-size: 2em;
   padding-bottom: 0.2em;
-  border-bottom: 1px solid color-mix(in srgb, var(--mdm-ink) 14%, transparent);
 }
 body h2 {
   font-size: 1.5em;
   padding-bottom: 0.15em;
-  border-bottom: 1px solid color-mix(in srgb, var(--mdm-ink) 14%, transparent);
+}
+/* No rule under a heading, as in the editor (style.css, Headings): the owner
+   had the hairline under `#` and `##` taken off both on 2026-12-05, and the
+   one under the title of the header with them, until a document has a way
+   to ask for it; the padding that stood over it is kept, so nothing under a
+   heading moves. Written out and not just left off, because Quarto's theme
+   draws one of its own under an h2 (`h2{border-bottom:1px solid …}` in its
+   Bootstrap, read off a 1.11.9 page). */
+body h1,
+body h2,
+body .title {
+  border-bottom: none;
 }
 body h3 {
   font-size: 1.25em;

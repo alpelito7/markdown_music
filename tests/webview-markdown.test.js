@@ -2287,6 +2287,34 @@ test("the host is asked about the citations in their order and in their notes, a
   }
 });
 
+// The list's title is a heading on the page: `reference-section-title` is
+// Pandoc's `# References {.unnumbered}`, an h1 on Quarto 1.11.9. So it draws
+// no rule under it in the editor, as no heading does since the owner had the
+// hairline taken off on 2026-12-05 (html.test.js reads the page's headings).
+test("the title over the list of works cited draws no rule under it, as no heading does", { skip }, async () => {
+  const h = await open({ text: CITED, scores: 0, height: 1200 });
+  try {
+    const asked = await citesAsked(h.page);
+    const html = CITED_HTML.replace(
+      '<div id="refs"',
+      '<h1 class="unnumbered" id="bibliography">References</h1>\n<div id="refs"'
+    );
+    assert.notEqual(html, CITED_HTML, "the answer carries no title over the list");
+    await answerCites(h.page, { seq: asked.seq, state: "ok", html, missing: ["nokey2020"] });
+    await reading(h.page);
+    const got = await h.page.evaluate(() => {
+      const title = document.querySelector("#app .mdm-refs-title");
+      if (!title) return null;
+      const cs = getComputedStyle(title);
+      return { text: title.textContent, rule: cs.borderBottomWidth + " " + cs.borderBottomStyle };
+    });
+    assert.deepEqual(got, { text: "References", rule: "0px none" });
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
 test("a citation under the caret is its source, one being typed is drawn as written until its own answer, and an answer about another text is not taken", { skip }, async () => {
   const h = await open({ text: CITED, scores: 0, height: 1200 });
   try {

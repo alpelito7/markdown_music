@@ -3891,7 +3891,7 @@ test("the editor draws the title block the page opens with, part by part, in eit
 const TITLE_BLOCK_DOC = [
   "---",
   // Written as a block, which reaches the page as a paragraph inside the
-  // heading: its margin used to put 32px between the title and its rule
+  // heading: its margin used to put 32px between the title and the foot of its heading
   // (mdm-look.css takes it off), and the height of the title below is what
   // says so.
   "title: >",
@@ -4148,6 +4148,71 @@ test("every heading is drawn on the page at the size the editor draws it, in eit
       "the " + face + " page heads its six levels at other sizes than the editor"
     );
   }
+});
+
+// No heading draws a rule under it, on the page or in the editor: the owner
+// had the hairline under `#` and `##` taken off both on 2026-12-05, and the
+// one under the title of the header with them, until a document has a way to
+// ask for it. The page has to say so, since Quarto's own theme draws a rule
+// under an h2 that MDM's used to cover. The editor's title is read in
+// webview-title.test.js, and the list of works cited, whose title is an h1
+// on the page, in webview-markdown.test.js.
+test("no heading draws a rule under it, on the page as in the editor, the title of the header included", { skip }, async () => {
+  const { open: openEditor } = require("./webview/helpers.js");
+  const name = "heading-rules";
+  fs.writeFileSync(path.join(DIR, name + ".mdm"), "---\ntitle: A title\nfilters:\n  - mdm\n---\n\n" + HEADINGS);
+  const r = spawnSync(MDM, ["render", name + ".mdm", "--to", "html"], { cwd: DIR, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+
+  const browser = await puppeteer.launch({
+    executablePath: CHROME,
+    args: ["--no-sandbox", "--allow-file-access-from-files"],
+    defaultViewport: { width: SIDE_BY_SIDE_WIDTH, height: 1200 },
+  });
+  OPEN_BROWSERS.add(browser);
+  let exported;
+  try {
+    const page = await browser.newPage();
+    await page.goto("file://" + path.join(DIR, name + ".html"), { waitUntil: "networkidle0" });
+    exported = await page.evaluate(() => {
+      const rule = (el) => {
+        const cs = getComputedStyle(el);
+        return cs.borderBottomWidth + " " + cs.borderBottomStyle;
+      };
+      return {
+        headings: [1, 2, 3, 4, 5, 6].map((n) => {
+          const el = Array.from(document.querySelectorAll("main.content h" + n + ":not(.title)")).find((e) =>
+            e.textContent.trim().startsWith("Level " + n)
+          );
+          return el ? rule(el) : null;
+        }),
+        title: rule(document.querySelector(".title")),
+      };
+    });
+  } finally {
+    await browser.close();
+    OPEN_BROWSERS.delete(browser);
+  }
+
+  const h = await openEditor({ text: HEADINGS, scores: 0 });
+  let editor;
+  try {
+    editor = await h.page.evaluate(() =>
+      [1, 2, 3, 4, 5, 6].map((n) => {
+        const el = document.querySelector("#app .cm-line.mdm-h" + n);
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        return cs.borderBottomWidth + " " + cs.borderBottomStyle;
+      })
+    );
+  } finally {
+    await h.close();
+  }
+
+  const none = Array(6).fill("0px none");
+  assert.deepEqual(exported.headings, none, "the page draws a rule under a heading (h1 to h6)");
+  assert.deepEqual(editor, none, "the editor draws a rule under a heading (h1 to h6)");
+  assert.equal(exported.title, "0px none", "the page draws a rule under the title of the header");
 });
 
 // The music's characters on the page, against the editor: drawn from the
