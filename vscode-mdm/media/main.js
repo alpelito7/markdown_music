@@ -7592,6 +7592,7 @@
           kind: "mark",
           tag: "span",
           ink: attr ? attributeInk(text(attr.from, attr.to)) : null,
+          size: attr ? styleSize(text(attr.from, attr.to)) : null,
           parts: cellParts(child, text, skip, marks, refs),
         });
         continue;
@@ -7649,6 +7650,7 @@
           href: target && target.url ? target.url : url ? unbracket(text(url.from, url.to)) : partsText(inner),
           title: target ? target.title : "",
           ink: inkAfter(child, text),
+          size: sizeAfter(child, text),
           parts: inner,
         });
       } else if (name === "HTMLTag" && /^<br\s*\/?>$/i.test(text(child.from, child.to))) {
@@ -7721,6 +7723,7 @@
           kind: "mark",
           tag: CELL_TAGS[name],
           ink: name === "InlineCode" ? inkAfter(child, text, true) : null,
+          size: name === "InlineCode" ? sizeAfter(child, text) : null,
           parts: cellParts(child, text, skip, marks, refs),
         });
       } else {
@@ -7926,6 +7929,7 @@
         }
         if (p.title) link.setAttribute("data-mdm-title", p.title);
         if (p.ink) link.style.setProperty("--mdm-link-ink", carriedInk(p.ink));
+        if (p.size) link.style.fontSize = p.size;
         paintParts(link, p.parts, follow);
         el.appendChild(link);
         return;
@@ -7936,6 +7940,7 @@
       if (p.title) mark.title = p.title;
       if (p.ink && p.tag === "code") mark.style.setProperty("--mdm-code-ink", carriedInk(p.ink));
       else if (p.ink) mark.style.color = p.ink;
+      if (p.size) mark.style.fontSize = p.size;
       paintParts(mark, p.parts, follow);
       el.appendChild(mark);
     });
@@ -8930,9 +8935,9 @@
   // text had, and of those the last marked `!important` if one is, which
   // the page keeps over any written after it (`color: red !important;
   // color: blue` is red, measured on Quarto 1.11.9). Only the colour is
-  // read here, and a div's left margin by styleMargin below: the rest of a
-  // style (a weight, a size) is drawn on the page alone (tests/README.md,
-  // Pending INKP1). A value is taken only if it is a
+  // read here, a div's left margin by styleMargin and the size of words by
+  // styleSize below: the rest of a style (a weight, a family) is drawn on
+  // the page alone (tests/README.md, Pending INKP1). A value is taken only if it is a
   // colour to CSS, so nothing else can ride into the style it is written
   // into.
   function styleInk(s) {
@@ -9065,6 +9070,70 @@
   // Whether this engine has round(), for an indent set in whole pixels
   // (buildFrame); VS Code 1.85's has not.
   const ROUND_PX = typeof CSS !== "undefined" && CSS.supports("width", "round(1.5px, 1px)");
+
+  // ---------- The size a style writes ----------
+  //
+  // `[words]{style="font-size: 0.85em"}` sets the words smaller on the
+  // page, and the editor sets them at the same size (the owner chose this
+  // form on 2026-12-05, putting off a class such as `.small` and a button to
+  // write either). It is read where the page prints words in an element of
+  // their own: a bracketed span, a link's words and a code span
+  // (`[words](address){style=...}`, `` `x`{style=...} ``), in the prose and
+  // in what the editor draws from the same source, a table's cells, a
+  // caption, the title, the outline.
+  //
+  // The size is read as the page reads it, measured on Quarto 1.11.9 at the
+  // editor's 100: an em and a percentage are of the size around the words,
+  // here as there (0.85em is 11.02 px in the prose's 12.96 and 16.52 in a
+  // level-two heading's 19.44), and so are `smaller` and `larger`, which
+  // Chrome steps by 1.2 on both surfaces; a rem is the page's root (17px at
+  // the page's factor, as for styleMargin), a pixel and the units made of
+  // it are the page's own, and a keyword from `xx-small` to `xxx-large`
+  // (and `initial`, which is `medium`) is the pixels Chrome gives it at its
+  // default of 16, all of them growing with the zoom as the page does. On a
+  // code span the size takes the place of the code's own 0.88em, on the
+  // page as here, since the style is on the element that carries it.
+  //
+  // Of the declarations the page keeps the last valid one, and of those the
+  // last marked `!important` if one is; `inherit`, `unset` and `revert` are
+  // the size around, which is what the words have without a style. Not
+  // drawn, and set apart on the page alone (tests/README.md, Pending SZP1):
+  // a size of 0, which would take the words out of the caret's reach; a
+  // length the editor has no measure of (`ex`, `ch`, `vw`, `calc()`); the
+  // shorthand `font`; and a size a class of the document's own CSS gives.
+  // Nor the size on a div or a heading, which on the page sets everything
+  // in them, the leading with it (SZP2).
+  const FONT_KEYWORD_PX = { "xx-small": 9, "x-small": 10, small: 13, medium: 16, large: 18, "x-large": 24, "xx-large": 32, "xxx-large": 48 };
+  function styleSize(s) {
+    const style = attributeValue(s, "style");
+    if (!style) return null;
+    let size = null;
+    let important = false;
+    style.split(";").forEach(function (declaration) {
+      const m = /^\s*font-size\s*:\s*(.*?)\s*(!\s*important\s*)?$/i.exec(declaration);
+      if (!m || !m[1] || !CSS.supports("font-size", m[1])) return;
+      if (important && !m[2]) return;
+      important = !!m[2];
+      size = m[1].toLowerCase();
+    });
+    if (!size) return null;
+    if (size === "smaller" || size === "larger") return size;
+    if (size === "initial") size = "medium";
+    const keyword = Object.prototype.hasOwnProperty.call(FONT_KEYWORD_PX, size) ? FONT_KEYWORD_PX[size] : 0;
+    if (keyword) return "calc(" + keyword + "px * var(--mdm-zoom) / " + PAGE_AT + ")";
+    const m = /^\+?((?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|pt|pc|in|cm|mm|q|em|rem|%)$/.exec(size);
+    if (!m || !(parseFloat(m[1]) > 0)) return null;
+    const n = parseFloat(m[1]);
+    if (m[2] === "em" || m[2] === "%") return n + m[2];
+    if (m[2] === "rem") return "calc(" + n + " * 17px * var(--mdm-zoom))";
+    return "calc(" + +(n * PAGE_PX[m[2]]).toFixed(4) + "px * var(--mdm-zoom) / " + PAGE_AT + ")";
+  }
+  // The size of the attribute block straight after a link or a code span,
+  // which the parser leaves beside the node (inkAfter).
+  function sizeAfter(node, text) {
+    const attr = node.nextSibling;
+    return attr && attr.name === "Attribute" && attr.from === node.to ? styleSize(text(attr.from, attr.to)) : null;
+  }
 
   // ---------- The colour a class is given ----------
   //
@@ -11336,6 +11405,13 @@
           // and not in the link's blue, on the page as here (.mdm-link).
           const ink = inkAfter(node, text);
           if (ink) attributes.style = "--mdm-link-ink: " + carriedInk(ink);
+          // And at the size it writes (styleSize), on the words alone: the
+          // address and the attribute keep their own while the caret is in
+          // the link.
+          const size = sizeAfter(node, text);
+          if (size && ends.length > 1 && ends[0].to < ends[1].from) {
+            decos.push(Decoration.mark({ class: "mdm-sized", attributes: { style: "font-size: " + size } }).range(ends[0].to, ends[1].from));
+          }
           decos.push(
             Decoration.mark({
               // Open, it is text being written, and the pointer gives way to
@@ -11555,6 +11631,14 @@
           const ink = attr ? attributeInk(attributes.title) : null;
           if (ink && ink !== INHERIT_INK) attributes.style = "color: " + ink;
           decos.push(Decoration.mark({ class: cls, attributes: attributes }).range(n.from, n.to));
+          // The size its style writes (styleSize), on the words alone, so
+          // that the brackets and the attribute keep their own size while
+          // the caret is in the span (.mdm-attr).
+          const size = attr ? styleSize(attributes.title) : null;
+          const ends = size ? node.getChildren("LinkMark") : [];
+          if (ends.length > 1 && ends[0].to < ends[1].from) {
+            decos.push(Decoration.mark({ class: "mdm-sized", attributes: { style: "font-size: " + size } }).range(ends[0].to, ends[1].from));
+          }
           if (!touched(n.from, n.to)) {
             node.getChildren("LinkMark").forEach(function (m) {
               hide(m.from, m.to);
@@ -11727,10 +11811,14 @@
             // `` `x`{style="color: red"} ``, in that colour (.mdm-inline-code);
             // of a class, only a colour marked `!important` (classInks).
             const ink = inkAfter(node, text, true);
+            // And at the size it writes (styleSize), which takes the place
+            // of the chip's own 0.88em, as on the page.
+            const size = sizeAfter(node, text);
+            const style = (ink ? "--mdm-code-ink: " + carriedInk(ink) + "; " : "") + (size ? "font-size: " + size : "");
             decos.push(
               Decoration.mark({
                 class: "mdm-inline-code",
-                attributes: ink ? { style: "--mdm-code-ink: " + carriedInk(ink) } : undefined,
+                attributes: style ? { style: style } : undefined,
               }).range(n.from, n.to)
             );
             if (touched(n.from, n.to)) {

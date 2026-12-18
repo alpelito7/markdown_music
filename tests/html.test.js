@@ -6467,6 +6467,139 @@ async function readPlaces(url, needles, blocks) {
   }
 }
 
+// ---------- The size a style writes ----------
+//
+// `[words]{style="font-size: 0.85em"}` sets the words smaller on the page,
+// and the editor sets them at the same size (styleSize in main.js, the form
+// the owner chose on 2026-12-05). Each unit and keyword as the page reads
+// it and the cascade of a style's declarations, spans in spans, a
+// superscript in a span, a link and a code span, and what the editor draws
+// from the same source: a heading, a table's cells, its caption and the
+// title. Each needle is one word, so that a width compares the face at its
+// size and not the justified space beside it.
+const SIZED =
+  "---\ntitle: \"A title with [TITLEW words]{style=\\\"font-size: 0.85em\\\"} in it\"\nformat:\n  html:\n    embed-resources: true\nfilters:\n  - mdm\n---\n\n" +
+  "Plain words EMREF and [EMW words]{style=\"font-size: 0.85em\"} and [PCTW words]{style=\"font-size: 85%\"} and [REMW words]{style=\"font-size: 0.8rem\"} and [PXW words]{style=\"font-size: 11px\"} and [PTW words]{style=\"font-size: 9pt\"} and [SMW words]{style=\"font-size: smaller\"} and [LGW words]{style=\"font-size: larger\"} and [KWW words]{style=\"font-size: small\"} and [BIGW words]{style=\"font-size: 1.5em\"} and a long tail of words after them all so that the paragraph runs over several rows of the column ENDW.\n\n" +
+  "A [LINKW words](https://example.org){style=\"font-size: 0.85em\"} and `CODEW words`{style=\"font-size: 0.85em\"} and `PLAINC here` and [OUTERW [INNERW words]{style=\"font-size: 0.5em\"} outer]{style=\"font-size: 0.8em\"} and [SUPW x^SUPX^]{style=\"font-size: 11px\"} and [^SUPY^ y]{style=\"font-size: 11px\"} LASTW.\n\n" +
+  "[XXSW]{style=\"font-size: xx-small\"} [XSMW]{style=\"font-size: x-small\"} [MEDW]{style=\"font-size: medium\"} [LARW]{style=\"font-size: large\"} [XLW]{style=\"font-size: x-large\"} [XXLW]{style=\"font-size: xx-large\"} [XXXLW]{style=\"font-size: xxx-large\"} [INITW]{style=\"font-size: initial\"} [MMW]{style=\"font-size: 4mm\"} [CMW]{style=\"font-size: 0.4cm\"} [INW]{style=\"font-size: 0.15in\"} [PCW]{style=\"font-size: 1pc\"} [QW]{style=\"font-size: 16Q\"} [IMPW]{style=\"font-size: 0.85em !important; font-size: 2em\"} [LASTV]{style=\"font-size: 2em; font-size: 0.85em\"} [BADW]{style=\"font-size: 0.85em; font-size: bogus\"} [NEGW]{style=\"font-size: 2em; font-size: -1em\"} [INHW]{style=\"font-size: inherit\"} [UPW]{style=\"FONT-SIZE: .85EM\"} [INKW]{style=\"color: teal; font-size: 0.85em\"}\n\n" +
+  "## Heading [HSPANW words]{style=\"font-size: 0.85em\"}\n\n" +
+  "| head | two |\n|---|---|\n| [CELLW words]{style=\"font-size: 0.85em\"} | `CCODEW`{style=\"font-size: 0.85em\"} [CLINKW](https://example.org){style=\"font-size: 9pt\"} |\n\n" +
+  ": A caption with [CAPW words]{style=\"font-size: 0.85em\"} {#tbl-sized}\n";
+
+// For each needle: the size of the element that holds it, the width of the
+// word, and where it stands from the column's left edge and from the bottom
+// of the first needle of its group.
+const SIZE_PLACES = function (arg) {
+  const col = document.querySelector(arg.col).getBoundingClientRect();
+  const walk = document.createTreeWalker(document.querySelector(arg.col), NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  let n;
+  while ((n = walk.nextNode())) nodes.push(n);
+  const out = {};
+  arg.needles.forEach((needle) => {
+    // As a whole word: XSW is not the XSW in XXSW.
+    const word = new RegExp("(?:^|[^A-Za-z])" + needle + "(?![A-Za-z])");
+    const node = nodes.find((t) => word.test(t.data));
+    if (!node) return;
+    const m = word.exec(node.data);
+    const from = m.index + m[0].length - needle.length;
+    const rg = document.createRange();
+    rg.setStart(node, from);
+    rg.setEnd(node, from + needle.length);
+    const box = rg.getBoundingClientRect();
+    out[needle] = { size: parseFloat(getComputedStyle(node.parentElement).fontSize), width: box.width, x: box.left - col.left, bottom: box.bottom };
+  });
+  return out;
+};
+
+test("a span's style that sets its size sets the words at the size in the editor that the page sets them at, in every unit and keyword, nested, in a heading, a cell, a caption and the title", { skip }, async () => {
+  fs.writeFileSync(path.join(DIR, "sized.mdm"), SIZED);
+  const look = ["-M", "mdm-text-font:roman", "-M", "mdm-text-align:justify", "-M", "mdm-hyphenation:none", "-M", "mdm-look:light"];
+  const r = spawnSync(MDM, ["render", "sized.mdm", "--to", "html"].concat(look), { cwd: DIR, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  // The size each is set at on the page at the side-by-side width, read
+  // off Quarto 1.11.9 with Chrome's default of 16 for a keyword (a prose of
+  // 12.96, a root of 13.77, a level-two heading of 19.44, a caption of
+  // 12.39, a title of 25.92): the test is of the editor, and these say the
+  // page still does it.
+  const sized = {
+    EMREF: 12.96, EMW: 11.016, PCTW: 11.016, REMW: 11.016, PXW: 11, PTW: 12, SMW: 10.8, LGW: 15.552, KWW: 13, BIGW: 19.44,
+    LINKW: 11.016, CODEW: 11.016, PLAINC: 11.4048, OUTERW: 10.368, INNERW: 5.184, SUPW: 11, SUPX: 8.25, SUPY: 8.25,
+    XXSW: 9, XSMW: 10, MEDW: 16, LARW: 18, XLW: 24, XXLW: 32, XXXLW: 48, INITW: 16,
+    MMW: 15.1181, CMW: 15.1181, INW: 14.4, PCW: 16, QW: 15.1181,
+    IMPW: 11.016, LASTV: 11.016, BADW: 11.016, NEGW: 25.92, INHW: 12.96, UPW: 11.016, INKW: 11.016,
+    HSPANW: 16.524, CELLW: 11.016, CCODEW: 11.016, CLINKW: 12, CAPW: 10.5313, TITLEW: 22.032,
+  };
+  const needles = Object.keys(sized);
+  // Code is set in the editor's code face, which is not the page's in every
+  // browser (the harness's `monospace`), so of a code span only the size is
+  // held to the page; and of the second paragraph, which holds two, not the
+  // places of its words.
+  const code = ["CODEW", "PLAINC", "CCODEW"];
+  const first = ["Plain", "EMREF", "EMW", "PCTW", "REMW", "PXW", "PTW", "SMW", "LGW", "KWW", "BIGW", "ENDW"];
+  const read = (p) =>
+    p.evaluate((fn, arg) => eval("(" + fn + ")")(arg), SIZE_PLACES.toString(), { col: arg.col, needles: needles.concat(first) });
+  const arg = {};
+  const { frontMatter } = require("../vscode-mdm/transforms.js");
+  const { open: openEditor, setSelection } = require("./webview/helpers.js");
+  const h = await openEditor({
+    text: SIZED,
+    scores: 0,
+    withFrontMatter: false,
+    frontMatter: frontMatter(SIZED),
+    seed: { settings: { textFont: "roman", textAlign: "justify", hyphenation: "none", theme: "light" } },
+  });
+  let editor;
+  try {
+    await h.page.setViewport({ width: SIDE_BY_SIDE_WIDTH, height: 2400 });
+    await setSelection(h.page, await h.page.evaluate(() => window.__mdm.view.state.doc.length));
+    await h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await new Promise((r) => setTimeout(r, 500));
+    arg.col = "#app .cm-content";
+    editor = await read(h.page);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+  const browser = await puppeteer.launch({
+    executablePath: CHROME,
+    args: ["--no-sandbox", "--allow-file-access-from-files"],
+    defaultViewport: { width: SIDE_BY_SIDE_WIDTH, height: 2400 },
+  });
+  OPEN_BROWSERS.add(browser);
+  let page;
+  try {
+    const p = await browser.newPage();
+    await p.goto("file://" + path.join(DIR, "sized.html"), { waitUntil: "networkidle0" });
+    await p.evaluate(() => document.fonts.ready);
+    arg.col = "main.content";
+    page = await read(p);
+  } finally {
+    await browser.close();
+    OPEN_BROWSERS.delete(browser);
+  }
+  for (const needle of needles) {
+    assert.ok(page[needle], "not found on the page: " + needle);
+    assert.ok(editor[needle], "not found in the editor: " + needle);
+    assert.ok(Math.abs(page[needle].size - sized[needle]) < 0.01, needle + ": the page sets it at " + page[needle].size + ", not " + sized[needle]);
+    assert.ok(Math.abs(editor[needle].size - page[needle].size) < 0.01, needle + ": editor " + editor[needle].size + " page " + page[needle].size);
+    if (code.indexOf(needle) < 0) {
+      assert.ok(Math.abs(editor[needle].width - page[needle].width) < 0.1, needle + " is " + editor[needle].width + " wide in the editor and " + page[needle].width + " on the page");
+    }
+  }
+  // The first paragraph, which mixes every unit, breaks its rows on the
+  // same words, justifies them alike and gives a row that holds larger
+  // words the same height: each word stands where it stands on the page.
+  for (const needle of first) {
+    const e = editor[needle];
+    const p = page[needle];
+    const dy = (o, at) => o.bottom - at[first[0]].bottom;
+    assert.ok(Math.abs(e.x - p.x) < 0.5, needle + " stands " + e.x + " in from the left in the editor and " + p.x + " on the page");
+    assert.ok(Math.abs(dy(e, editor) - dy(p, page)) < 0.5, needle + " stands " + dy(e, editor) + " under the first word in the editor and " + dy(p, page) + " on the page");
+  }
+  assert.ok(page.ENDW.bottom - page.Plain.bottom > 60, "the paragraph did not run over three rows: " + JSON.stringify(page.ENDW));
+});
+
 // ---------- Coloured text ----------
 //
 // Pandoc's `style` attribute writes a colour on a div, a heading, a span, a

@@ -5481,3 +5481,87 @@ test("a div's margin-left sets its lines in as it is typed, a quote's bar and an
     await h.close();
   }
 });
+
+// ---------- The size a style writes ----------
+//
+// `[words]{style="font-size: 0.85em"}` sets the words at that size (styleSize
+// in main.js; html.test.js holds the two surfaces to each other). Here the
+// editor alone: with the caret in the span and on its attribute, as a size is
+// typed over, at another zoom, and what it leaves to the page (Pending SZP1).
+const SIZE_TYPED =
+  "Words [SIZEW words]{style=\"font-size: 0.85em\"} after.\n\n" +
+  "A `CODEW`{style=\"font-size: 0.85em\"} chip and `PLAINC` and [PXW]{style=\"font-size: 11px\"} pixels.\n\n" +
+  "[CALCW]{style=\"font-size: calc(0.85em)\"} [EXW]{style=\"font-size: 2ex\"} [ZEROW]{style=\"font-size: 0\"} [FONTW]{style=\"font: 0.85em serif\"} [CLASSW]{.small}\n";
+
+function sizesNow(page) {
+  return page.evaluate(() => {
+    const walk = document.createTreeWalker(document.querySelector("#app .cm-content"), NodeFilter.SHOW_TEXT);
+    const out = {};
+    let n;
+    while ((n = walk.nextNode())) {
+      const size = parseFloat(getComputedStyle(n.parentElement).fontSize);
+      const word = /[A-Z]{2,}W|PLAINC|^\{style|^\[$|^\]$/.exec(n.data);
+      if (word && !(word[0] in out)) out[word[0]] = size;
+    }
+    return out;
+  });
+}
+
+test("a span's style that sets its size sets its words at it, and its brackets and attribute at their own, as typed, at the zoom, and leaves to the page what it cannot read", { skip }, async () => {
+  const h = await open({ text: SIZE_TYPED, scores: 0, withFrontMatter: false, frontMatter: "", seed: { settings: { textFont: "roman" } } });
+  try {
+    const at = (needle) => h.page.evaluate((needle) => window.__mdm.view.state.doc.toString().indexOf(needle), needle);
+    await reading(h.page);
+    let now = await sizesNow(h.page);
+    // The prose is 16 x 0.81 = 12.96 at the zoom's 100; 0.85em of it 11.016,
+    // and a code span's size takes the place of its own 0.88em (11.4048).
+    assert.equal(now.SIZEW, 11.016, JSON.stringify(now));
+    assert.equal(now.CODEW, 11.016, JSON.stringify(now));
+    assert.equal(now.PLAINC, 11.4048, JSON.stringify(now));
+    assert.equal(now.PXW, 11, JSON.stringify(now));
+    // Left to the page (Pending SZP1), and a class such as `.small` waits on
+    // the owner: all at the prose's size.
+    for (const word of ["CALCW", "EXW", "ZEROW", "FONTW", "CLASSW"]) assert.equal(now[word], 12.96, word + " " + JSON.stringify(now));
+    // With the caret in the span its brackets come back at the prose's size
+    // and its words keep theirs; with the caret on its attribute, the
+    // attribute is a code at 0.88em of the line, and not of the words.
+    await setSelection(h.page, (await at("SIZEW")) + 2);
+    await new Promise((r) => setTimeout(r, 300));
+    now = await sizesNow(h.page);
+    assert.equal(now["["], 12.96, JSON.stringify(now));
+    assert.equal(now["]"], 12.96, JSON.stringify(now));
+    assert.equal(now.SIZEW, 11.016, JSON.stringify(now));
+    await setSelection(h.page, (await at("{style")) + 3);
+    await new Promise((r) => setTimeout(r, 300));
+    now = await sizesNow(h.page);
+    assert.equal(now["{style"], 11.4048, JSON.stringify(now));
+    assert.equal(now.SIZEW, 11.016, JSON.stringify(now));
+    // Typed over: larger, the important one of two, the last valid one.
+    const steps = [
+      ["font-size: 0.85em\"} after", "font-size: 1.5em\"} after", 19.44],
+      ["font-size: 1.5em\"} after", "font-size: 0.85em !important; font-size: 2em\"} after", 11.016],
+      ["font-size: 0.85em !important; font-size: 2em\"} after", "font-size: 2em; font-size: bogus\"} after", 25.92],
+      ["font-size: 2em; font-size: bogus\"} after", "font-size: inherit\"} after", 12.96],
+      ["font-size: inherit\"} after", "font-size: 0.85em\"} after", 11.016],
+    ];
+    await reading(h.page);
+    for (const [from, to, size] of steps) {
+      await writeInk(h.page, from, to);
+      await reading(h.page);
+      now = await sizesNow(h.page);
+      assert.equal(now.SIZEW, size, to + " " + JSON.stringify(now));
+      assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null, to);
+    }
+    // At the zoom's 150 an em grows with the prose and a pixel as the
+    // page's do: 0.85 x 16 x 0.81 x 1.5 = 16.524, and 11px 16.5.
+    await postSettings(h.page, { zoom: 150 });
+    await new Promise((r) => setTimeout(r, 300));
+    now = await sizesNow(h.page);
+    assert.ok(Math.abs(now.SIZEW - 16.524) < 0.001, JSON.stringify(now));
+    assert.ok(Math.abs(now.PXW - 16.5) < 0.001, JSON.stringify(now));
+    assert.ok(Math.abs(now.CODEW - 16.524) < 0.001, JSON.stringify(now));
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
