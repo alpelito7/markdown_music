@@ -924,9 +924,10 @@ test("the formatting keys stop at the text, and reach VS Code from anywhere else
   // blockChord): VS Code keeps Ctrl+0 for Focus Side Bar and Ctrl+1 to 8
   // for its editor groups, Ctrl+2 opening a second one, and Ctrl+Shift+T
   // for Reopen Closed Editor and Ctrl+Shift+C for an external terminal, and
-  // none of them may fire from the text.
+  // none of them may fire from the text, nor Ctrl+Shift+Q, which VS Code
+  // leaves alone.
   for (const level of [0, 1, 2]) await levelChord(h.page, level);
-  for (const name of ["c", "t"]) await blockChord(h.page, name);
+  for (const name of ["c", "t", "q"]) await blockChord(h.page, name);
   assert.deepEqual(await heard(), []);
   // What the levels do not take is VS Code's from the text as well: a digit
   // past the sixth level, a digit of the number pad and the chord the levels
@@ -948,12 +949,12 @@ test("the formatting keys stop at the text, and reach VS Code from anywhere else
   await levelChord(h.page, 3);
   assert.equal((await docText(h.page)).slice(0, 8), "### one ");
   assert.deepEqual(await heard(), []);
-  // And the other way for the three the editor gave back: a chord the page
+  // And the other way for the two the editor gave back: a chord the page
   // does not bind is VS Code's from the text as well, which is the whole of
-  // what taking U, O and Q off is worth (Ctrl+Shift+O is its Go to Symbol).
+  // what taking U and O off is worth (Ctrl+Shift+O is its Go to Symbol).
   const before2 = await docText(h.page);
-  for (const name of ["u", "o", "q"]) await blockChord(h.page, name);
-  assert.deepEqual(await heard(), ["Shift+KeyU", "Shift+KeyO", "Shift+KeyQ"]);
+  for (const name of ["u", "o"]) await blockChord(h.page, name);
+  assert.deepEqual(await heard(), ["Shift+KeyU", "Shift+KeyO"]);
   assert.equal(await docText(h.page), before2);
   // Ctrl+S is VS Code's to save, from the text as well.
   await chord(h.page, ["Control"], "s");
@@ -2694,6 +2695,186 @@ test("Ctrl+Shift+C does what the Code block row does, the row names it, and abc 
   await mac.close();
 });
 
+// ---- The Quarto block button and Ctrl+Shift+Q ----
+//
+// The code block's twin for a fenced div (the owner, 2026-12-17): `::: {}`
+// over `:::`, the caret between the braces, where the div's class or label
+// is typed. The braces are what make the ::: a fence: `:::` over `:::` is a
+// paragraph of colons to Pandoc (Quarto 1.11.9's Pandoc 3.10) and to the
+// editor. Its rules are the code block's but two, because a div holds blocks
+// and other divs: the fences come off from one of the div's own ::: lines and
+// not from inside it, where a new div is written, and a selection takes in
+// the whole of the blocks it touches.
+
+test("the Quarto block button opens an empty div with the caret between its braces, and a second press leaves a blank line", { skip }, async () => {
+  let out = await buttonOn("Some prose.\n\n", 13, "quarto-block");
+  assert.equal(out.text, "Some prose.\n\n::: {}\n:::");
+  assert.deepEqual(out.ranges, [[18, 18]]);
+  out = await buttonOn("Some prose.\n\n", 13, "quarto-block", 2);
+  assert.equal(out.text, "Some prose.\n\n");
+  assert.deepEqual(out.ranges, [[13, 13]]);
+  // A blank line parts the div from the text on either side, and the second
+  // press leaves those two where they are, as the code block's does.
+  out = await buttonOn("Before.\n\nAfter.\n", 8, "quarto-block");
+  assert.equal(out.text, "Before.\n\n::: {}\n:::\n\nAfter.\n");
+  assert.deepEqual(out.ranges, [[14, 14]]);
+  out = await buttonOn("Before.\n\nAfter.\n", 8, "quarto-block", 2);
+  assert.equal(out.text, "Before.\n\n\n\nAfter.\n");
+});
+
+test("with a bare caret in text the Quarto block opens under the block it is in, and inside a div as a div of its own, with no blank line beside a :::", { skip }, async () => {
+  let out = await buttonOn("Here is the tune:\nstill the same paragraph.\n", 5, "quarto-block");
+  assert.equal(out.text, "Here is the tune:\nstill the same paragraph.\n\n::: {}\n:::\n");
+  out = await buttonOn("# Title\nText.\n", 3, "quarto-block");
+  assert.equal(out.text, "# Title\n\n::: {}\n:::\n\nText.\n");
+  out = await buttonOn("```js\nx = 1\n```\n\nAfter.\n", 9, "quarto-block");
+  assert.equal(out.text, "```js\nx = 1\n```\n\n::: {}\n:::\n\nAfter.\n");
+  out = await buttonOn("---\ntitle: x\n---\n\nText.\n", 11, "quarto-block");
+  assert.equal(out.text, "---\ntitle: x\n---\n\n::: {}\n:::\n\nText.\n");
+  // From inside a div, a div in it: a callout in a column is one. A blank
+  // line beside the outer div's ::: would be a row the page does not have.
+  out = await buttonOn("::: {.columns}\n\n:::\n", 15, "quarto-block");
+  assert.equal(out.text, "::: {.columns}\n::: {}\n:::\n:::\n");
+  assert.deepEqual(out.ranges, [[20, 20]]);
+  out = await buttonOn("::: {.columns}\ninside\n:::\n", 18, "quarto-block");
+  assert.equal(out.text, "::: {.columns}\ninside\n\n::: {}\n:::\n:::\n");
+});
+
+test("the Quarto block puts the whole of the blocks a selection touches in a div, in the innermost container that holds them", { skip }, async () => {
+  let out = await buttonOn("One.\n\nTwo.\n", [{ anchor: 0, head: 10 }], "quarto-block");
+  assert.equal(out.text, "::: {}\nOne.\n\nTwo.\n:::\n");
+  assert.deepEqual(out.ranges, [[5, 5]]);
+  // Half a paragraph is no block: all of it goes in.
+  out = await buttonOn("One half\nof it, and the rest\nof one paragraph.\n\nTwo.\n", [{ anchor: 4, head: 14 }], "quarto-block");
+  assert.equal(out.text, "::: {}\nOne half\nof it, and the rest\nof one paragraph.\n:::\n\nTwo.\n");
+  // Nor are some items of a list, nor an item's first line: the list goes
+  // in whole, and a task's box with it (Pandoc reads no box inside a div).
+  out = await buttonOn("- a\n- b\n- c\n- d\n", [{ anchor: 6, head: 11 }], "quarto-block");
+  assert.equal(out.text, "::: {}\n- a\n- b\n- c\n- d\n:::\n");
+  out = await buttonOn("- Violin\n- Viola\n", [{ anchor: 2, head: 8 }], "quarto-block");
+  assert.equal(out.text, "::: {}\n- Violin\n- Viola\n:::\n");
+  out = await buttonOn("- [ ] one task\n- [ ] two\n", [{ anchor: 10, head: 14 }], "quarto-block");
+  assert.equal(out.text, "::: {}\n- [ ] one task\n- [ ] two\n:::\n");
+  // A paragraph after an item's first is the item's own block, and so is a
+  // list nested in it, which takes a blank line above the div: Pandoc reads
+  // a ::: straight under the item's text as that text.
+  out = await buttonOn("- a\n\n  b\n- c\n", [{ anchor: 7, head: 8 }], "quarto-block");
+  assert.equal(out.text, "- a\n\n  ::: {}\n  b\n  :::\n- c\n");
+  out = await buttonOn("- a\n  - b\n  - c\n- d\n", [{ anchor: 8, head: 15 }], "quarto-block");
+  assert.equal(out.text, "- a\n\n  ::: {}\n  - b\n  - c\n  :::\n- d\n");
+  // In a quote, the quote's marks on the new lines.
+  out = await buttonOn("> a\n>\n> b\n", [{ anchor: 2, head: 9 }], "quarto-block");
+  assert.equal(out.text, "> ::: {}\n> a\n>\n> b\n> :::\n");
+  // A div the selection reaches a ::: of goes in whole; inside one, the
+  // new div is the inner one.
+  out = await buttonOn("para\n\n::: {.callout-note}\ninside\n:::\n", [{ anchor: 0, head: 30 }], "quarto-block");
+  assert.equal(out.text, "::: {}\npara\n\n::: {.callout-note}\ninside\n:::\n:::\n");
+  out = await buttonOn("::: {.x}\none\n\ntwo\n:::\n", [{ anchor: 9, head: 17 }], "quarto-block");
+  assert.equal(out.text, "::: {.x}\n::: {}\none\n\ntwo\n:::\n:::\n");
+  // From the div's own opener into it: the div whole, and not a div in it.
+  out = await buttonOn("::: {.x}\none\n:::\n", [{ anchor: 0, head: 12 }], "quarto-block");
+  assert.equal(out.text, "::: {}\n::: {.x}\none\n:::\n:::\n");
+  // The header is no block of the page.
+  out = await buttonOn("---\ntitle: x\n---\n\nText.\n", [{ anchor: 0, head: 23 }], "quarto-block");
+  assert.equal(out.text, "---\ntitle: x\n---\n\n::: {}\nText.\n:::\n");
+});
+
+test("on one of a div's own ::: lines the Quarto block takes its fences off, and text under the closer is kept off the div's last paragraph", { skip }, async () => {
+  let out = await buttonOn("::: {.callout-note}\nNote.\n:::\n", 3, "quarto-block");
+  assert.equal(out.text, "Note.\n");
+  out = await buttonOn("::: {.callout-note}\nNote.\n:::\n", 27, "quarto-block");
+  assert.equal(out.text, "Note.\n");
+  out = await buttonOn("x\n\n::: {}\na\n:::\nmore\n", 14, "quarto-block");
+  assert.equal(out.text, "x\n\na\n\nmore\n");
+  out = await buttonOn("> ::: {}\n> a\n> :::\n> b\n", 17, "quarto-block");
+  assert.equal(out.text, "> a\n>\n> b\n");
+  // Not under a closer when the next line is the list's next item.
+  out = await buttonOn("- a\n\n  ::: {}\n  b\n  :::\n- c\n", 9, "quarto-block");
+  assert.equal(out.text, "- a\n\n  b\n- c\n");
+});
+
+test("the Quarto block carries the marks of the quote or the item it opens in, and stands under an empty item's marker", { skip }, async () => {
+  let out = await buttonOn("> A quote.\n", 10, "quarto-block");
+  assert.equal(out.text, "> A quote.\n>\n> ::: {}\n> :::\n");
+  // Under text in an item the blank line is owed as well: Pandoc reads a
+  // ::: straight under the item's text as that text.
+  out = await buttonOn("- Violin\n- Viola\n", 8, "quarto-block");
+  assert.equal(out.text, "- Violin\n\n  ::: {}\n  :::\n- Viola\n");
+  // In an empty item the div goes on the line under the marker, which the
+  // editor reads as the item's (a div after the marker it does not, CTP11),
+  // and the second press gives the item back as it was.
+  out = await buttonOn("- Violin\n- \n", 11, "quarto-block");
+  assert.equal(out.text, "- Violin\n- \n  ::: {}\n  :::\n");
+  assert.deepEqual(out.ranges, [[19, 19]]);
+  out = await buttonOn("- Violin\n- \n", 11, "quarto-block", 2);
+  assert.equal(out.text, "- Violin\n- \n");
+  out = await buttonOn("> - \n", 4, "quarto-block");
+  assert.equal(out.text, "> - \n>   ::: {}\n>   :::\n");
+});
+
+// Enter between the name typed and the `}` goes on into the div, as Enter
+// after a code block's language does: a line break before the brace would
+// take the div apart. What is written is a div to the editor too, which
+// draws a callout's frame once the caret is out of it.
+test("Enter at the end of what a div's braces say goes on inside the div, in a quote and an item as well", { skip }, async () => {
+  for (const [text, at, typed] of [
+    ["Some prose.\n\n", 13, "Some prose.\n\n::: {.callout-note}\nA note.\n:::"],
+    ["> A quote.\n", 10, "> A quote.\n>\n> ::: {.callout-note}\n> A note.\n> :::\n"],
+    ["- Violin\n- \n", 11, "- Violin\n- \n  ::: {.callout-note}\n  A note.\n  :::\n"],
+  ]) {
+    const h = await open({ text, scores: 0 });
+    await setSelection(h.page, at);
+    await pressBar(h.page, "quarto-block");
+    await sleep(120);
+    await h.page.keyboard.type(".callout-note");
+    await h.page.keyboard.press("Enter");
+    await h.page.keyboard.type("A note.");
+    assert.equal(await docText(h.page), typed);
+    const callout = await h.page.evaluate(() => {
+      const CM = window.__mdm.CM;
+      const view = window.__mdm.view;
+      const at = view.state.doc.toString().indexOf("A note.");
+      for (let n = CM.syntaxTree(view.state).resolveInner(at, 1); n; n = n.parent) if (n.name === "Callout") return true;
+      return false;
+    });
+    assert.ok(callout, "the editor does not read a div in " + JSON.stringify(typed));
+    assert.deepEqual(h.errors, []);
+    await h.close();
+  }
+  // Enter elsewhere on the opener's line is the plain newline.
+  const out = await pressOn("::: {.callout-note}\nA.\n:::\n", 5, ["Enter"]);
+  assert.equal(out.text, "::: {\n.callout-note}\nA.\n:::\n");
+});
+
+// Q with the block keys' second modifier, the code block's C with a Q (the
+// owner's call). VS Code binds neither Ctrl+Shift+Q nor Cmd+Option+Q (read
+// in 1.151.0).
+test("Ctrl+Shift+Q does what the Quarto block row does, and the row names it", { skip }, async () => {
+  const text = "Some prose.\n\n";
+  const keyOf = async (page) => {
+    const row = await barState(page, "quarto-block");
+    return [row.under, row.name, row.key, row.keys];
+  };
+  const h = await open({ text, scores: 0 });
+  assert.deepEqual(await keyOf(h.page), ["menu-paragraph", "Quarto block", "Ctrl+Shift+Q", "Control+Shift+Q"]);
+  await setSelection(h.page, 13);
+  await blockChord(h.page, "q");
+  assert.equal(await docText(h.page), "Some prose.\n\n::: {}\n:::");
+  assert.deepEqual(await selectionRanges(h.page), [[18, 18]]);
+  await blockChord(h.page, "q");
+  assert.equal(await docText(h.page), "Some prose.\n\n");
+  assert.deepEqual(h.errors, []);
+  await h.close();
+
+  const mac = await open({ text, scores: 0, platform: "MacIntel" });
+  assert.deepEqual(await keyOf(mac.page), ["menu-paragraph", "Quarto block", "\u2325\u2318Q", "Meta+Alt+Q"]);
+  await setSelection(mac.page, 13);
+  await chord(mac.page, ["Meta", "Alt"], "q");
+  assert.equal(await docText(mac.page), "Some prose.\n\n::: {}\n:::");
+  assert.deepEqual(mac.errors, []);
+  await mac.close();
+});
+
 // The bar does not take the focus off the text. Unfocused the document draws
 // itself with nobody in it, so the source of the caret's line went away for
 // as long as a button was held down and came back when it was let go: the
@@ -3008,12 +3189,13 @@ test("what works where the caret is greys out while nobody is in the document, a
 // owner's call; they were on Ctrl+Shift) and the letters on Ctrl+Shift. The
 // keys are the page's own keymap and carry
 // CodeMirror's stopPropagation, so a key answered here never reaches the
-// workbench as well. Two of the letters are left: C for the code block and T
-// for the boxes. U, O and Q were the bullets, the numbers and the quote for
-// a day and were given back on 2026-09-19 (the marks are so little to type
-// that the chord bought nothing, and on Linux fcitx5 takes Ctrl+Shift+U for
-// its `U+` prompt before any editor sees it), so they are pressed here to
-// prove they do nothing and reach VS Code instead.
+// workbench as well. Three of the letters are bound: C for the code block, T
+// for the boxes and, since 2026-12-17, Q for the Quarto block. U, O and Q
+// were the bullets, the numbers and the quote for a day and were given back
+// on 2026-09-19 (the marks are so little to type that the chord bought
+// nothing, and on Linux fcitx5 takes Ctrl+Shift+U for its `U+` prompt before
+// any editor sees it), so U and O are pressed here to prove they do nothing
+// and reach VS Code instead.
 //
 // Pressed the way a keyboard presses them, which is not the way
 // page.keyboard.press does: a browser applies Shift to `key` itself, so
@@ -3188,8 +3370,8 @@ test("Ctrl+Shift+T does what its row does, and the lists and the quote name no k
   // and leaves the item, as its button does.
   assert.equal(await blockKeyOn("Violin\n", 3, "t"), "- [ ] Violin\n");
   assert.equal(await blockKeyOn("- [ ] Violin\n", 8, "t"), "- Violin\n");
-  // The three that went leave the text alone now.
-  for (const name of ["u", "o", "q"]) assert.equal(await blockKeyOn("Violin\n", 3, name), "Violin\n", name);
+  // The two that went leave the text alone now; Q is the Quarto block's.
+  for (const name of ["u", "o"]) assert.equal(await blockKeyOn("Violin\n", 3, name), "Violin\n", name);
 
   // On a Mac the row is Cmd+Option, where Cmd+Shift+3, 4 and 5 are the
   // system's screenshots.
@@ -7419,6 +7601,7 @@ const MENUS = {
     ["headings", ["paragraph", "heading-1", "heading-2", "heading-3", "heading-4", "heading-5", "heading-6"]],
     "|",
     "code-block",
+    "quarto-block",
     "unordered-list",
     "ordered-list",
     "task-list",
@@ -7595,6 +7778,7 @@ const ROWS = [
   ["heading-5", "Heading 5", "Ctrl+5", "\u2325\u23185", false],
   ["heading-6", "Heading 6", "Ctrl+6", "\u2325\u23186", false],
   ["code-block", "Code block", "Ctrl+Shift+C", "\u2325\u2318C", true],
+  ["quarto-block", "Quarto block", "Ctrl+Shift+Q", "\u2325\u2318Q", true],
   ["unordered-list", "Unordered list", null, null, true],
   ["ordered-list", "Ordered list", null, null, true],
   ["task-list", "Task list", "Ctrl+Shift+T", "\u2325\u2318T", true],

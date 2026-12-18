@@ -62,6 +62,8 @@ const ROW = [
   "task-list",
   // Right of the task list, the owner's ask of 2026-11-20.
   "code-block",
+  // Right of the code block, the owner's ask of 2026-12-17.
+  "quarto-block",
   "|",
   "insert-equation",
   "insert-table",
@@ -390,12 +392,18 @@ test("the A opens the faces and the magnifier the zoom's rows, the same rows as 
   await h.close();
 });
 
-test("the code block, right of the task list, makes a block where the caret is, and the music symbols are not on the row (FV05)", { skip }, async () => {
+test("the code block, right of the task list, and the Quarto block, right of it, make a block where the caret is, and the music symbols are not on the row (FV05)", { skip }, async () => {
   const h = await withRow({ text: "Some prose.\n\n" });
   await setSelection(h.page, 13);
   await press(h.page, "code-block");
   await sleep(150);
   assert.equal(await docText(h.page), "Some prose.\n\n```\n```", "the code block of the row did not open a block on the blank line");
+  // Its twin beside it, on the same blank line made anew by Ctrl+Z.
+  await h.page.evaluate(() => window.__mdm.view.dispatch({ changes: { from: 13, to: window.__mdm.view.state.doc.length } }));
+  await setSelection(h.page, 13);
+  await press(h.page, "quarto-block");
+  await sleep(150);
+  assert.equal(await docText(h.page), "Some prose.\n\n::: {}\n:::", "the Quarto block of the row did not open a div on the blank line");
   assert.equal(await h.page.$$eval('#app .mdm-favorites [data-type="insert-symbol"]', (els) => els.length), 0, "the music symbols are still on the row");
   assert.deepEqual(h.errors, []);
   await h.close();
@@ -455,7 +463,9 @@ test("in a pane too narrow for the row whole groups go into the » from the righ
   // Down to a pane narrower than the outline and one group: under about 430px
   // the words wrap by themselves (as they did before the row), so the bar's
   // 64px are asked of the wider panes only; the row is one line at all.
-  for (const width of [920, 560, 520, 490, 440, 400, 360, 300, 250, 200, 130]) {
+  // 620px keeps four groups since the Quarto block made the fourth a button
+  // wider (2026-12-17: four from 590 to 650px, measured; 560 keeps three).
+  for (const width of [920, 620, 560, 520, 490, 440, 400, 360, 300, 250, 200, 130]) {
     await h.page.setViewport({ width, height: 700 });
     await sleep(250);
     const seen = await rowSeen(h.page);
@@ -917,6 +927,46 @@ test("the outline wears the panel it opens and Undo and Redo a U-turn, Redo the 
   const undo = await check("Undo", glyphs.undo[0], UNDO);
   const redo = await check("Redo", glyphs.redo[0], UNDO.map(([[x, y], want, says]) => [[16 - x, y], want, says + ", mirrored"]));
   assert.deepEqual(redo.box, [16 - undo.box[2], undo.box[1], 16 - undo.box[0], undo.box[3]].map((v) => Math.round(v * 100) / 100), "Redo is not Undo mirrored");
+  assert.deepEqual(h.errors, []);
+  await h.close();
+});
+
+// The owner's pick of 2026-12-17, after seeing one, two and three marks with
+// the two rules and without them (tests/tmp/quarto-block/counts.png): the
+// rules, and three marks, which is what each fence is written with. The code
+// block wears three backticks and the Quarto block three colons, between the
+// same two rules, on the row and in the Paragraph menu alike.
+test("the code block wears three backticks between two rules and the Quarto block three colons between the same two, wherever they stand (FV16)", { skip }, async () => {
+  const h = await withRow();
+  const read = (sel) =>
+    h.page.evaluate((sel) => {
+      const svg = document.querySelector(sel);
+      if (!svg) return null;
+      const rules = Array.from(svg.querySelectorAll("rect:not([transform])")).map((r) => ["x", "y", "width", "height"].map((a) => +r.getAttribute(a)));
+      const ticks = Array.from(svg.querySelectorAll("rect[transform]")).map((r) => r.getAttribute("transform"));
+      const columns = {};
+      svg.querySelectorAll("circle").forEach((c) => {
+        columns[c.getAttribute("cx")] = (columns[c.getAttribute("cx")] || 0) + 1;
+      });
+      return { html: svg.outerHTML, rules, ticks, columns: Object.values(columns), shapes: svg.querySelectorAll("*").length };
+    }, sel);
+  const row = (name) => read('#app .mdm-favorites > .mdm-toolbar__item > button[data-type="' + name + '"] > svg');
+  const menu = (name) => read('#app .mdm-word[data-type="menu-paragraph"] + .mdm-menu [data-type="' + name + '"] .mdm-menu__icon svg');
+  const code = await row("code-block");
+  const quarto = await row("quarto-block");
+  assert.equal((await menu("code-block")).html, code.html, "the code block's row of the menu draws another glyph");
+  assert.equal((await menu("quarto-block")).html, quarto.html, "the Quarto block's row of the menu draws another glyph");
+  // The two rules, the full width of the square, one at its head and one at
+  // its foot, and the same two in both.
+  assert.deepEqual(code.rules, [[1, 1.2, 14, 1.4], [1, 13.4, 14, 1.4]]);
+  assert.deepEqual(quarto.rules, code.rules);
+  // Three backticks, each a stroke at the same slant; three colons, each two
+  // dots one above the other; and nothing else.
+  assert.equal(code.ticks.length, 3, "the code block does not wear three backticks");
+  assert.equal(new Set(code.ticks.map((t) => /rotate\((-?[\d.]+)/.exec(t)[1])).size, 1, "the backticks are not at one slant");
+  assert.equal(code.shapes, 5);
+  assert.deepEqual(quarto.columns, [2, 2, 2], "the Quarto block does not wear three colons");
+  assert.equal(quarto.shapes, 8);
   assert.deepEqual(h.errors, []);
   await h.close();
 });

@@ -8229,10 +8229,10 @@ test("the names of a menu stand in one column and its keys at one edge, the glyp
   for (const [word, rows, keyed, drawn] of [
     ["menu-edit", 12, 11, 4],
     ["menu-format", 9, 4, 9],
-    // Paragraph: the Heading row, the code block, the lists and the quote,
-    // the Alignment row and the Indent row, each opening rows of its own,
-    // and the two ways out of a line.
-    ["menu-paragraph", 10, 4, 8],
+    // Paragraph: the Heading row, the code block and the Quarto block, the
+    // lists and the quote, the Alignment row and the Indent row, each
+    // opening rows of its own, and the two ways out of a line.
+    ["menu-paragraph", 11, 5, 9],
     ["menu-insert", 7, 0, 7],
     // Page: the outline, the row of favorites (no glyph yet), the zoom, the
     // five of the look, Show code, and Wrap code, with no glyph yet either

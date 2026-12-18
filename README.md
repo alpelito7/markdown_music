@@ -660,17 +660,25 @@ What it does:
   `Ctrl+Shift+C` (`⌥⌘C` on a Mac): on an empty line it opens a block with
   the caret after the opening backticks, where the language is typed (`abc`
   makes it a score), under the paragraph the caret is in otherwise, around
-  the lines selected, and from inside a block it takes the fences off. A
+  the lines selected, and from inside a block it takes the fences off.
+  Beside it a Quarto block, also `Ctrl+Shift+Q` (`⌥⌘Q` on a Mac), writes a
+  fenced div, `::: {}` over `:::`, with the caret between the braces, where
+  `.callout-note`, a class or a label is typed, and Enter there goes on into
+  the div; around the lines selected it takes in the whole of each block
+  they touch, from inside a div it writes one in it, and from one of a div's
+  own `:::` lines it takes them off. A
   row that acts on the selection leaves the caret in the block it was in.
   What is worth a key has one: `Ctrl+0` to `Ctrl+6` for a paragraph and the
-  six heading levels, the digit being the level, and `Ctrl+Shift+C` and
-  `Ctrl+Shift+T` for the code block and the task list (all of them under
+  six heading levels, the digit being the level, and `Ctrl+Shift+C`,
+  `Ctrl+Shift+Q` and `Ctrl+Shift+T` for the code block, the Quarto block and
+  the task list (all of them under
   `Cmd+Option` on a Mac, where the system takes `Cmd+Shift` with a digit
   for its screenshots). The digits are those of the row over the letters,
   not the number pad's, and they are the editor's while the caret is in the
   text: after a click in the margin `Ctrl+2` is VS Code's again and goes to
   its second editor group. The bullets, the numbers and the quote
-  had `U`, `O` and `Q` for a day and have no key: `- `, `1. ` and `> ` are
+  had `U`, `O` and `Q` for a day and have no key (`Q` is the Quarto block's
+  since): `- `, `1. ` and `> ` are
   so little to type at the head of a line that the chord bought nothing, and
   `Ctrl+Shift+U` is the desktop's on Linux before it is any editor's, where
   fcitx5's unicode addon opens its `U+` prompt on it. Strikethrough, small
@@ -682,7 +690,7 @@ What it does:
   menu with its key in its tip, greyed with nothing to do and naming
   itself under the pointer all the same: the outline, undo and redo, the
   zoom with its figure beside it, the font, the heading levels, bold,
-  italic and link, the alignment and the indent, the three lists and the code block, equation, table and picture
+  italic and link, the alignment and the indent, the three lists, the code block and the Quarto block, equation, table and picture
   (`mdm.favorites`; put away, the outline's button leads the
   words again and the zoom's figure stands at their right end, and a pane
   too narrow for the row gathers its last groups into a »). Page is the editor's own: the

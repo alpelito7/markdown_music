@@ -14236,27 +14236,47 @@
   // blank lines around it: which of those the button wrote cannot be read
   // off the text (a blank line under a paragraph and two blank lines under
   // it come out as the same block), and taking one it did not write glued
-  // the next paragraph to the one above.
-  function unfence(doc, fence) {
+  // the next paragraph to the one above. `div` for the ::: of a fenced div,
+  // whose closer is left a blank line where text of the same container
+  // stands straight under it:
+  // the lines of a div are prose, and its last paragraph would take that
+  // text for its own, where a line of code under code is one more line.
+  function unfence(doc, fence, div) {
     const levels = markupLevels(fence.parent, doc);
     const open = doc.lineAt(fence.from);
-    const marks = fence.getChildren("CodeMark");
+    const marks = fence.getChildren(div ? "CalloutMark" : "CodeMark");
     const last = marks[marks.length - 1];
     const close = marks.length > 1 && doc.lineAt(last.from).number > open.number ? doc.lineAt(last.from) : null;
     const end = close ? close.number - 1 : lastLineOf(doc, fence).number;
     if (end > open.number) {
       const next = doc.line(open.number + 1);
       const out = [{ from: open.from + prefixEnd(open, levels), to: next.from + prefixEnd(next, levels) }];
-      if (close) out.push({ from: doc.line(end).to, to: close.to });
+      const holder = fence.parent;
+      const glued =
+        div &&
+        close &&
+        (holder.name === "Document" || lastLineOf(doc, holder).number > close.number) &&
+        textOnLine(doc, close.number + 1, levels) &&
+        !divFenceOn(doc, close.number + 1, levels);
+      if (close) out.push({ from: glued ? close.from + quietEnd(close, levels) : doc.line(end).to, to: close.to });
       return out;
     }
-    // The marks of the line kept, an item's marker with its space and a
-    // quote's > without it.
-    let keep = prefixEnd(open, levels);
-    if (!opensItem(open, levels)) {
-      while (keep > 0 && /[ \t]/.test(open.text[keep - 1])) keep--;
+    // An empty div the button wrote in an empty item, on the line under
+    // the marker's (blockOn), goes with its line: the item is left as it
+    // was and not given a blank line under it.
+    const above = open.number > 1 ? doc.line(open.number - 1) : null;
+    if (div && above && opensItem(above, levels) && blankUnder(above, levels)) return [{ from: above.to, to: (close || open).to }];
+    return [{ from: open.from + quietEnd(open, levels), to: (close || open).to }];
+  }
+
+  // Where the marks a line keeps end when its text goes: an item's marker
+  // with its space and a quote's > without it.
+  function quietEnd(line, levels) {
+    let keep = prefixEnd(line, levels);
+    if (!opensItem(line, levels)) {
+      while (keep > 0 && /[ \t]/.test(line.text[keep - 1])) keep--;
     }
-    return [{ from: open.from + keep, to: (close || open).to }];
+    return keep;
   }
 
   // ---- Writing a block where a block belongs ----
@@ -14274,6 +14294,15 @@
   // the source says, and the editor draws that air only from a blank line.
   // Not inside a list item, where the blank line would be all the block
   // added to the list besides itself.
+  //
+  // `div` for a block that is a fenced div (toggleQuartoBlock), which asks
+  // two things more of the blank line above it. It is owed inside an item
+  // too: Pandoc reads a ::: straight under text as that text's own, where a
+  // code fence breaks in on a paragraph (G053, and `- item` over `  ::: {}`
+  // read off Quarto 1.11.9's Pandoc 3.10 on 2026-12-17). And none is owed
+  // beside the ::: of another div, above or below, the one that holds the
+  // new one most of all: it would be a row the page does not have
+  // (gapBeside).
 
   // Whether any level is a list item.
   function insideItem(levels) {
@@ -14285,6 +14314,23 @@
   // Whether line `n` of the document has text of its own inside `levels`.
   function textOnLine(doc, n, levels) {
     return n >= 1 && n <= doc.lines && !blankUnder(doc.line(n), levels);
+  }
+
+  // Whether line `n` is a ::: line, the marks of `levels` aside.
+  function divFenceOn(doc, n, levels) {
+    if (n < 1 || n > doc.lines) return false;
+    const line = doc.line(n);
+    return /^[ \t]*:{3,}/.test(line.text.slice(prefixEnd(line, levels)));
+  }
+
+  // Whether a block that starts on `line`, or ends over line `n`, is parted
+  // from the text there by a blank line.
+  function partedAbove(doc, line, levels, div) {
+    if (!textOnLine(doc, line.number - 1, levels)) return false;
+    return div ? !opensItem(line, levels) && !divFenceOn(doc, line.number - 1, levels) : !insideItem(levels);
+  }
+  function partedBelow(doc, n, levels, div) {
+    return !insideItem(levels) && textOnLine(doc, n, levels) && !(div && divFenceOn(doc, n, levels));
   }
 
   // The lines behind their marks, and where the caret lands in the result.
@@ -14299,14 +14345,19 @@
   }
 
   // The block in place of a blank line.
-  function blockOn(state, doc, line, levels, lines, caret) {
+  function blockOn(state, doc, line, levels, lines, caret, div) {
     const br = state.lineBreak;
     const prefix = blockPrefix(levels, line);
-    const head = opensItem(line, levels) ? line.text.slice(0, prefixEnd(line, levels)) : prefix;
+    // A div opened on the line of an item's marker is read by Pandoc and
+    // not by the editor's parser (CTP11), so in an empty item it goes on
+    // the line under the marker, which both read as the item's (Quarto
+    // 1.11.9's Pandoc 3.10, with the marker's space kept: `-` alone over the
+    // div was a paragraph of colons).
+    const opens = opensItem(line, levels);
+    const head = opens ? line.text.slice(0, prefixEnd(line, levels)) + (div ? br + prefix : "") : prefix;
     const quiet = prefix.replace(/[ \t]+$/, "");
-    const lone = insideItem(levels);
-    const lead = !lone && textOnLine(doc, line.number - 1, levels) ? quiet + br : "";
-    const tail = !lone && textOnLine(doc, line.number + 1, levels) ? br + quiet : "";
+    const lead = partedAbove(doc, line, levels, div) ? quiet + br : "";
+    const tail = partedBelow(doc, line.number + 1, levels, div) ? br + quiet : "";
     const body = blockBody(head, prefix, lines, caret, br);
     return {
       changes: { from: line.from, to: line.to, insert: lead + body.text + tail },
@@ -14316,13 +14367,12 @@
 
   // The block under the block a line of text stands in, `end` being that
   // block's last line and `line` the one whose containers it goes inside.
-  function blockAfter(state, doc, end, line, levels, lines, caret) {
+  function blockAfter(state, doc, end, line, levels, lines, caret, div) {
     const br = state.lineBreak;
     const prefix = blockPrefix(levels, line);
     const quiet = prefix.replace(/[ \t]+$/, "");
-    const lone = insideItem(levels);
-    const lead = br + (lone ? "" : quiet + br);
-    const tail = !lone && textOnLine(doc, end.number + 1, levels) ? br + quiet : "";
+    const lead = br + (insideItem(levels) && !div ? "" : quiet + br);
+    const tail = partedBelow(doc, end.number + 1, levels, div) ? br + quiet : "";
     const body = blockBody(prefix, prefix, lines, caret, br);
     return {
       changes: { from: end.to, insert: lead + body.text + tail },
@@ -14471,6 +14521,171 @@
         changes: state.changes(out),
         range: CM.EditorSelection.cursor(at + lead.length + fenceText.length),
       };
+    });
+    v.dispatch(spec, { scrollIntoView: true });
+    return true;
+  }
+
+  // ---- Quarto blocks ----
+  //
+  // The Quarto block button and Ctrl+Shift+Q, the code block's twin for the
+  // other fence a document is made of, the owner's ask of 2026-12-17: a
+  // fenced div, `::: {}` and `:::`, which is a callout, a column, a centred
+  // paragraph or a figure by what its braces say. The caret is left between
+  // the braces, where that is typed (`.callout-note`, `#fig-x`), as the code
+  // block leaves it after the backticks, and Enter from there goes on into
+  // the block (continueMarkup, divBraceEnd).
+  //
+  // The braces are written because the ::: is no fence without them: `:::`
+  // over `:::` is a paragraph of colons to Pandoc, printed as such, and
+  // plain text here, where `::: {}` is a div from the first press (read off
+  // Quarto 1.11.9's Pandoc 3.10).
+  //
+  // The rules are the code block's, with two of them changed because a div
+  // holds blocks, other divs among them, where a fence holds text:
+  //
+  // - the fences come off with the caret on one of the two ::: lines, where
+  //   the first press leaves it, and not from anywhere inside: a callout in
+  //   a column is a div in a div, so from a line inside the button writes a
+  //   new one there;
+  // - a selection puts in the div the whole of the blocks it touches, in
+  //   the innermost container that holds them all (divSpan), since half a
+  //   paragraph is no block, and an item of a list parted from the others
+  //   neither.
+  const DIV_FENCES = ["::: {}", ":::"];
+  const DIV_CARET = { line: 0, col: 5 };
+
+  // The div one of whose own ::: lines a line is, or null.
+  function divOfFence(tree, doc, line) {
+    return (
+      nodesAbove(tree, line).find(function (node) {
+        return (
+          node.name === "Callout" &&
+          node.getChildren("CalloutMark").some(function (mark) {
+            return doc.lineAt(mark.from).number === line.number;
+          })
+        );
+      }) || null
+    );
+  }
+
+  // The blocks lines `first` to `last` touch, whole, in the innermost
+  // container that holds them all: its levels, and the first and the last
+  // line of the blocks. A div the lines reach a ::: of is one of the blocks
+  // and not the container. Nor is an item whose first line is among them:
+  // in a task the box would stand in the div, where Pandoc reads no box,
+  // and a div opened on the line of an item's marker is the page's and not
+  // the editor's (CTP11), so the list goes into the div whole. The
+  // header is no block of the page; null when the lines touch nothing else.
+  function divSpan(tree, doc, first, last) {
+    const lineOf = function (pos) {
+      return doc.lineAt(pos).number;
+    };
+    const holders = nodesAbove(tree, doc.line(first)).filter(function (node) {
+      if (!/^(?:Document|Blockquote|ListItem|Callout)$/.test(node.name)) return false;
+      if (node.name === "Document") return true;
+      if (lineOf(node.from) > first || lastLineOf(doc, node).number < last) return false;
+      return !node.getChildren("CalloutMark").some(function (mark) {
+        return lineOf(mark.from) >= first && lineOf(mark.from) <= last;
+      });
+    });
+    holders.sort(function (a, b) {
+      return a.to - a.from - (b.to - b.from);
+    });
+    for (let i = 0; i < holders.length; i++) {
+      let from = 0;
+      let to = 0;
+      let cut = false;
+      for (let c = holders[i].firstChild; c; c = c.nextSibling) {
+        if (/Mark$/.test(c.name) || c.name === "FrontMatter") continue;
+        const top = lineOf(c.from);
+        const foot = lastLineOf(doc, c).number;
+        if (foot < first || top > last) continue;
+        if (holders[i].name === "ListItem" && top === lineOf(holders[i].from)) cut = true;
+        if (!from) from = top;
+        to = Math.max(to, foot);
+      }
+      if (from && !cut) return { first: from, last: to, levels: markupLevels(holders[i], doc) };
+    }
+    return null;
+  }
+
+  // Whether the caret stands at the end of what the braces of a div's
+  // opening line say, with nothing but the `}` after it: where the button
+  // leaves it, and where a name just typed ends. Enter there goes on into
+  // the div, as from the language of a code block, where a line break
+  // between the name and its brace would take the div apart.
+  function divBraceEnd(tree, doc, line, pos) {
+    if (!/^[ \t]*\}[ \t]*:*[ \t]*$/.test(line.text.slice(pos - line.from))) return null;
+    const div = divOfFence(tree, doc, line);
+    return div && doc.lineAt(div.from).number === line.number && pos > div.from ? div : null;
+  }
+
+  function toggleQuartoBlock(v) {
+    const state = v.state;
+    const tree = CM.syntaxTree(state);
+    const doc = state.doc;
+    const br = state.lineBreak;
+    const seen = new Set();
+    // The last line a div of this press has taken: a caret further down it
+    // adds nothing.
+    let taken = 0;
+    const emptyOn = function (line, levels, range) {
+      if (seen.has("on" + line.number)) return { range: range };
+      seen.add("on" + line.number);
+      return blockOn(state, doc, line, levels, DIV_FENCES, DIV_CARET, true);
+    };
+    const emptyAfter = function (line, range) {
+      const levels = lineLevels(tree, doc, line);
+      const end = blockEnd(tree, doc, line, levels);
+      if (end.number <= taken) return { range: range };
+      taken = end.number;
+      return blockAfter(state, doc, end, line, levels, DIV_FENCES, DIV_CARET, true);
+    };
+    const spec = state.changeByRange(function (range) {
+      const top = doc.lineAt(range.from);
+      if (range.empty) {
+        const div = divOfFence(tree, doc, top);
+        if (div) {
+          if (seen.has("off" + div.from)) return { range: range };
+          seen.add("off" + div.from);
+          const set = state.changes(unfence(doc, div, true));
+          return { changes: set, range: range.map(set) };
+        }
+        const levels = lineLevels(tree, doc, top);
+        if (blankUnder(top, levels) && !wholeAround(tree, top)) return emptyOn(top, levels, range);
+        return emptyAfter(top, range);
+      }
+      let first = top.number;
+      let last = doc.lineAt(range.to).number;
+      if (last > first && range.to === doc.line(last).from) last--;
+      const blank = function (n) {
+        const line = doc.line(n);
+        return blankUnder(line, lineLevels(tree, doc, line));
+      };
+      while (first < last && blank(first)) first++;
+      while (last > first && blank(last)) last--;
+      if (first === last && blank(first)) return emptyOn(doc.line(first), lineLevels(tree, doc, doc.line(first)), range);
+      const span = divSpan(tree, doc, first, last);
+      if (!span) return emptyAfter(doc.line(last), range);
+      if (span.first <= taken) return { range: range };
+      taken = span.last;
+      const levels = span.levels;
+      const head = doc.line(span.first);
+      const tail = doc.line(span.last);
+      const prefix = blockPrefix(levels, head);
+      const quiet = prefix.replace(/[ \t]+$/, "");
+      const at = head.from + prefixEnd(head, levels);
+      const lead = partedAbove(doc, head, levels, true) ? quiet + br : "";
+      const changes = state.changes([
+        { from: head.from, insert: lead },
+        { from: at, insert: DIV_FENCES[0] + br + prefix },
+        {
+          from: tail.to,
+          insert: br + prefix + DIV_FENCES[1] + (partedBelow(doc, span.last + 1, levels, true) ? br + quiet : ""),
+        },
+      ]);
+      return { changes: changes, range: CM.EditorSelection.cursor(at + lead.length + DIV_CARET.col) };
     });
     v.dispatch(spec, { scrollIntoView: true });
     return true;
@@ -15247,7 +15462,9 @@
   // another closes the quote. Enter at the head of a heading's text opens
   // a line above it (G073). In a fence inside a quote or an item the new
   // line carries the container's marks, which CodeMirror's own newline
-  // knew nothing of (G071). Anywhere else, the plain newline.
+  // knew nothing of (G071). At the end of what a div's braces say the new
+  // line opens under them, inside the div (divBraceEnd). Anywhere else, the
+  // plain newline.
   function continueMarkup(view) {
     const state = view.state;
     if (state.readOnly) return false;
@@ -15270,6 +15487,11 @@
         const own = /^[ \t]*/.exec(line.text.slice(prefix.length))[0];
         const insert = state.lineBreak + prefix + own;
         return { changes: { from: pos, insert: insert }, range: CM.EditorSelection.cursor(pos + insert.length) };
+      }
+      const div = divBraceEnd(tree, doc, line, pos);
+      if (div) {
+        const insert = state.lineBreak + blockPrefix(markupLevels(div.parent, doc), line);
+        return { changes: { from: line.to, insert: insert }, range: CM.EditorSelection.cursor(line.to + insert.length) };
       }
       if (
         !CM.markdownLanguage.isActiveAt(state, pos, -1) &&
@@ -25292,8 +25514,13 @@
       // chord alone on Linux as well: Toggle Output is Ctrl+Shift+U on the
       // other platforms and the chord Ctrl+K Ctrl+H there (1.133.0,
       // primary 3123 with a linux override).
-      // Their buttons name no key now, and the three chords go to VS Code
-      // from the text like any key the page does not bind.
+      // Their buttons name no key now, and U and O go to VS Code from the
+      // text like any key the page does not bind.
+      // Q is the Quarto block's since 2026-12-17 (the owner's call: the code
+      // block's key with a Q), the one of the three VS Code does nothing
+      // with: it binds neither Ctrl+Shift+Q nor Cmd+Option+Q (read in
+      // 1.151.0). Beside it on both sides is the key that quits, Ctrl+Q on
+      // Linux and Cmd+Q on a Mac.
       // What the letters take from the workbench, read in VS Code 1.133.0
       // and only while the caret is in the text: T is Reopen Closed Editor
       // and C opens an external terminal.
@@ -25305,6 +25532,7 @@
       { key: "Mod-5", mac: "Mod-Alt-5", run: levelKey(5), stopPropagation: true },
       { key: "Mod-6", mac: "Mod-Alt-6", run: levelKey(6), stopPropagation: true },
       { key: "Mod-Shift-c", mac: "Mod-Alt-c", run: toggleCodeBlock, stopPropagation: true },
+      { key: "Mod-Shift-q", mac: "Mod-Alt-q", run: toggleQuartoBlock, stopPropagation: true },
       { key: "Mod-Shift-t", mac: "Mod-Alt-t", run: toggleTask, stopPropagation: true },
       { key: "ArrowDown", run: stepIntoBlock(1), shift: stepIntoBlock(1, true) },
       { key: "ArrowUp", run: stepIntoBlock(-1), shift: stepIntoBlock(-1, true) },
@@ -25816,12 +26044,29 @@
     '<svg viewBox="0 0 16 16"><path d="M6.5 2h5.5l-.4 1.9H9.8L7.6 12.1h1.8L9 14H3.5l.4-1.9h1.8L7.9 3.9H6.1Z"/></svg>';
   const CODE_ICON =
     '<svg viewBox="0 0 16 16"><path d="M5.2 3.6 6.4 4.8 3.3 8l3.1 3.2-1.2 1.2L.9 8Zm5.6 0L15.1 8l-4.3 4.4-1.2-1.2L12.7 8 9.6 4.8Z"/></svg>';
-  // The code block: the chevrons of inline code, a little smaller, between
-  // a rule above and a rule below for the two fence lines of the block
-  // (design-code-block.html, variant B, the owner's pick). The rules are
-  // the list glyphs' bars at full width.
+  // The two blocks a pair of fences makes, each the mark its fence is
+  // written with, three times, between a rule above and a rule below for the
+  // two fence lines: the backticks of the code block and the colons of the
+  // Quarto block (the owner, 2026-12-17). The code block had the chevrons of
+  // inline code there before (design-code-block.html, variant B), which said
+  // code and not which of the two fences. The rules are the list glyphs'
+  // bars at full width, and the backticks strokes of 1.6 with their round
+  // ends. The two dots of a colon stand nearer each other (3.8) than the
+  // colons do (5), so that the six read as three colons and not as two rows
+  // of dots.
+  const FENCE_RULES = ['<rect x="1" y="1.2" width="14" height="1.4" rx=".7"/>', '<rect x="1" y="13.4" width="14" height="1.4" rx=".7"/>'];
   const CODE_BLOCK_ICON =
-    '<svg viewBox="0 0 16 16"><rect x="1" y="1.2" width="14" height="1.4" rx=".7"/><path d="M1.2 8 4.8 4.4 5.93 5.53 3.46 8 5.93 10.47 4.8 11.6ZM14.8 8 11.2 4.4 10.07 5.53 12.54 8 10.07 10.47 11.2 11.6Z"/><rect x="1" y="13.4" width="14" height="1.4" rx=".7"/></svg>';
+    '<svg viewBox="0 0 16 16">' +
+    FENCE_RULES[0] +
+    '<rect x="2.4" y="5.4" width="1.6" height="5.2" rx=".8" transform="rotate(-32 3.2 8)"/><rect x="7.2" y="5.4" width="1.6" height="5.2" rx=".8" transform="rotate(-32 8 8)"/><rect x="12" y="5.4" width="1.6" height="5.2" rx=".8" transform="rotate(-32 12.8 8)"/>' +
+    FENCE_RULES[1] +
+    "</svg>";
+  const QUARTO_BLOCK_ICON =
+    '<svg viewBox="0 0 16 16">' +
+    FENCE_RULES[0] +
+    '<circle cx="3" cy="6.1" r="1.25"/><circle cx="3" cy="9.9" r="1.25"/><circle cx="8" cy="6.1" r="1.25"/><circle cx="8" cy="9.9" r="1.25"/><circle cx="13" cy="6.1" r="1.25"/><circle cx="13" cy="9.9" r="1.25"/>' +
+    FENCE_RULES[1] +
+    "</svg>";
   const LINK_ICON =
     '<svg viewBox="0 0 16 16"><path d="M6.6 9.4a3 3 0 0 1 0-4.2l2-2a3 3 0 0 1 4.2 4.2l-1 1-1.1-1.1 1-1a1.5 1.5 0 0 0-2.1-2.1l-2 2a1.5 1.5 0 0 0 0 2.1ZM9.4 6.6a3 3 0 0 1 0 4.2l-2 2a3 3 0 0 1-4.2-4.2l1-1 1.1 1.1-1 1a1.5 1.5 0 0 0 2.1 2.1l2-2a1.5 1.5 0 0 0 0-2.1Z"/></svg>';
   // Two H standing on the same line, one the height of the other's cap: the
@@ -25898,7 +26143,7 @@
   // The six of the Insert group, each the glyph the owner picked for it on
   // the same sheet. The equation is the radical with its bar, faint under the
   // hook where the maths goes; the block twin is that radical between the
-  // two rules of the fence, as the code block is the chevrons between
+  // two rules of the fence, as the code block is its backticks between
   // them. The table is two columns and three rows, the head solid and the
   // rows it takes faint. The picture is the frame with the sun and the hill
   // inside it, the drawing every viewer uses. The footnote is a word with
@@ -27923,7 +28168,8 @@
   // written, and a narrow pane, which gathers the row from its right end,
   // keeps it among the last where at the end it went first. The code block
   // stands right of the task list and the music symbols are Insert's alone,
-  // his asks of the same evening. The Alignment button at the head of that
+  // his asks of the same evening; the Quarto block right of the code block,
+  // his ask of 2026-12-17. The Alignment button at the head of that
   // group, left of the unordered list, his asks of 2026-11-26 ("implementa
   // el menú y añádelo a favorito", one button that opens the three, and
   // "haz que el icono esté a la izquierda unordered list"). The Indent
@@ -27942,7 +28188,7 @@
     "undo", "redo", "|",
     "mdm-zoom", "|",
     "mdm-text-font", "headings", "bold", "italic", "link", "|",
-    "alignment", "indent", "unordered-list", "ordered-list", "task-list", "code-block", "|",
+    "alignment", "indent", "unordered-list", "ordered-list", "task-list", "code-block", "quarto-block", "|",
     "insert-equation", "insert-table", "insert-picture",
   ];
 
@@ -28388,6 +28634,7 @@
             { name: "headings", icon: HEADING_ICON, tip: "Heading", menu: headingMenuItems(), caret: true },
             "|",
             { name: "code-block", icon: CODE_BLOCK_ICON, tip: "Code block", key: "C", also: BLOCK_MOD, click: run(toggleCodeBlock), caret: true },
+            { name: "quarto-block", icon: QUARTO_BLOCK_ICON, tip: "Quarto block", key: "Q", also: BLOCK_MOD, click: run(toggleQuartoBlock), caret: true },
             { name: "unordered-list", icon: LIST_ICON, tip: "Unordered list", click: run(toggleList(false)), caret: true },
             { name: "ordered-list", icon: OLIST_ICON, tip: "Ordered list", click: run(toggleList(true)), caret: true },
             { name: "task-list", icon: TASK_ICON, tip: "Task list", key: "T", also: BLOCK_MOD, click: run(toggleTask), caret: true },

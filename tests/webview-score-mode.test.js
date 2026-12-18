@@ -263,6 +263,7 @@ test("the score mode freezes the text: no caret, no typing, no block open, and w
     "heading-1",
     "paragraph",
     "code-block",
+    "quarto-block",
     "line-break",
     "insert-table",
     "insert-symbol",

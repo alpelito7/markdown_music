@@ -549,6 +549,22 @@ D19. **The digit is the level, and a letter names the block that has none**
   and a digit goes to VS Code from the text like any key the page does not
   bind.
 
+  **Q for the Quarto block (2026-12-17, the owner's call).** The code
+  block's twin for a fenced div, `::: {}` over `:::`, takes the code
+  block's chord with a Q: `Ctrl+Shift+Q`, `Cmd+Option+Q` on a Mac. Q is one
+  of the three letters given back on 2026-09-19, for reasons that were the
+  bullets' and the quote's (a mark too short to be worth a chord, and U the
+  desktop's on Linux) and are not the Quarto block's. VS Code 1.151.0 binds
+  neither chord (no keybinding of 3119 or 2607 in `workbench.desktop.main.js`,
+  and none in the extensions installed on the owner's Mac). What stands
+  beside it: `Ctrl+Q` and `Cmd+Q` quit VS Code on Linux and on a Mac
+  (`workbench.action.quit`, primary 2095 on both), so a hand that misses
+  the second modifier quits. Not tried in a real window on a Mac: whether
+  the application menu answers `Cmd+Option+Q` after a click in the dead
+  margin, where the page does not hear it (AppKit gives `Quit` an Option
+  alternate, Quit and Keep Windows, in applications whose Quit item it
+  recognises, which was not read for VS Code).
+
 D20. **The keyboard works in layers** (2026-09-27, the owner's model). A key
   is answered by the innermost layer that is active and binds it, and falls
   outward through the layers that do not, out of the page to VS Code last.
