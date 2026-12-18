@@ -456,14 +456,15 @@ test("every take's alt text is at most three sentences", () => {
 
 // What the take of the score mode is recorded on, where its document was
 // decided and not only written. An organ score, the owner's choice, for the
-// three staves the keys that work across parts need. Its one line set to the
-// full measure, or the system grows to the right as the take writes in it.
-// Nothing written in it: four bars of rests on each staff, since the take
-// begins from nothing and writes every note (the owner, 2026-10-06, "empieza
-// el pentagrama desde cero"; before that both hands were written and the
-// pedal waited). Four bars, so that what the take copies has two empty ones
-// to go into and the line's end two to send down.
-test("the take of the score mode is recorded on an organ score of four empty bars, and ends with its first and third staff copied into the last two", () => {
+// three staves the keys that work across parts need: two manuals in a brace
+// over a pedal, as organ music is engraved (asked about and kept on
+// 2026-11-22). Its one line set to the full measure, or the system grows to
+// the right as the take writes in it. Nothing written in it: two bars of
+// rests on each staff, since the take begins from nothing and writes every
+// note (the owner, 2026-10-06, "empieza el pentagrama desde cero"). Two
+// bars, since the take adds the third (2026-11-22; until then four, two of
+// them for a copy of the first two to go into).
+test("the take of the score mode is recorded on an organ score of two empty bars, adds a third in every part, and fills it", () => {
   const { clips } = require(path.join(ROOT, "tools", "demo-clips", "clips.js"));
   const take = clips.find((c) => c.id === "score-navigation");
   assert.ok(take, "clips.js has no take of the score mode");
@@ -477,21 +478,26 @@ test("the take of the score mode is recorded on an organ score of four empty bar
   const music = abc.filter((l) => /\|/.test(l));
   assert.deepEqual(music, take.before, "the document and the script disagree on the score the take begins on");
   const bars = (line) => line.replace(/\s*\|\]?$/, "").split(" | ");
-  for (const part of music) assert.deepEqual(bars(part), ["z4", "z4", "z4", "z4"], "a staff does not wait as four whole rests: " + part);
-  // What the keys write: two bars in every part and nothing in the two
-  // after, with no rest left among the notes.
+  for (const part of music) assert.deepEqual(bars(part), ["z4", "z4"], "a staff does not wait as two whole rests: " + part);
+  // What the keys write: the two bars in every part, with no rest left
+  // among the notes, and the pedal tied over the barline.
   for (const part of [take.right, take.left, take.pedal]) {
-    assert.deepEqual(bars(part).slice(2), ["z4", "z4"], "the take writes past its second bar: " + part);
-    assert.ok(bars(part).slice(0, 2).every((bar) => !/z/.test(bar)), "the take leaves a rest in what it writes: " + part);
+    assert.equal(bars(part).length, 2, "the take writes past its second bar: " + part);
+    assert.ok(bars(part).every((bar) => !/z/.test(bar)), "the take leaves a rest in what it writes: " + part);
   }
-  // What it is held to at the end: two lines of two bars a part, the right
-  // hand's and the pedal's second line the copy of their first, and the left
-  // hand's second line the two rests it began with.
-  assert.equal(take.written.length, 6);
-  assert.deepEqual(take.written.slice(0, 2).map(bars), [bars(take.right).slice(0, 2), bars(take.right).slice(0, 2)]);
-  assert.deepEqual(take.written.slice(2, 4).map(bars), [bars(take.left).slice(0, 2), ["z4", "z4"]]);
-  assert.deepEqual(take.written.slice(4, 6).map(bars), [bars(take.pedal).slice(0, 2), bars(take.pedal).slice(0, 2)]);
-  // A frame of its own: two systems of three staves do not stand in the
-  // pane the other takes are recorded in.
-  assert.ok(take.settings["window.zoomLevel"] < 2, "the take is framed as the others, where its two systems do not fit");
+  assert.match(take.pedal, /-\s*\|/, "the pedal is not tied over the barline");
+  // A third bar in every part, the same in the two lower ones as their
+  // second (the copy), and one of its own written in the right hand.
+  assert.deepEqual(take.added.map((l) => l.endsWith("| |]")), [true, true, true], "the bar is not added in every part");
+  assert.deepEqual(take.pasted.slice(1).map((l) => /\| (\S+) \| \1 \|\]$/.test(l)), [true, true], "the two lower parts' third bar is not their second");
+  // At the end, the right hand's third bar written in, with no rest.
+  const third = bars(take.third);
+  assert.deepEqual(third.slice(0, 2), bars(take.right), "the right hand's first two bars are not the ones the keys wrote: " + take.third);
+  assert.ok(third.length === 3 && !/z/.test(third[2]), "the right hand's third bar is not written in: " + take.third);
+  // A frame of its own: the side panel the mode brings up leaves the score
+  // too narrow a column in the pane the other takes are recorded in.
+  assert.ok(take.settings["window.zoomLevel"] < 2, "the take is framed as the others, where the side panel leaves its bars no room");
+  // The side panel on its Keys face, the keys of the mode to read beside
+  // the score as they are pressed (the owner, 2026-11-24).
+  assert.equal(take.settings["mdm.scorePanelFace"], "keys", "the take does not show the side panel on its Keys face");
 });

@@ -87,8 +87,8 @@ strips `muted` from a `<video>` and Chrome then shows only its poster.
   whose alt text is the block itself.
 - `score-navigation.mdm` is the document the take of the score mode is
   recorded on: an organ score of two empty bars, which the keys write, give
-  a third bar beside the second in every part, fill partly by a copy and
-  make a repeat with two endings of. That take works from the
+  a third bar beside the second in every part and fill, partly by a copy.
+  That take works from the
   keyboard, so it names each key under the score as it is pressed, with a
   few words on what it does, and leaves each name up long enough to read;
   `MDM_DEMO_KEYS=caps node record.js ...` records it with the keys and no

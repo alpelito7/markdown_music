@@ -23,7 +23,7 @@ The text is the file, and the editor reads it as the export does: Pandoc's Markd
 ## Score navigation
 
 <!-- clip: score-navigation -->
-![With Score navigation on, a click puts a cursor on an empty organ score and the keys write it: 3, 2 and 1 a quarter, a half and a whole note where the arrows stand, Alt or Ctrl with them a note after or before, Ctrl+↓ the part below and Enter a second note in a chord. Ctrl+Shift with the arrows selects two bars in all three parts and walks up to the left hand, which Space leaves out, and Ctrl+C and Ctrl+V copy the right hand and the pedal into the next two bars. The end of the line, dragged to a barline, sets the four bars on two lines, and Space plays the second as the mode is left.](https://raw.githubusercontent.com/alpelito7/markdown_music/main/vscode-mdm/docs/clip-score-navigation.gif)
+![With Score navigation on, the keys write an empty organ score: a dotted quarter, a half after it and an eighth before it, chords with Enter, and the pedal tied over the barline with Ctrl+L. The second bar, chosen in every part, takes a third after it with Alt+B, the left hand and the pedal are copied into it with the right hand left out, and the right hand's is written in. Space plays the three bars as the mode is left.](https://raw.githubusercontent.com/alpelito7/markdown_music/main/vscode-mdm/docs/clip-score-navigation.gif)
 
 **Score navigation**, the first row of the **Score** menu, freezes the text and gives the keys to the scores: a cursor stands on a staff, and what is written there is written into the score's ABC. The row again gives the text back.
 

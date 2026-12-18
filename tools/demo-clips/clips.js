@@ -1333,73 +1333,87 @@ const sounding = () => {
   return !!start && start.classList.contains("abcjs-pushed");
 };
 
+// The player's clock, in seconds, as its face reads it.
+const clockAt = () => {
+  const clock = document.querySelector("#app .abcjs-midi-clock");
+  const m = clock && /(\d+):(\d\d)/.exec(clock.textContent);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+};
+
 // The score mode in one take (asked for on 2026-10-05, "the most of it in
 // the least time", on an organ score, whose three staves give the keys that
-// work across parts something to work on). It begins on nothing: four bars
-// of rests on each of the three staves (the owner, 2026-10-06, "empieza el
-// pentagrama desde cero"; the first two versions began with both hands
-// written and only the pedal to write). The take writes two bars in each
-// part with the keys of the figures, selects them in the right hand and the
-// pedal alone, copies them into the two bars after, sets the four bars on
-// two lines by dragging the first line's end to a barline, and plays the
-// second line.
+// work across parts something to work on). It begins on nothing: two bars of
+// rests on each of the three staves (the owner, 2026-10-06, "empieza el
+// pentagrama desde cero"). The take writes the two bars in every part, adds
+// a third beside the second in all three, copies the left hand and the pedal
+// into it and writes the right hand there, and plays it.
 //
-// What the owner asked of it once the first version had been seen: the
+// What the owner asked of it once the first versions had been seen: the
 // names of the keys on screen and each left up long enough to read; a
-// selection of the first and the third staff, copied and pasted; a note put
-// in between two others with Ctrl or Alt and a figure; and, the day after,
-// the end of the line dragged and not pressed.
+// selection over the staves with one of them left out, copied and pasted;
+// a note put in between two others with Ctrl or Alt and a figure. And on
+// 2026-11-22, the keys the mode had been given since 0.8.0: "ligaduras, add
+// bars y repeticiones", and the bar added with Alt+B to the parts a
+// selection is drawn out over, which he asked for that day and the take
+// shows. The repeat and its endings, which that take made of the second
+// bar and the third, are not in 0.8.2 and are out of its take until they
+// are. Out of the version of 2026-10-06 went the drag of the line's end,
+// which three bars on one line leave nothing to do for, and the two bars
+// copied whole into the two after.
 //
 // The phrase is the take's own, in D over a held tonic: the right hand
-// falls from G to E and settles on F sharp, the left hand's third, E and G,
-// steps up to F sharp and A under it, and the pedal holds D through both
-// bars. It is written to be written quickly. The cursor keeps its height
-// when it goes from one part to the next, so each part begins a step or
-// none from where the last one ended: the right hand stops on its F sharp,
-// which on the bass staff under it is the A the left hand's second chord
-// has on top; the left hand stops on E, a step over the pedal's D. Of the
-// thirteen arrows the phrase costs, none is pressed more than twice
-// running.
+// falls from a dotted G through F sharp to E and settles on F sharp, the
+// left hand's third, E and G, steps up to F sharp and A under it, and the
+// pedal holds D through both bars, tied. In the third bar the right hand
+// goes on down to D, over the left hand's and the pedal's copied in. It is
+// written to be
+// written quickly: the cursor keeps its height when it goes from one part
+// to the next, so each part begins a step or none from where the last one
+// ended.
 //
 // The right hand is where a note is put in between two others: the G and
-// the E are written first, a quarter and a half, and the F sharp between
-// them with Ctrl and the figure. Until the bar's last note is in, the bar is
-// short, which a figure written over a longer rest leaves it (the owner's
-// rule of 2026-10-04, nothing takes time from its neighbours), and the
-// editor keeps the barlines of the three parts together all the same
-// (MDM_BARS.evenBars; the first take of all showed a part's final barline
-// in the middle of the system).
+// the E are written first, a quarter dotted and a half, and the F sharp
+// between them with Ctrl and the eighth's figure. Until the bar's last note
+// is in, the bar is short, which a figure written over a longer rest leaves
+// it (the owner's rule of 2026-10-04, nothing takes time from its
+// neighbours), and the editor keeps the barlines of the three parts
+// together all the same (MDM_BARS.evenBars).
 //
-// What is copied is what the selection holds once the left hand is let go
-// of: the first staff and the third. Pasted over the two empty bars chosen
-// in every part, it fills the right hand and the pedal, and the left hand,
-// which the copy has nothing for, stays the two rests it was.
+// The third bar: the second, chosen in every part, takes a bar after it
+// with Alt+B; the right hand is let go of on the way, so the copy holds the
+// left hand and the pedal only, and taken back before the press, so the bar
+// goes into all three. Pasted from the pedal's bar, where Alt+B leaves the
+// cursor, the two parts go into it, and the right hand's bar, with nothing
+// in it beside the two, is gone into from above and written in (both of
+// these were faults found as this take was planned, 2026-11-22: the bar
+// was no place for the cursor beside music in the others, and a paste went
+// into the end of the bar before).
 //
 // `%%stretchlast true` sets the one line to the full measure from the first
 // frame: left to its own width the system grew to the right as it was
-// written. The frame is taller than the other two takes' (settings): two
-// systems of three staves are 508 px, and the pane of the others is 473.
+// written. The frame is larger in the editor's pixels than the other two
+// takes' (settings), for the side panel the mode brings up beside it.
 //
-//   mouse     the Score navigation button; a click on the right hand's first
-//             rest at the height of its G, which is where the cursor stands
-//   3                             a quarter note there
+//   mouse     the Score navigation row of the Score menu; a click on the
+//             right hand's first rest at the height of its G
+//   3, .                          a quarter note there, dotted
 //   ↓ ↓, Alt+2                    down to E, and a half note after the G
-//   ↑, Ctrl+3                     a quarter on F sharp, put in before the E
+//   ↑, Ctrl+4                     an eighth on F sharp, put in before the E
 //   → →, 1                        the next bar, a whole note
 //   Ctrl+↓                        the left hand, at the height the cursor had
 //   1, ↓ ↓, Enter                 a whole note, and a third under it
 //   ←, ↑, 1, ↓ ↓, Enter           the bar before, the same a step down
 //   Ctrl+↓, ↓, 1, →, 1            the pedal, a whole note a bar
-//   Ctrl+Shift+← (two)            the two bars chosen in every part
-//   Ctrl+Shift+↑ and Space        the left hand walked to, and left out
-//   Ctrl+C                        the right hand and the pedal copied
-//   → →, Ctrl+Shift+→ (two)       the two empty bars chosen in every part
-//   Ctrl+V                        pasted: the left hand keeps its rests
-//   mouse                         a click on the third bar; the first
-//                                 line's end dragged to its second barline:
-//                                 two bars to a line
-//   Space                         played from the cursor, on the second line
-//   mouse                         the button again, out of the mode
+//   Ctrl+L                        the second tied to the first
+//   Ctrl+Shift+←                  the second bar, chosen in every part
+//   Ctrl+Shift+↑ ↑, Space         the right hand walked to, and left out
+//   Ctrl+C                        the left hand and the pedal copied
+//   Ctrl+Shift+Space              the right hand taken back
+//   Alt+B                         a bar after the second, in every part
+//   Ctrl+V                        pasted: the left hand and the pedal
+//   Ctrl+↑ ↑, ↑ ↑, 1              the right hand's third bar, a whole D
+//   mouse, Space                  a click on the first note, played from it
+//   mouse                         the switch of the mode, as it plays
 //
 // Like the other two it ends away from where it began, is put back off
 // camera (after) and dissolves into its first frame.
@@ -1408,29 +1422,33 @@ const scoreNavigation = {
   title: "Score navigation in one take",
   doc: "score-navigation.mdm",
   alt:
-    "With Score navigation on, a click puts a cursor on an empty organ score and the keys write it: 3, 2 and 1 a quarter, a half and a whole note where the arrows stand, Alt or Ctrl with them a note after or before, Ctrl+↓ the part below and Enter a second note in a chord. Ctrl+Shift with the arrows selects two bars in all three parts and walks up to the left hand, which Space leaves out, and Ctrl+C and Ctrl+V copy the right hand and the pedal into the next two bars. The end of the line, dragged to a barline, sets the four bars on two lines, and Space plays the second as the mode is left.",
+    "With Score navigation on, the keys write an empty organ score: a dotted quarter, a half after it and an eighth before it, chords with Enter, and the pedal tied over the barline with Ctrl+L. The second bar, chosen in every part, takes a third after it with Alt+B, the left hand and the pedal are copied into it with the right hand left out, and the right hand's is written in. Space plays the three bars as the mode is left.",
   frameRate: 16,
   needsPiano: true,
   dissolve: 0.6,
   // A frame larger in the editor's own pixels than the other takes' (zoom
-  // level 1 for their 2: 1200x750 for 1000x625, in the same 1440x900
-  // window). Two systems of three staves stand whole in the pane under the
-  // player's row from 1.25 (1146x716), and the side panel, up with the mode
-  // since 2026-10-14 and shown in the take at the owner's word of
-  // 2026-10-15, takes some 290 px of the width: at 1.25 the score was wider
-  // than the column the panel left it, and scrolled. Everything in the
-  // frame is drawn at 83% of the size it has in the other two.
-  settings: { "window.zoomLevel": 1 },
-  // The score before the take, as each part stands once the keys have
-  // written it, and after the paste and the drag, a line of music a line.
-  // The take is held to them on its way (expectMusic), so a key that did
-  // something else stops it, and so are the mode's tests (SM93).
-  before: ["z4 | z4 | z4 | z4 |]", "z4 | z4 | z4 | z4 |]", "z4 | z4 | z4 | z4 |]"],
-  right: "g f e2 | f4 | z4 | z4 |]",
-  left: "[E,G,]4 | [F,A,]4 | z4 | z4 |]",
-  pedal: "D,4 | D,4 | z4 | z4 |]",
-  pasted: ["g f e2 | f4 | g f e2 | f4 |]", "D,4 | D,4 | D,4 | D,4 |]"],
-  written: ["g f e2 | f4 |", "g f e2 | f4 |]", "[E,G,]4 | [F,A,]4 |", "z4 | z4 |]", "D,4 | D,4 |", "D,4 | D,4 |]"],
+  // level 1 for their 2: 1200x750 for 1000x625, in the same window). The
+  // side panel, up with the mode since 2026-10-14 and shown in the take at
+  // the owner's word of 2026-10-15, takes some 290 px of the width: at the
+  // others' size the score's column was too narrow for its bars. Everything
+  // in the frame is drawn at 83% of the size it has in the other two.
+  //
+  // The side panel on its Keys face, the owner's word of 2026-11-24 ("que
+  // sea Keys lo que se quede abierto para que se vea que hay un diccionario
+  // de shortcuts por el que el usuario puede guiarse"): every key of the
+  // mode beside the score as the take presses them. Until then the Buttons
+  // face, the one the panel ships on.
+  settings: { "window.zoomLevel": 1, "mdm.scorePanelFace": "keys" },
+  // The score before the take, and as each beat leaves it, a line of music
+  // a part. The take is held to them on its way (expectMusic), so a key
+  // that did something else stops it, and so are the mode's tests (SM93).
+  before: ["z4 | z4 |]", "z4 | z4 |]", "z4 | z4 |]"],
+  right: "g3/2 f/2 e2 | f4 |]",
+  left: "[E,G,]4 | [F,A,]4 |]",
+  pedal: "D,4- | D,4 |]",
+  added: ["g3/2 f/2 e2 | f4 | |]", "[E,G,]4 | [F,A,]4 | |]", "D,4- | D,4 | |]"],
+  pasted: ["g3/2 f/2 e2 | f4 | |]", "[E,G,]4 | [F,A,]4 | [F,A,]4 |]", "D,4- | D,4 | D,4 |]"],
+  third: "g3/2 f/2 e2 | f4 | d4 |]",
   // What the desktop's clipboard held before the take copied onto it, put
   // back by after(): the rig's VS Code shares the clipboard of the desktop
   // it is started on.
@@ -1471,15 +1489,16 @@ const scoreNavigation = {
     await rig.moveTo(await rest(rig), undefined, { size: 160 });
     if ((await scoreState(rig)).step !== 11) throw new Error("the click did not put the cursor at the height of the G");
 
-    // The right hand: a quarter, a half after it two steps down, a quarter
-    // put in between them, and a whole note in the next bar.
+    // The right hand: a quarter, dotted, a half after it two steps down, an
+    // eighth put in between them, and a whole note in the next bar.
     await key(rig, "3", "a quarter note");
+    await key(rig, ".", "a dot");
     await key(rig, "ArrowDown", "", 150);
     await key(rig, "ArrowDown", "", 260);
     await key(rig, "Alt+2", "a half note, after it");
-    await expectMusic(rig, "Alt+2", ["g e2 | z4 | z4 | z4 |]", rests, rests]);
+    await expectMusic(rig, "Alt+2", ["g3/2 e2 | z4 |]", rests, rests]);
     await key(rig, "ArrowUp", "", 260);
-    await key(rig, "Control+3", "a quarter, before it");
+    await key(rig, "Control+4", "an eighth, before it");
     await key(rig, "ArrowRight", "", 160);
     await key(rig, "ArrowRight", "", 280);
     await key(rig, "1", "a whole note");
@@ -1502,121 +1521,87 @@ const scoreNavigation = {
     await key(rig, "Enter", "", 380);
     await expectMusic(rig, "the left hand", [clip.right, clip.left, rests]);
 
-    // The pedal, a step under where the left hand stopped: two whole notes,
-    // at the same pace.
+    // The pedal, a step under where the left hand stopped: a whole note a
+    // bar, and the second tied to the first, which it is the same D as.
     await key(rig, "Control+ArrowDown", "", 340);
     await key(rig, "ArrowDown", "", 190);
     await key(rig, "1", "", 220);
     await key(rig, "ArrowRight", "", 190);
-    await key(rig, "1", "", 520);
-    await expectMusic(rig, "the pedal", [clip.right, clip.left, clip.pedal]);
+    await key(rig, "1", "", 420);
+    await key(rig, "Control+l", "a tie, to the note before");
+    await expectMusic(rig, "the tie", [clip.right, clip.left, clip.pedal]);
 
-    // From the pedal's second note leftwards: its two notes are the two
-    // bars, chosen in every part.
-    await key(rig, "Control+Shift+ArrowLeft", "select, in every part", 340);
-    await key(rig, "Control+Shift+ArrowLeft", "select, in every part", undefined, { lead: 120 });
-    if ((await scoreState(rig)).picked !== 8) throw new Error("the first two bars are not chosen in all three parts");
-
-    // The left hand walked to and left out: the first staff and the third
-    // stay chosen, and are what is copied.
+    // The second bar chosen in every part, from the pedal's note; the right
+    // hand walked to and left out, so that the copy holds the two parts
+    // under it; and taken back, so that the bar Alt+B adds goes into all
+    // three.
+    await key(rig, "Control+Shift+ArrowLeft", "select, in every part");
+    if ((await scoreState(rig)).picked !== 3) throw new Error("the second bar is not chosen in all three parts");
     await key(rig, "Control+Shift+ArrowUp", "walk the parts");
+    await key(rig, "Control+Shift+ArrowUp", "walk the parts", 360, { lead: 120 });
     await key(rig, "Control+Shift+Space", "leave this one out");
-    if ((await scoreState(rig)).picked !== 6) throw new Error("the left hand is still among the parts chosen");
+    if ((await scoreState(rig)).picked !== 2) throw new Error("the right hand is still among the parts chosen");
     await key(rig, "Control+c", "copy", 900);
+    await key(rig, "Control+Shift+Space", "take it back");
+    if ((await scoreState(rig)).picked !== 3) throw new Error("the right hand was not taken back");
+    await key(rig, "Alt+b", "a bar after it, in every part");
+    await expectMusic(rig, "Alt+B", clip.added);
 
-    // The two bars after them, chosen in every part, and the copy pasted
-    // over: the right hand and the pedal take it, and the left hand, which
-    // the copy has nothing for, keeps its rests.
-    await key(rig, "ArrowRight", "", 170);
-    await key(rig, "ArrowRight", "", 300);
-    await key(rig, "Control+Shift+ArrowRight", "select, in every part", 340);
-    await key(rig, "Control+Shift+ArrowRight", "select, in every part", 700, { lead: 120 });
+    // The cursor is in the new bar of the pedal, where the selection was
+    // drawn out: the copy goes in there, and the left hand's into its own.
     await key(rig, "Control+v", "paste", 0);
-    await rig.waitFor((want) => window.__mdm.view.state.doc.toString().includes(want), { timeout: 5000, arg: clip.pasted[0] });
-    await sleep(950);
-    await expectMusic(rig, "the paste", [clip.pasted[0], clip.left, clip.pasted[1]]);
+    await rig.waitFor((want) => window.__mdm.view.state.doc.toString().includes(want), { timeout: 5000, arg: clip.pasted[2] });
+    await sleep(900);
+    await expectMusic(rig, "the paste", clip.pasted);
 
-    // The cursor onto the third bar, which is where the music will be
-    // played from once it heads the second line. Put there before the
-    // line's end is moved and not after: the paste leaves the cursor on the
-    // pedal's last bar, and the page goes at once to the bar the cursor is
-    // in when that bar leaves the pane (the sixth take, where a press on
-    // the line's end threw the page up a hundred pixels under the
-    // pointer). On the top staff of the third bar it stays in sight when
-    // that bar becomes the head of a second line.
+    // The right hand's bar, up from the pedal's, and a whole D in it, two
+    // steps over where the cursor came up.
+    await key(rig, "Control+ArrowUp", "the part above");
+    await key(rig, "Control+ArrowUp", "", 300);
+    await key(rig, "ArrowUp", "", 150);
+    await key(rig, "ArrowUp", "", 260);
+    await key(rig, "1", "", 520);
+    await expectMusic(rig, "the third bar", [clip.third, clip.pasted[1], clip.pasted[2]]);
+
+    // Space from the head of the tune, which a click on its first note
+    // puts the cursor on. The score is held to standing whole in the pane
+    // with the row the player takes at its head: one the pane cut would
+    // have the page go to it as it began to sound (the sixth take of
+    // 2026-10-05).
     await keysAway(rig);
-    names.bottom = undefined;
-    await rig.pressAt(await onStaff(rig, 0, ".abcjs-notehead", undefined, 4), { size: 24 });
+    await rig.pressAt(await onStaff(rig, 0, ".abcjs-notehead", undefined, 0), { size: 24 });
     await sleep(220);
-
-    // Two bars to a line, with the line's end: the pair of buttons is on
-    // the page while the pointer is on the score, and the tooltip of the
-    // one that takes the end leftwards says that it can be dragged to any
-    // barline as well as pressed, two lines of it, left up long enough to
-    // read. Dragged, the barline the line would end on is washed as the
-    // pointer passes each (the owner's ask of 2026-10-06, where the take
-    // before pressed the button twice); let go on the second, the last two
-    // bars go down to a line of their own.
-    const lineEndButton = async () => {
-      for (let tries = 0; tries < 20; tries++) {
-        const at = await lineEnd(rig, "Move line end left");
-        if (at) return at;
-        await sleep(100);
-      }
-      throw new Error("the button at the end of the first line is not on the page");
-    };
-    const grip = await lineEndButton();
-    await rig.moveTo(grip, undefined, { size: 20 });
-    const said = await rig.readTip();
-    if (!/^Move line end left\n.*drag/.test(said)) throw new Error(`the tooltip of the line's end reads ${JSON.stringify(said)}`);
-    await rig.dragTo({ x: await barlineX(rig, 1), y: grip.y }, undefined, { size: 12, pace: 1.5, hold: 320 });
-    await sleep(260);
-    // Off the score at once: a pointer on it brings up a + at the barline
-    // it is nearest, and the pair at each line's end.
     await rig.moveTo(await aside(rig), undefined, { size: 120 });
-    await expectMusic(rig, "the line's end", clip.written);
-
-    // The page down to hold both lines: the second is drawn half under the
-    // pane's foot, and a line the pane cut would have the page go to it as
-    // it began to sound (the sixth take, where the page turned as Space was
-    // pressed). The score's head to the head of the pane, and both lines
-    // held to standing whole there with the room the player's row takes.
-    const head = await rig.evalFrame(() => {
-      const sc = document.querySelector("#app .cm-scroller");
-      const block = document.querySelector("#app .mdm-score code.language-abc svg").getBoundingClientRect();
-      return Math.max(0, Math.round(sc.scrollTop + block.top - sc.getBoundingClientRect().top - 4));
-    });
-    await rig.smoothScrollTo(head, 560);
-    await sleep(300);
     const fits = await rig.evalFrame(() => {
       const sc = document.querySelector("#app .cm-scroller").getBoundingClientRect();
       const block = document.querySelector("#app .mdm-score code.language-abc svg").getBoundingClientRect();
-      return { over: Math.round(sc.top - block.top), under: Math.round(sc.bottom - 36 - block.bottom) };
+      return { over: Math.round(block.top - sc.top), under: Math.round(sc.bottom - 36 - block.bottom) };
     });
-    if (fits.over > 6 || fits.under < 0) throw new Error(`the two systems do not stand whole in the pane: ${JSON.stringify(fits)}`);
-
-    // Space, from the head of the second line.
+    if (fits.over < 0 || fits.under < 0) throw new Error(`the score does not stand whole in the pane: ${JSON.stringify(fits)}`);
+    await namesUnderScore(rig);
     await key(rig, "Space", "play from the cursor", 0);
     await rig.waitFor(sounding, { timeout: 6000, poll: 40 });
 
-    // Out of the mode while it plays, which the music takes no notice of:
-    // the switch at the head of the side panel, named by its tooltip, and
-    // the panel goes with the mode. The text is the reader's again with
-    // everything the keys wrote in it.
-    await sleep(700);
+    // Out of the mode while it plays, which the music takes no notice of,
+    // in its second bar, two seconds in at a bar of two. The switch at the
+    // head of the side panel, named by its tooltip, and the panel goes with
+    // the mode; the third bar sounds with the text the reader's again.
+    await rig.waitFor(clockAt, { timeout: 9000, poll: 40, arg: undefined });
+    await rig.waitFor(() => {
+      const clock = document.querySelector("#app .abcjs-midi-clock");
+      const m = clock && /(\d+):(\d\d)/.exec(clock.textContent);
+      return !!m && Number(m[1]) * 60 + Number(m[2]) >= 2;
+    }, { timeout: 9000, poll: 40 });
     await keysAway(rig);
     await rig.pressAt(await modeSwitch(rig), { tip: true });
-    // The switch is left to its tooltip for about a second, and the phrase
-    // is two bars long: a press that came after its last note would show a
-    // mode left in silence, which is not what this beat is for.
     if (!(await rig.evalFrame(sounding))) throw new Error("the music had stopped when the mode was left");
     await sleep(260);
     await rig.moveTo(await aside(rig), undefined, { size: 120 });
-    // To the end of the phrase, which the player's face says.
+    // To the end of the tune, which the player's face says.
     await rig.waitFor(() => {
       const start = document.querySelector("#app .abcjs-midi-start");
       return !!start && !start.classList.contains("abcjs-pushed");
-    }, { timeout: 9000, poll: 40 });
+    }, { timeout: 12000, poll: 40 });
     await sleep(200);
     if ((await scoreState(rig)).mode) throw new Error("the take ends inside the mode");
   },

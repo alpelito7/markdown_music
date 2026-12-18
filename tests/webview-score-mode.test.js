@@ -8939,8 +8939,7 @@ test("the keys of the README's take of the mode write the phrase its script expe
   const all = await staves(h.page, 0);
   assert.equal(all.length, 3, "an organ score is three staves");
   const right = all[0];
-  // What stands on the right hand's staff, left to right: its rests before
-  // the take writes, its heads after.
+  // What stands on the right hand's staff, left to right.
   const onRight = (selector) =>
     h.page.evaluate(
       (selector, top, bottom) =>
@@ -8958,11 +8957,11 @@ test("the keys of the README's take of the mode write the phrase its script expe
   assert.equal(await placeText(h.page), "z4");
 
   // The right hand: a quarter over the bar's whole rest, which leaves the
-  // bar short, a half after it two steps down, a quarter put in between
-  // the two, and a whole note in the next bar at the height the cursor
-  // has.
+  // bar short, dotted, a half after it two steps down, an eighth put in
+  // between the two, and a whole note in the next bar at the height the
+  // cursor has.
   await h.page.keyboard.press("3");
-  assert.equal((await lines())[0], "g | z4 | z4 | z4 |]");
+  assert.equal((await lines())[0], "g | z4 |]");
   // Short in the text, and on the staff its barline with the others'
   // (SM95): the first barline of each of the three voices in one place.
   const first = await h.page.evaluate(() =>
@@ -8972,14 +8971,16 @@ test("the keys of the README's take of the mode write the phrase its script expe
     })
   );
   assert.ok(first[0] !== null && first[0] === first[1] && first[1] === first[2], "the barlines after the short bar stand at " + first.join(", "));
+  await h.page.keyboard.press(".");
+  assert.equal((await lines())[0], "g3/2 | z4 |]");
   await press(h.page, "ArrowDown", 2);
   await chord(h.page, ["Alt"], "2");
-  assert.equal((await lines())[0], "g e2 | z4 | z4 | z4 |]");
+  assert.equal((await lines())[0], "g3/2 e2 | z4 |]");
   assert.equal(await placeText(h.page), "e2");
   await h.page.keyboard.press("ArrowUp");
-  await chord(h.page, ["Control"], "3");
-  assert.equal((await lines())[0], "g f e2 | z4 | z4 | z4 |]");
-  assert.equal(await placeText(h.page), "f");
+  await chord(h.page, ["Control"], "4");
+  assert.equal((await lines())[0], "g3/2 f/2 e2 | z4 |]");
+  assert.equal(await placeText(h.page), "f/2");
   await press(h.page, "ArrowRight", 2);
   assert.equal(await placeText(h.page), "z4");
   await h.page.keyboard.press("1");
@@ -8992,92 +8993,67 @@ test("the keys of the README's take of the mode write the phrase its script expe
   assert.equal(await placeText(h.page), "z4");
   assert.equal((await cursor(h.page)).step, 10);
   await h.page.keyboard.press("1");
-  assert.equal((await lines())[1], "z4 | A,4 | z4 | z4 |]");
+  assert.equal((await lines())[1], "z4 | A,4 |]");
   await press(h.page, "ArrowDown", 2);
   await h.page.keyboard.press("Enter");
-  assert.equal((await lines())[1], "z4 | [F,A,]4 | z4 | z4 |]");
+  assert.equal((await lines())[1], "z4 | [F,A,]4 |]");
   await h.page.keyboard.press("ArrowLeft");
   await h.page.keyboard.press("ArrowUp");
   await h.page.keyboard.press("1");
-  assert.equal((await lines())[1], "G,4 | [F,A,]4 | z4 | z4 |]");
+  assert.equal((await lines())[1], "G,4 | [F,A,]4 |]");
   await press(h.page, "ArrowDown", 2);
   await h.page.keyboard.press("Enter");
   assert.deepEqual(await lines(), [take.right, take.left, rests]);
 
   // The pedal: a step under where the left hand stopped, a whole note a
-  // bar.
+  // bar, and the second tied to the first.
   await chord(h.page, ["Control"], "ArrowDown");
   assert.equal((await cursor(h.page)).step, 7);
   await h.page.keyboard.press("ArrowDown");
   await h.page.keyboard.press("1");
   await h.page.keyboard.press("ArrowRight");
   await h.page.keyboard.press("1");
+  assert.equal((await lines())[2], "D,4 | D,4 |]");
+  await chord(h.page, ["Control"], "l");
   assert.deepEqual(await lines(), [take.right, take.left, take.pedal]);
   assert.equal(await placeText(h.page), "D,4");
 
-  // The first two bars in every voice from the pedal's second note, and
-  // the left hand, which is the voice in the middle, let go of: the first
-  // staff and the third are what is copied.
-  for (let i = 0; i < 2; i++) await chord(h.page, ["Control", "Shift"], "ArrowLeft");
-  assert.equal((await inked(h.page)).length, 8);
+  // The second bar in every voice from the pedal's note; the right hand,
+  // walked to, let go of, so that the copy holds the two parts under it;
+  // and taken back, so that the bar Alt+B adds goes into all three.
+  await chord(h.page, ["Control", "Shift"], "ArrowLeft");
+  assert.equal((await inked(h.page)).length, 3);
+  await chord(h.page, ["Control", "Shift"], "ArrowUp");
   await chord(h.page, ["Control", "Shift"], "ArrowUp");
   await chord(h.page, ["Control", "Shift"], "Space");
   const chosen = await inked(h.page);
-  assert.equal(chosen.length, 6);
-  assert.ok(chosen.every((name) => !/^v1 /.test(name)), "a note of the left hand is still chosen: " + chosen.join(", "));
+  assert.equal(chosen.length, 2);
+  assert.ok(chosen.every((name) => !/^v0 /.test(name)), "a note of the right hand is still chosen: " + chosen.join(", "));
   await chord(h.page, ["Control"], "c");
-  assert.deepEqual(await copied(h.page), ["V:RH\ng f e2 | f4\nV:Ped\nD,4 | D,4"]);
+  assert.deepEqual(await copied(h.page), ["V:LH\n[F,A,]4\nV:Ped\nD,4"]);
+  await chord(h.page, ["Control", "Shift"], "Space");
+  assert.equal((await inked(h.page)).length, 3);
+  await chord(h.page, ["Alt"], "b");
+  await sleep(150);
+  assert.deepEqual(await lines(), take.added);
 
-  // The last two bars chosen in every voice and the copy over them: the two
-  // voices it names take it, and the left hand keeps its rests.
-  await press(h.page, "ArrowRight", 2);
-  assert.equal(await placeText(h.page), "z4");
-  await chord(h.page, ["Control", "Shift"], "ArrowRight");
-  await chord(h.page, ["Control", "Shift"], "ArrowRight");
-  assert.equal((await inked(h.page)).length, 6);
+  // Pasted where Alt+B left the cursor, the pedal's new bar: the left hand
+  // goes into its own (SM143).
   await chord(h.page, ["Control"], "v");
-  await h.page.waitForFunction((want) => document.querySelector("#app .mdm-score").getAttribute("data-mdm-source").includes(want), {}, take.pasted[0]);
-  assert.deepEqual(await lines(), [take.pasted[0], take.left, take.pasted[1]]);
+  await h.page.waitForFunction((want) => document.querySelector("#app .mdm-score").getAttribute("data-mdm-source").includes(want), {}, take.pasted[2]);
+  assert.deepEqual(await lines(), take.pasted);
 
-  // The click of the take on the third bar, the right hand's fifth note,
-  // which is where it then plays from.
-  const fifth = (await onRight(".abcjs-notehead"))[4];
-  await h.page.mouse.click(fifth.x, fifth.y);
-  assert.equal(await placeText(h.page), "g");
-  assert.equal((await cursor(h.page)).step, 11);
+  // Up to the right hand's bar, which has nothing in it beside the two
+  // parts' music (SM143), and a whole D in it.
+  await chord(h.page, ["Control"], "ArrowUp");
+  await chord(h.page, ["Control"], "ArrowUp");
+  assert.equal(await placeText(h.page), "");
+  await press(h.page, "ArrowUp", 2);
+  await h.page.keyboard.press("1");
+  assert.deepEqual(await lines(), [take.third, take.pasted[1], take.pasted[2]]);
 
-  // Two bars to a line: the end of the first line taken by the lower
-  // button of its pair, which the take finds by what it reads, and dragged
-  // to the second barline. On the way the barline the line would end on is
-  // under the column, and the pair's tip has said the button can be
-  // dragged, which is what the take waits on it for.
-  const lower = (await ends(h.page, 0)).filter((b) => b.system === 0 && b.way === "earlier")[0];
-  assert.ok(lower && lower.shown && !lower.off, "no button to take the first line's end leftwards");
-  assert.equal(lower.label, "Move line end left");
-  await h.page.mouse.move(lower.x, lower.y, { steps: 2 });
-  await sleep(120);
-  assert.deepEqual(
-    await h.page.evaluate(() => Array.from(document.querySelectorAll("#app .mdm-score-edit__tip--shown span")).map((el) => el.textContent)),
-    ["Move line end left", "Or drag to any barline"]
-  );
-  const second = await h.page.evaluate(() => {
-    const bars = Array.from(document.querySelectorAll("#app .mdm-score code.language-abc svg .abcjs-bar.abcjs-v0"))
-      .map((el) => el.getBoundingClientRect())
-      .sort((a, b) => a.left - b.left);
-    return (bars[1].left + bars[1].right) / 2;
-  });
-  await h.page.mouse.down();
-  await h.page.mouse.move(second, lower.y, { steps: 8 });
-  const marker = await markLook(h.page, "#app .mdm-score-break");
-  assert.ok(Math.abs(marker.middle - second) < 1.5, "the column stands at " + marker.middle + ", the second barline at " + second);
-  await h.page.mouse.up();
-  await sleep(100);
-  assert.deepEqual(await lines(), take.written);
-  assert.equal((await staves(h.page, 0)).length, 6, "the score is not two systems of three staves");
-  // The cursor where the click put it, now at the head of the second line.
-  assert.equal(await placeText(h.page), "g");
   // Nothing was refused on the way: a refusal is said over the cursor.
-  assert.deepEqual(await h.page.evaluate(() => Array.from(document.querySelectorAll("#app .mdm-score-notice")).map((n) => n.textContent)), []);
+  assert.deepEqual(await notices(h.page), []);
   assert.deepEqual(h.errors, []);
   await h.close();
 });
