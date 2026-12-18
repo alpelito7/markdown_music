@@ -4272,17 +4272,27 @@ body {
    every line is already relative. Its box reaches from the bar to the
    words, so that a press on the bar or between it and the words is a press
    on the line, which puts the caret in the div and gives its code back,
-   where the margin would have taken the press for its own. Not on a line of
+   where the margin would have taken the press for its own. Placed from
+   the edge the div is written at (--mdm-div-edge, from the pass after the
+   walk in main.js; the column's edge where it is not written) and not from
+   the line's own text, which a quote, an item or the div's own margin
+   (`margin-left`) sets further in: so it is one straight bar on every row
+   of the div, and the box reaches across the inset to the words. It stood
+   11 px out from each row's text until 2026-12-05, went in with the words
+   of a div set in by its style, and the owner said it could not ("la línea
+   vertical debe quedarse donde estaba antes de indentar") and that it is
+   to stand straight on every row ("haz la barra recta en todas las
+   líneas"). Not on a line of
    a card of source, whose ::after is the spacer the card scrolls by
    (above), and there is no line beside a drawing (a table, a score, display
    maths): the bar pauses beside those, a difference left as it is. */
 #app .cm-content > .cm-line.mdm-div-mark:not(.mdm-code-line, .mdm-math-line, .mdm-table-line, .mdm-fm-line)::after {
   content: "";
   position: absolute;
-  left: calc(-11px * var(--mdm-zoom));
+  left: calc(var(--mdm-div-edge, 0px) - var(--mdm-inset, 0px) - 11px * var(--mdm-zoom));
   top: 0;
   bottom: 0;
-  width: calc(11px * var(--mdm-zoom));
+  width: calc(11px * var(--mdm-zoom) + var(--mdm-inset, 0px) - var(--mdm-div-edge, 0px));
   background: linear-gradient(to right, var(--mdm-chrome-ink) calc(2px * var(--mdm-zoom)), transparent calc(2px * var(--mdm-zoom)));
   opacity: 0.55;
   cursor: pointer;

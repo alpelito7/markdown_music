@@ -6301,6 +6301,149 @@ test("a div centred inside one at the right, a callout of the class, a picture w
   }
 });
 
+// ---------- The indent a style writes ----------
+//
+// `::: {style="margin-left: 2em"}` sets a div in on the page, and the
+// editor sets its lines in by as much (styleMargin in main.js, the owner's
+// ask of 2026-12-05). Each unit as the page reads it, a div in a quote, in
+// an item and in a div, what a div holds, and the cascade of a style's
+// declarations. The editor sets an indent in whole pixels (the inset is a
+// border, which Chrome floors), so a row stands within half a pixel of the
+// page's and the two are compared to the pixel.
+const INDENTED =
+  "Not set in, a paragraph long enough to run over to a second row of the column so that both of its rows can be read.\n\n" +
+  "::: {style=\"margin-left: 2em\"}\nSet in by two em, a paragraph long enough to run over to a second row of the column so that both of its rows can be read.\n\n" +
+  "## A heading set in\n\nThe paragraph under it.\n\n- an item set in\n\n> a quotation set in\n\n```\ncode set in\n```\n:::\n\n" +
+  "::: {style=\"margin-left: 1.5rem\"}\nSet in by a rem and a half.\n:::\n\n" +
+  "::: {style=\"margin-left: 30px\"}\nSet in by thirty pixels.\n:::\n\n" +
+  "::: {style=\"margin-left: 24pt\"}\nSet in by twenty-four points.\n:::\n\n" +
+  "::: {style=\"margin-left: 1cm\"}\nSet in by a centimetre.\n:::\n\n" +
+  "::: {style=\"margin-left: 10%\"}\nSet in by a tenth of the column.\n:::\n\n" +
+  "> ::: {style=\"margin-left: 10%\"}\n> Set in by a tenth of the quotation.\n> :::\n\n" +
+  "- An item\n\n  ::: {style=\"margin-left: 2em\"}\n  Set in by two em in an item.\n  :::\n\n" +
+  "::: {style=\"margin-left: 2em\"}\n::: {style=\"margin-left: 2em\"}\nSet in twice by two em.\n:::\n:::\n\n" +
+  "::: {style=\"margin-left: 2em !important; margin-left: 4em\"}\nSet in by the important two em.\n:::\n\n" +
+  "::: {style=\"margin: 0 0 0 3em\"}\nSet in by the shorthand's three em.\n:::\n\n" +
+  "::: {style=\"margin-left: 2em; margin: 0\"}\nNot set in, the shorthand after it says none.\n:::\n\n" +
+  "::: {style=\"margin-inline-start: 1.5em\"}\nSet in by the logical em and a half.\n:::\n\n" +
+  "::: {style=\"margin-left: 20%\"}\n$$\n\\text{A formula set in} = 1\n$$\n\n| head | two |\n|---|---|\n| a cell set in | x |\n:::\n";
+
+// Where the first letter of each needle stands from the column's left edge,
+// in whatever block holds it (a cell, a formula), unrounded.
+const FIRST_LEFT = function (arg) {
+  const col = document.querySelector(arg.col).getBoundingClientRect();
+  const walk = document.createTreeWalker(document.querySelector(arg.col), NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  let n;
+  while ((n = walk.nextNode())) nodes.push(n);
+  const out = {};
+  arg.needles.forEach((needle) => {
+    const node = nodes.find((t) => t.data.indexOf(needle) >= 0);
+    if (!node) return;
+    const rg = document.createRange();
+    rg.setStart(node, node.data.indexOf(needle));
+    rg.setEnd(node, node.data.indexOf(needle) + 1);
+    out[needle] = rg.getBoundingClientRect().left - col.left;
+  });
+  return out;
+};
+
+test("a div's style that sets it in by margin-left sets its lines in by as much in the editor as on the page, in every unit, inside a quote, an item and a div, with all it holds", { skip }, async () => {
+  fs.writeFileSync(
+    path.join(DIR, "indented.mdm"),
+    "---\nformat:\n  html:\n    embed-resources: true\nfilters:\n  - mdm\n---\n\n" + INDENTED
+  );
+  const look = ["-M", "mdm-text-font:roman", "-M", "mdm-text-align:justify", "-M", "mdm-hyphenation:none", "-M", "mdm-look:light"];
+  const r = spawnSync(MDM, ["render", "indented.mdm", "--to", "html"].concat(look), { cwd: DIR, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  // What each stands in by on the page at the side-by-side width, read off
+  // Quarto 1.11.9 (a column of 664.2 px, an em of 12.96, a rem of 13.77):
+  // the test is of the editor, and these say the page still does it.
+  const placed = {
+    "Not set in, a paragraph": 0,
+    "Set in by two em": 25.92,
+    "A heading set in": 25.92,
+    "The paragraph under it": 25.92,
+    "an item set in": 44.92,
+    "a quotation set in": 39.92,
+    "code set in": 36.17,
+    "Set in by a rem": 20.66,
+    "Set in by thirty": 30,
+    "Set in by twenty-four": 32,
+    "Set in by a centimetre": 37.8,
+    "Set in by a tenth of the column": 66.42,
+    "Set in by a tenth of the quotation": 79.02,
+    "Set in by two em in an item": 44.92,
+    "Set in twice": 51.84,
+    "Set in by the important": 25.92,
+    "Set in by the shorthand": 38.88,
+    "Not set in, the shorthand": 0,
+    "Set in by the logical": 19.44,
+    "A formula set in": null,
+    "a cell set in": null,
+  };
+  const needles = Object.keys(placed);
+  const { open: openEditor } = require("./webview/helpers.js");
+  const h = await openEditor({
+    text: INDENTED,
+    scores: 0,
+    seed: { settings: { textFont: "roman", textAlign: "justify", hyphenation: "none", theme: "light" } },
+  });
+  let editor;
+  let editorRows;
+  try {
+    await h.page.setViewport({ width: SIDE_BY_SIDE_WIDTH, height: 2400 });
+    await h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await new Promise((r) => setTimeout(r, 500));
+    editor = await h.page.evaluate((fn, arg) => eval("(" + fn + ")")(arg), FIRST_LEFT.toString(), { col: "#app .cm-content", needles: needles });
+    editorRows = await h.page.evaluate(
+      (fn, arg) => eval("(" + fn + ")")(arg),
+      ROW_PLACES.toString(),
+      { col: "#app .cm-content", blocks: "#app .cm-content > .cm-line", needles: ["Not set in, a paragraph", "Set in by two em"] }
+    );
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+  const browser = await puppeteer.launch({
+    executablePath: CHROME,
+    args: ["--no-sandbox", "--allow-file-access-from-files"],
+    defaultViewport: { width: SIDE_BY_SIDE_WIDTH, height: 2400 },
+  });
+  OPEN_BROWSERS.add(browser);
+  let page;
+  try {
+    const p = await browser.newPage();
+    await p.goto("file://" + path.join(DIR, "indented.html"), { waitUntil: "networkidle0" });
+    await p.evaluate(() => document.fonts.ready);
+    page = await p.evaluate((fn, arg) => eval("(" + fn + ")")(arg), FIRST_LEFT.toString(), { col: "main.content", needles: needles });
+  } finally {
+    await browser.close();
+    OPEN_BROWSERS.delete(browser);
+  }
+  for (const needle of needles) {
+    assert.ok(typeof page[needle] === "number", "not found on the page: " + needle);
+    assert.ok(typeof editor[needle] === "number", "not found in the editor: " + needle);
+    if (placed[needle] !== null) {
+      assert.ok(Math.abs(page[needle] - placed[needle]) < 0.5, needle + ": the page sets it in by " + page[needle] + ", not " + placed[needle]);
+    }
+    assert.ok(Math.abs(editor[needle] - page[needle]) <= 0.5, needle + ": editor " + editor[needle] + " page " + page[needle]);
+  }
+  // The formula and the table are set across what the div leaves of the
+  // column, as on the page: in from its left edge, and not at the column's.
+  assert.ok(page["a cell set in"] > page["Not set in, a paragraph"] + 132, "the table is not in the div's fifth: " + page["a cell set in"]);
+  // And the paragraph breaks its rows on the same words.
+  const pageRows = await readPlaces("file://" + path.join(DIR, "indented.html"), ["Not set in, a paragraph", "Set in by two em"]);
+  for (const needle of ["Not set in, a paragraph", "Set in by two em"]) {
+    assert.ok(editorRows[needle].length >= 2, needle + " " + JSON.stringify(editorRows[needle]));
+    assert.deepEqual(
+      editorRows[needle].map((row) => row.end),
+      pageRows[needle].map((row) => row.end),
+      needle + ": editor " + JSON.stringify(editorRows[needle]) + " page " + JSON.stringify(pageRows[needle])
+    );
+  }
+});
+
 // The rows ROW_PLACES reads, from an exported page at the side-by-side width.
 async function readPlaces(url, needles, blocks) {
   const browser = await puppeteer.launch({

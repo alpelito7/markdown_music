@@ -8930,8 +8930,9 @@
   // text had, and of those the last marked `!important` if one is, which
   // the page keeps over any written after it (`color: red !important;
   // color: blue` is red, measured on Quarto 1.11.9). Only the colour is
-  // read: the rest of a style (a weight, a size) is drawn on the page alone
-  // (tests/README.md, Pending INKP1). A value is taken only if it is a
+  // read here, and a div's left margin by styleMargin below: the rest of a
+  // style (a weight, a size) is drawn on the page alone (tests/README.md,
+  // Pending INKP1). A value is taken only if it is a
   // colour to CSS, so nothing else can ride into the style it is written
   // into.
   function styleInk(s) {
@@ -8996,6 +8997,74 @@
     const m = /^[ \t>]*:{3,}[ \t]*(?:(\{.*\})|([A-Za-z0-9_-]+)[ \t]*:*[ \t]*$)/.exec(fence);
     return m ? attributeInk(m[1] || "{." + m[2] + "}", weak) : null;
   }
+
+  // ---------- The indent a style writes ----------
+  //
+  // `::: {style="margin-left: 2em"}` sets a div in from the left on the
+  // page, and everything in it with it (the owner asked for it on
+  // 2026-12-05, for lines set in under the one above them). The editor sets
+  // the div's lines in by the same length, as one more level of the frame
+  // they stand in (buildFrame), so a quote, a list, a card or a table in
+  // the div is set in with it, as on the page.
+  //
+  // The length is read as the page reads it, measured on the export of
+  // Quarto 1.11.9 at the editor's 100: an em is the page's prose size, 16px
+  // at the page's factor (12.96, the div's own font size, which is the
+  // body's), whatever the line it lands on is set in; a rem is the page's
+  // root, 17px at that factor (--bs-root-font-size in mdm-look.css, 13.77);
+  // a pixel and the units made of it are the page's own and grow with the
+  // zoom as the rest of the page does (`30px` stood 30 px in, `24pt` 32,
+  // `1cm` 37.78); a percentage is of what holds the div, the column or the
+  // inside of a quote or an item around it (10% stood 66.41 px in, of the
+  // 664.2 of the column, and 65.02 in a quote, of 650.2).
+  //
+  // Of the declarations the page keeps the last one that is valid, and of
+  // those the last marked `!important` if one is, the shorthand `margin`
+  // and the logical `margin-inline(-start)` among them, which set the left
+  // too. Not drawn here, and set apart on the page alone (tests/README.md,
+  // Pending DIP1): a negative margin, which the page hangs out into the
+  // margin and an inset cannot be; a length the editor has no measure of
+  // (`ex`, `ch`, `vw`, `calc()`); a padding; a margin a class of the
+  // document's own CSS gives; and the margin of a callout's or a figure's
+  // div, which Quarto draws in boxes of its own.
+  const PAGE_PX = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6 };
+  function styleMargin(s) {
+    const style = attributeValue(s, "style");
+    if (!style) return null;
+    let left = null;
+    let important = false;
+    style.split(";").forEach(function (declaration) {
+      const m = /^\s*(margin-left|margin-inline-start|margin-inline|margin)\s*:\s*(.*?)\s*(!\s*important\s*)?$/i.exec(declaration);
+      if (!m || !m[2] || !CSS.supports(m[1], m[2])) return;
+      if (important && !m[3]) return;
+      important = !!m[3];
+      const name = m[1].toLowerCase();
+      // The left of a shorthand: its fourth value, or its second of two
+      // and three, or its only one; the first of `margin-inline`. One that
+      // holds a function is a left this cannot tell, and still the left.
+      const values = /\(/.test(m[2]) ? [""] : m[2].split(/\s+/);
+      left =
+        name === "margin" ? values[values.length === 4 ? 3 : values.length > 1 ? 1 : 0]
+        : name === "margin-inline" ? values[0]
+        : m[2];
+    });
+    const m = left ? /^\+?((?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|pt|pc|in|cm|mm|q|em|rem|%)$/i.exec(left) : null;
+    if (!m || !(parseFloat(m[1]) > 0)) return null;
+    const n = parseFloat(m[1]);
+    const unit = m[2].toLowerCase();
+    if (unit === "%") return { pct: n };
+    if (unit === "em") return { css: "calc(" + n + " * 16px * var(--mdm-zoom))" };
+    if (unit === "rem") return { css: "calc(" + n + " * 17px * var(--mdm-zoom))" };
+    return { css: "calc(" + +(n * PAGE_PX[unit]).toFixed(4) + "px * var(--mdm-zoom) / " + PAGE_AT + ")" };
+  }
+  // The indent on a div's opening fence, or null.
+  function fenceMargin(fence) {
+    const m = /^[ \t>]*:{3,}[ \t]*(\{.*\})/.exec(fence);
+    return m ? styleMargin(m[1]) : null;
+  }
+  // Whether this engine has round(), for an indent set in whole pixels
+  // (buildFrame); VS Code 1.85's has not.
+  const ROUND_PX = typeof CSS !== "undefined" && CSS.supports("width", "round(1.5px, 1px)");
 
   // ---------- The colour a class is given ----------
   //
@@ -10053,10 +10122,13 @@
     const frameCache = new Map();
     // Where `steps` levels with a bar and `items` levels of a list end, and
     // with `bar` where the bar of the next level does.
-    const at = function (steps, items, bar) {
+    const at = function (steps, items, bar, indents) {
       const terms = [];
       if (steps) terms.push(steps + " * var(--mdm-frame-step)");
       if (items) terms.push(items + " * var(--mdm-list-step)");
+      (indents || []).forEach(function (indent) {
+        terms.push(indent);
+      });
       if (bar) terms.push("var(--mdm-frame-bar)");
       return terms.length ? "calc(" + terms.join(" + ") + ")" : "0px";
     };
@@ -10070,6 +10142,16 @@
       let callout = null;
       let item = false;
       let marker = null;
+      // The indents of divs (styleMargin), as lengths: no bar, the inset
+      // alone. A percentage is of what the levels outside it leave of the
+      // column (100cqi, .cm-content being the container), as the page's is
+      // of the box that holds the div. Each in whole pixels, as the steps
+      // are: the inset is a border, which Chrome draws floored to a whole
+      // pixel, and 2em at the 100 (25.92) stood the text at 25 where the
+      // page stands it at 25.92; rounded it stands at 26, and an indent is
+      // never more than half a pixel from the page's (tests/README.md, The
+      // indent a style writes).
+      const indents = [];
       levels.forEach(function (level) {
         if (level.kind === "list") {
           items++;
@@ -10077,11 +10159,16 @@
           if (level.first === n) marker = level.marker;
           return;
         }
+        if (level.kind === "indent") {
+          const length = level.pct !== undefined ? "calc(" + level.pct / 100 + " * (100cqi - " + at(steps, items, false, indents) + "))" : level.css;
+          indents.push(ROUND_PX ? "round(" + length + ", 1px)" : length);
+          return;
+        }
         const color =
           level.kind === "quote" ? "var(--mdm-quote-bar)" : "var(--mdm-co-" + level.name + ")";
-        if (end || items) parts.push("transparent " + (end || "0px") + " " + at(steps, items));
-        end = at(steps, items, true);
-        parts.push(color + " " + at(steps, items) + " " + end);
+        if (end || items || indents.length) parts.push("transparent " + (end || "0px") + " " + at(steps, items, false, indents));
+        end = at(steps, items, true, indents);
+        parts.push(color + " " + at(steps, items, false, indents) + " " + end);
         steps++;
         if (level.kind === "quote") quotes++;
         else callout = level.name;
@@ -10092,11 +10179,15 @@
       if (callout) cls += " mdm-co-line mdm-co--" + callout;
       if (item) cls += " mdm-li";
       const bars = parts.length > 1 ? "linear-gradient(to right, " + parts.join(", ") + ")" : "none";
+      const inset = at(steps, items, false, indents);
       return {
         key: key,
         cls: cls,
         marker: marker,
-        style: "--mdm-bars: " + bars + "; --mdm-inset: " + at(steps, items),
+        // Where the line's text stands, which is the edge a div opened on
+        // the line stands its bar at (divBars, below).
+        inset: inset,
+        style: "--mdm-bars: " + bars + "; --mdm-inset: " + inset,
       };
     };
     // The prefix a line carries for the containers around it, level by
@@ -10151,6 +10242,7 @@
         .map(function (level) {
           if (level.kind === "quote") return "q";
           if (level.kind === "callout") return "c:" + level.name;
+          if (level.kind === "indent") return "i:" + (level.pct !== undefined ? level.pct + "%" : level.css);
           // The marker only on the item's first line, where a block that
           // replaces the line takes it into its wrapper.
           return level.first === n
@@ -10291,6 +10383,12 @@
     // The lines of the page breaks it draws, open or shut, which the pass
     // of the shortcodes leaves to it (below).
     const quietBreaks = new Set();
+    // The divs whose code is out of sight, in the order the walk enters
+    // them, outermost first: the rows the bar beside each runs along and
+    // the edge it stands at. And the lines of their ::: that went. The
+    // bars are drawn from these after the walk, when every div is known.
+    const divBars = [];
+    const fenceShut = new Set();
     const inlineDone = new Set();
     quietCode(doc, tree).runs.forEach(function (run) {
       if (region && (run.from < region.from || run.from > region.to)) return;
@@ -10804,6 +10902,18 @@
             }
             if (own && own !== INHERIT_INK) inkLevel(innerFirst, innerLast, own);
           }
+          // The indent of the div's style on the lines inside it, as a level
+          // of their frame (styleMargin says what is read and what is left
+          // to the page). Its fences stay where the div is written, beside
+          // the code they are.
+          if (bare && !DIV_FLOAT.test(text(marks[0].from, marks[0].to))) {
+            const indent = fenceMargin(text(marks[0].from, marks[0].to));
+            const innerFirst = doc.lineAt(marks[0].to).number + 1;
+            const innerLast = marks.length > 1 ? doc.lineAt(marks[marks.length - 1].from).number - 1 : doc.lineAt(n.to).number;
+            if (indent && innerFirst <= innerLast) {
+              frameLevel(doc.line(innerFirst).from, doc.line(innerLast).to, Object.assign({ kind: "indent" }, indent));
+            }
+          }
           if (hideCode) {
             // Its ends on the first and the last row that shows: on a line
             // of code out of sight they left the bar beside a room whose
@@ -10812,12 +10922,14 @@
             let lastInner = marks.length > 1 ? doc.lineAt(marks[marks.length - 1].from).number - 1 : doc.lineAt(n.to).number;
             while (firstInner <= lastInner && quietShut.has(firstInner)) firstInner++;
             while (lastInner >= firstInner && quietShut.has(lastInner)) lastInner--;
+            // At the edge the div is written at, which is where its
+            // opener's line stands its text: the column's edge for a div
+            // at the top, a quote's or an item's inside one. Read off that
+            // line now, which every level around the div is on by the time
+            // the walk enters the div.
             if (firstInner <= lastInner) {
-              const a = doc.line(firstInner).from;
-              const b = doc.line(lastInner).to;
-              lines.mark(a, b, "mdm-div-mark");
-              lines.mark(a, a, "mdm-div-mark--first");
-              lines.mark(b, b, "mdm-div-mark--last");
+              const opener = frameAt(doc.lineAt(marks[0].from).number, false);
+              divBars.push({ first: firstInner, last: lastInner, edge: opener && opener.inset ? opener.inset : "0px" });
             }
           }
           // A div that is a figure (`::: {#fig-tune}`): the paragraph it is
@@ -10873,6 +10985,7 @@
             const line = doc.lineAt(m.from);
             if (hideCode) {
               hideLines(line.from, line.to);
+              fenceShut.add(line.number);
               return;
             }
             // Drawn as a comment is, under the caret and off it: code keeps
@@ -11706,6 +11819,38 @@
       // A line that opens an item is that item's marker's (above).
       if (touched(line.from, line.to)) return;
       walkPrefix(n, line, hide);
+    });
+    // The bar beside a div whose code is out of sight (.mdm-div-mark in
+    // style.css): one straight bar on every row of the div, at the edge the
+    // div is written at, beside a quote's, an item's and a set-in row as
+    // beside a paragraph (the owner, 2026-12-05, "haz la barra recta en
+    // todas las líneas"). It stood 11 px out from each row's own text, and
+    // so broke wherever a quote, an item or the div's own margin set the
+    // text further in (CTP12). A row of a div inside another whose code is
+    // out of sight as well is the outer one's, whose bar runs on past it
+    // where the inner one's ends cut a notch in it. The ends go on the
+    // first and the last row of each that shows, past the lines of :::
+    // and of code that went.
+    const divOwner = new Map(); // line number -> index into divBars
+    divBars.forEach(function (bar, i) {
+      for (let k = bar.first; k <= bar.last; k++) {
+        if (!divOwner.has(k)) divOwner.set(k, i);
+      }
+    });
+    const shut = function (k) {
+      return fenceShut.has(k) || quietShut.has(k);
+    };
+    divOwner.forEach(function (i, k) {
+      const line = doc.line(k);
+      lines.mark(line.from, line.from, "mdm-div-mark");
+      if (divBars[i].edge !== "0px") lines.style(k, "--mdm-div-edge: " + divBars[i].edge);
+      if (shut(k)) return;
+      let p = k - 1;
+      while (p >= 1 && shut(p)) p--;
+      if (divOwner.get(p) !== i) lines.mark(line.from, line.from, "mdm-div-mark--first");
+      let q = k + 1;
+      while (q <= doc.lines && shut(q)) q++;
+      if (divOwner.get(q) !== i) lines.mark(line.from, line.from, "mdm-div-mark--last");
     });
     const firstLine = region ? doc.lineAt(region.from).number : 1;
     const lastLine = region ? doc.lineAt(region.to).number : doc.lines;

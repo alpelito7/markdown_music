@@ -5297,3 +5297,187 @@ test("a citation is in the colour a style writes around it, its link part in the
     await h2.close();
   }
 });
+
+// ---------- The indent a style writes ----------
+//
+// `::: {style="margin-left: 2em"}` sets the div's lines in as the page
+// sets the div in (styleMargin in main.js; html.test.js holds the two
+// surfaces to each other). Here the editor alone: as it is typed, with the
+// caret in the div, at another zoom and in a narrower column, and what it
+// leaves to the page.
+const INDENT_TYPED =
+  "Not set in.\n\n" +
+  "::: {style=\"margin-left: 2em\"}\nSet in by the div.\n\n> A quotation in it.\n\n- An item in it.\n:::\n\n" +
+  "::: {style=\"margin-left: 10%\"}\nSet in by a tenth.\n:::\n\n" +
+  "::: {style=\"margin-left: 30px\"}\nSet in by thirty pixels.\n:::\n\n" +
+  "::: {.callout-note}\nIn a callout of none.\n:::\n\n" +
+  "::: {.callout-note style=\"margin-left: 2em\"}\nIn a callout that names one.\n:::\n\n" +
+  "::: {style=\"padding-left: 2em\"}\nIn a div of padding.\n:::\n\n" +
+  "::: {style=\"margin-left: 20px\"}\nOuter of two.\n\n::: {style=\"margin-left: 20px\"}\nInner of two.\n:::\n\nOuter again.\n:::\n\n" +
+  "> ::: {style=\"margin-left: 20px\"}\n> In a div in a quote.\n> :::\n\n" +
+  "- An item.\n\n  ::: {style=\"margin-left: 20px\"}\n  In a div in an item.\n  :::\n\n" +
+  "::: {style=\"margin-left: 20px\"}\n::: {lang=\"en\"}\nOpened by a div.\n:::\n:::\n";
+
+async function indentsNow(page) {
+  return page.evaluate(() => {
+    const col = document.querySelector("#app .cm-content").getBoundingClientRect();
+    const lines = Array.from(document.querySelectorAll("#app .cm-content > .cm-line"));
+    const line = (t) => lines.find((l) => l.textContent.indexOf(t) >= 0);
+    const left = (t) => {
+      const l = line(t);
+      if (!l) return null;
+      const walk = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = walk.nextNode())) {
+        const i = n.data.indexOf(t);
+        if (i < 0) continue;
+        const rg = document.createRange();
+        rg.setStart(n, i);
+        rg.setEnd(n, i + 1);
+        return Math.round((rg.getBoundingClientRect().left - col.left) * 100) / 100;
+      }
+      return null;
+    };
+    // Where the quote's bar starts: the first stop of the line's gradient
+    // that is not transparent, as the browser computed it.
+    const bar = (() => {
+      const g = getComputedStyle(line("A quotation in it")).backgroundImage;
+      const m = /(?:color\([^)]*\)|rgba?\([^)]*\))\s+([\d.]+)px/g;
+      let s;
+      while ((s = m.exec(g))) if (!/rgba\(0, 0, 0, 0\)/.test(s[0])) return +s[1];
+      return null;
+    })();
+    // Where the bar beside a div whose code is out of sight stands, from
+    // the column's left edge: the line's ::after, placed from inside its
+    // inset; null on a line that has none.
+    const barAt = (t) => {
+      const l = line(t);
+      if (!l || !l.classList.contains("mdm-div-mark")) return null;
+      const box = l.getBoundingClientRect().left - col.left + parseFloat(getComputedStyle(l).borderLeftWidth);
+      return Math.round((box + parseFloat(getComputedStyle(l, "::after").left)) * 100) / 100;
+    };
+    return {
+      column: col.width,
+      plain: left("Not set in"),
+      div: left("Set in by the div"),
+      quote: left("A quotation in it"),
+      bar: bar,
+      item: left("An item in it"),
+      tenth: left("Set in by a tenth"),
+      px: left("Set in by thirty"),
+      calloutNone: left("In a callout of none"),
+      callout: left("In a callout that names"),
+      padding: left("In a div of padding"),
+      opener: left("::: {style=\"margin"),
+      divBar: barAt("Set in by the div"),
+      quoteBar: barAt("A quotation in it"),
+      itemBar: barAt("An item in it"),
+      bareBar: barAt("In a div of padding"),
+      outerBar: barAt("Outer of two"),
+      inner: left("Inner of two"),
+      innerBar: barAt("Inner of two"),
+      innerEnds: ["--first", "--last"].filter((e) => line("Inner of two").classList.contains("mdm-div-mark" + e)),
+      againBar: barAt("Outer again"),
+      quoteDiv: left("In a div in a quote"),
+      quoteDivBar: barAt("In a div in a quote"),
+      itemDiv: left("In a div in an item"),
+      itemDivBar: barAt("In a div in an item"),
+      openedEnds: ["--first", "--last"].filter((e) => line("Opened by a div").classList.contains("mdm-div-mark" + e)),
+    };
+  });
+}
+
+test("a div's margin-left sets its lines in as it is typed, a quote's bar and an item with them, its fences where it is written and its own bar where it stood and straight on every row, by the page's lengths at any zoom and column, and nothing it cannot draw", { skip }, async () => {
+  const h = await open({ text: INDENT_TYPED, scores: 0, height: 1400 });
+  try {
+    await reading(h.page);
+    // At the 100, an em is 16px at the page's 0.81 and in whole pixels: 26.
+    let now = await indentsNow(h.page);
+    assert.equal(now.plain, 0);
+    assert.equal(now.div, 26, JSON.stringify(now));
+    assert.equal(now.bar, 26, "the quotation's bar is not at the indent: " + JSON.stringify(now));
+    assert.equal(now.quote, 26 + 14, JSON.stringify(now));
+    assert.equal(now.item, 26 + 19, JSON.stringify(now));
+    assert.equal(now.tenth, Math.round(now.column / 10), JSON.stringify(now));
+    assert.equal(now.px, 30);
+    // Left to the page: a callout's div, which Quarto draws in a box of its
+    // own, and a padding.
+    assert.equal(now.callout, now.calloutNone, JSON.stringify(now));
+    assert.equal(now.padding, 0);
+    assert.equal(now.opener, null, "the div's code is on screen while it is read");
+    assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null);
+    // The bar beside the div stays where it stood before the div was set
+    // in (the owner, 2026-12-05): where a div that sets nothing in has it,
+    // 11px at the page's 0.81 out of the column. And it stands straight
+    // there on every row of the div (the owner, the same day): on a
+    // quote's and an item's rows, which set the words further in, and on
+    // the rows of a div inside it, with no ends of the inner one's cutting
+    // a notch in it. A div written inside a quote or an item stands its bar
+    // at the quote's or the item's edge, where it is written.
+    const near = (a, b) => typeof a === "number" && Math.abs(a - b) < 0.02;
+    assert.ok(near(now.bareBar, -8.91), "the bar of a div that sets nothing in: " + JSON.stringify(now));
+    assert.ok(near(now.divBar, now.bareBar), "the bar went in with the words: " + JSON.stringify(now));
+    assert.ok(near(now.quoteBar, now.bareBar), "the bar went in on a quote's row: " + JSON.stringify(now));
+    assert.ok(near(now.itemBar, now.bareBar), "the bar went in on an item's row: " + JSON.stringify(now));
+    assert.equal(now.inner, 40, "a div in a div sets in by both: " + JSON.stringify(now));
+    assert.ok(near(now.outerBar, now.bareBar) && near(now.innerBar, now.bareBar) && near(now.againBar, now.bareBar), "the bar went in beside a div inside: " + JSON.stringify(now));
+    assert.deepEqual(now.innerEnds, [], "a div inside cuts a notch in the bar: " + JSON.stringify(now));
+    assert.equal(now.quoteDiv, 14 + 20, JSON.stringify(now));
+    assert.ok(near(now.quoteDivBar, now.bareBar + 14), "a div in a quote: " + JSON.stringify(now));
+    assert.equal(now.itemDiv, 19 + 20, JSON.stringify(now));
+    assert.ok(near(now.itemDivBar, now.bareBar + 19), "a div in an item: " + JSON.stringify(now));
+    // Its ends on the first and the last row that shows: past the ::: of a
+    // div inside it that opens and closes it.
+    assert.deepEqual(now.openedEnds, ["--first", "--last"], "the ends of a bar past the code that went: " + JSON.stringify(now));
+    // Typed over: wider, then what is drawn on the page alone or nowhere
+    // (Pending DIP1), then the shorthand that says none, then the one that
+    // says three em.
+    const steps = [
+      ["margin-left: 2em", "margin-left: 4em", 52],
+      ["margin-left: 4em", "margin-left: -1em", 0],
+      ["margin-left: -1em", "margin-left: 2ex", 0],
+      ["margin-left: 2ex", "margin-left: 2em; margin: 0", 0],
+      ["margin-left: 2em; margin: 0", "margin: 0 0 0 3em", 39],
+    ];
+    for (const [from, to, inset] of steps) {
+      await writeInk(h.page, from, to);
+      await reading(h.page);
+      now = await indentsNow(h.page);
+      assert.equal(now.div, inset, to + " " + JSON.stringify(now));
+      assert.equal(now.quote, inset + 14, to + " " + JSON.stringify(now));
+      assert.ok(near(now.divBar, now.bareBar), to + ": the bar moved " + JSON.stringify(now));
+      assert.ok(near(now.quoteBar, now.bareBar) && near(now.itemBar, now.bareBar), to + ": the bar broke " + JSON.stringify(now));
+      assert.equal(await h.page.evaluate(() => window.__mdm.checkDecorations()), null, to);
+    }
+    // With the caret in the div its code is on screen where it is written,
+    // and its lines stay set in.
+    await setSelection(h.page, await h.page.evaluate(() => window.__mdm.view.state.doc.toString().indexOf("Set in by the div") + 3));
+    await new Promise((r) => setTimeout(r, 300));
+    now = await indentsNow(h.page);
+    assert.equal(now.opener, 0, "the div's code: " + JSON.stringify(now));
+    assert.equal(now.div, 39);
+    // At the zoom's 150 an em and a pixel grow as the page's words do:
+    // 3em is 3 x 16 x 0.81 x 1.5 = 58.32, and 30px 45.
+    await reading(h.page);
+    await postSettings(h.page, { zoom: 150 });
+    await new Promise((r) => setTimeout(r, 300));
+    now = await indentsNow(h.page);
+    assert.equal(now.div, 58, JSON.stringify(now));
+    assert.ok(near(now.divBar, now.bareBar), "at 150 the bar moved " + JSON.stringify(now));
+    assert.ok(near(now.quoteBar, now.bareBar) && near(now.itemBar, now.bareBar) && near(now.innerBar, now.bareBar), "at 150 the bar broke " + JSON.stringify(now));
+    assert.ok(near(now.quoteDivBar, now.bareBar + (now.quote - now.div)), "at 150, a div in a quote: " + JSON.stringify(now));
+    assert.equal(now.px, 45, JSON.stringify(now));
+    assert.equal(now.tenth, Math.round(now.column / 10), JSON.stringify(now));
+    // A tenth is of the column, which a narrower pane narrows.
+    await postSettings(h.page, { zoom: 100 });
+    const wide = (await indentsNow(h.page)).column;
+    await h.page.setViewport({ width: 560, height: 1400 });
+    await new Promise((r) => setTimeout(r, 300));
+    now = await indentsNow(h.page);
+    assert.ok(now.column < wide - 50, "the column did not narrow: " + now.column + " against " + wide);
+    assert.equal(now.tenth, Math.round(now.column / 10), JSON.stringify(now));
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
