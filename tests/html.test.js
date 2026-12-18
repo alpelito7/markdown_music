@@ -358,7 +358,7 @@ function blocks(page) {
   );
 }
 
-test("every music block is engraved, and none is stretched to the column", { skip }, async () => {
+test("every music block is engraved, and each score is drawn at its engraved width, not scaled to the column", { skip }, async () => {
   const h = await open();
   const out = await blocks(h.page);
   assert.equal(out.length, 3);
@@ -366,30 +366,38 @@ test("every music block is engraved, and none is stretched to the column", { ski
     assert.ok(b.svg.width > 0 && b.svg.height > 0, "a block was not engraved");
     assert.equal(b.fitted, true, "a score was left without its box");
   }
-  // Every score is held at the width it was engraved at, and the two that say
-  // nothing about their own are held at abcjs's, which is what the editor
-  // draws them at. The wide ones used to fill the column instead: mdm.js
-  // engraved its measuring pass at the width of the box, so a tune with
-  // nothing to say came out exactly as wide as the page. That reads well and
-  // is not what the editor does, and a responsive SVG scales its whole
-  // drawing, so the staff, the notes and every word on them came out 11%
-  // larger here than there. The export rule (CLAUDE.md) settles which of the
-  // two moves.
+  // Every score is drawn at the width it was engraved at, times the page's
+  // factor, and nothing scales it to the box it sits in. The two that say
+  // nothing about their own width are engraved to the column's 820 units
+  // since 2026-12-17 (evenRows in resources/mdm-rows.js, as the editor
+  // engraves them under mdm.scoreRows "column"), so they come out as wide as
+  // the column by design, and what is held is that the drawing is the
+  // engraving's width and not the box's. It once was the box's: mdm.js
+  // engraved its measuring pass at the width of the box and a responsive SVG
+  // scales its whole drawing, so the staff, the notes and every word on them
+  // came out 11% larger here than in the editor. The export rule (CLAUDE.md)
+  // settles which of the two moves.
   for (const b of out) {
     assert.equal(b.pinned, true, "a score was left to fill the column");
     // A whole number of the engraving's pixels, at the page's factor (drawAt
     // in mdm.js).
-    assert.match(b.maxWidth, /^calc\(\d+px \* var\(--mdm-zoom, 1\)\)$/);
+    const engraving = /^calc\((\d+)px \* var\(--mdm-zoom, 1\)\)$/;
+    assert.match(b.maxWidth, engraving);
+    // The box rounds the engraving up to a whole pixel and Chrome lays out in
+    // 64ths of one, so the drawing sits at most one engraved pixel under the
+    // box's width (266 px of engraving drawn at 215.45 of 215.46, measured).
+    const engraved = Number(b.maxWidth.match(engraving)[1]) * PAGE_AT;
     assert.ok(
-      b.svg.width < b.block.width - 40,
-      "a score was stretched to the column: " + b.svg.width + " of " + b.block.width
+      b.svg.width > engraved - PAGE_AT - 0.05 && b.svg.width < engraved + 0.05,
+      "a score was scaled away from its engraving: drawn at " + b.svg.width +
+        ", engraved at " + engraved
     );
   }
   // %%staffwidth still decides, and decides downwards: the narrow one comes
   // out narrower than a tune that names no width at all. (The two that name
-  // none are not engraved to the same width as each other, and should not be:
-  // abcjs leaves a last line at its natural length, so what they come out at
-  // is what their own music takes.)
+  // none come out at the same width, the column's, a score of one short row
+  // included: the box is the end its rows are laid out to, with the row
+  // starting at its left as a printed page's short last system does.)
   assert.ok(
     out[0].svg.width < out[1].svg.width,
     "%%staffwidth stopped deciding the width: " + out[0].svg.width
@@ -3702,6 +3710,166 @@ test("a score is drawn on the page at the size it is drawn in the editor", { ski
     s.editor.titleInk,
     "the title is drawn a different width on the page"
   );
+});
+
+// A choir of two voices over four rows, as the owner's is in small: names at
+// the head, words under sixteenths that need more than abcjs's 740, the
+// second bar of the third row deleted in the first voice, which the score
+// mode leaves as a bar of nothing, and a last row of one bar.
+const CHOIR = [
+  "X:1",
+  "T:Choir",
+  "M:3/4",
+  "L:1/16",
+  "Q:1/4=400",
+  "%%barnumbers 4",
+  "%%score [S B]",
+  'V:S clef=treble name="Soprano"',
+  'V:B clef=bass name="Bass"',
+  "K:D",
+  "[V:S] fgfe dcde fgfe | fgfe dcde fgfe | d4 e4 f4 | d4 e4 f4 |",
+  "w: la la la la la la la la la la la la | la la la la la la la la la la la la | la la la | la la la",
+  "[V:B] D,4 A,,4 D,4 | D,4 A,,4 D,4 | D,4 A,,4 D,4 | D,4 A,,4 D,4 |",
+  "[V:S] d4 e4 f4 | d4 e4 f4 | d4 e4 f4 | d4 e4 f4 |",
+  "[V:B] D,12 | D,12 | D,12 | D,12 |",
+  "[V:S] d12 | | f12 | d12 |",
+  "[V:B] D,12 | E,12 | F,12 | D,12 |",
+  "[V:S] d12 |]",
+  "[V:B] D,12 |]",
+].join("\n");
+
+// Where each row ends, where the lines of its barlines stand (one place for
+// the barlines of two voices that stand together) and the numbers over them with the
+// place each is at; the empty bars of both voices are told by it.
+const CHOIR_ROWS = function (selector) {
+  const svg = document.querySelector(selector);
+  const round = (x) => Math.round(x);
+  return Array.from(svg.querySelectorAll(":scope > g.abcjs-staff-wrapper")).map((g) => ({
+    end: round(Math.max(...Array.from(g.querySelectorAll(".abcjs-staff")).map((s) => s.getBBox().x + s.getBBox().width))),
+    bars: Array.from(
+      new Set(
+        // The lines and not their group, which holds the number over them.
+        Array.from(g.querySelectorAll(".abcjs-bar path"))
+          .map((b) => b.getBBox())
+          .filter((b) => b.height > 0)
+          .map((b) => round(b.x))
+      )
+    ).sort((a, b) => a - b),
+    numbers: Array.from(g.querySelectorAll(".abcjs-bar-number")).map((n) => n.textContent + " at " + round(n.getBBox().x)),
+  }));
+};
+
+// What the editor does to a score between abcjs's reading of it and its
+// drawing, the page does (resources/mdm-rows.js): until 2026-12-17 a bar
+// deleted in one voice was filled in the editor alone, and on the page that
+// voice came in a bar early, with its barlines between the others' and the
+// numbers over them one bar too low; and the rows end together on both, at
+// the column's edge or, with Full-width systems off, where the longest ends.
+test("a score of several rows ends them on the page where the editor does, at the column or at the longest row, an emptied bar holding its place in both", { skip }, async () => {
+  const text = "A choir.\n\n```abc\n" + CHOIR + "\n```\n";
+  const { open: openEditor } = require("./webview/helpers.js");
+  for (const rows of ["column", "longest"]) {
+    fs.writeFileSync(path.join(DIR, "choir-" + rows + ".mdm"), "---\nfilters:\n  - mdm\n---\n\n" + text);
+    const r = spawnSync(MDM, ["render", "choir-" + rows + ".mdm", "--to", "html", "-M", "mdm-text-font:roman", "-M", "mdm-score-rows:" + rows], { cwd: DIR, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const page = await readCiting(
+      "file://" + path.join(DIR, "choir-" + rows + ".html"),
+      (read) =>
+        new Promise((done) => {
+          const wait = () => (document.querySelector(".mdm-paper svg .abcjs-staff") ? done(eval("(" + read + ")")(".mdm-paper svg")) : setTimeout(wait, 100));
+          wait();
+        }),
+      CHOIR_ROWS.toString()
+    );
+    const h = await openEditor({ text: text, seed: { settings: { textFont: "roman", theme: "light", scoreRows: rows } }, scores: 1, height: 1600 });
+    let editor;
+    try {
+      await h.page.setViewport({ width: SIDE_BY_SIDE_WIDTH, height: 1600 });
+      await h.page.evaluate(() => document.fonts.ready);
+      await new Promise((res) => setTimeout(res, 500));
+      editor = await h.page.evaluate((read) => eval("(" + read + ")")("#app code.language-abc svg"), CHOIR_ROWS.toString());
+      assert.deepEqual(h.errors, []);
+    } finally {
+      await h.close();
+    }
+    assert.equal(page.length, 4, rows);
+    if (rows === "column") assert.ok(Math.abs(page[0].end - 820) <= 1, "the rows do not reach the column's edge: " + page[0].end);
+    else assert.ok(page[0].end > 745 && page[0].end < 815, "no row needed more than 740, or the rows went to the column: " + page[0].end);
+    assert.ok(Math.abs(page[1].end - page[0].end) <= 1 && Math.abs(page[2].end - page[0].end) <= 1, rows + ": the rows end apart on the page: " + page.map((one) => one.end));
+    assert.ok(page[3].end < page[0].end / 2, rows + ": the last row, of one bar, was drawn out");
+    // The last row's is two lines, the thin and the thick.
+    assert.deepEqual(page.map((one) => one.bars.length), [4, 4, 4, 2], rows + ": the barlines of the two voices stand apart on the page: " + JSON.stringify(page.map((one) => one.bars)));
+    assert.deepEqual(page.map((one) => one.numbers.map((n) => n.split(" ")[0])), [["4"], ["8"], ["12"], []], rows + ": the numbers over the bars");
+    // The place of everything, page against editor, to a unit.
+    page.forEach((one, i) => {
+      const other = editor[i];
+      const places = (row) => [row.end].concat(row.bars, row.numbers.map((n) => Number(n.split(" at ")[1])));
+      assert.equal(places(one).length, places(other).length, rows + ", row " + (i + 1) + ": " + JSON.stringify([one, other]));
+      places(one).forEach((x, j) => assert.ok(Math.abs(x - places(other)[j]) <= 1, rows + ", row " + (i + 1) + ": " + JSON.stringify([one, other])));
+    });
+  }
+});
+
+// And it sounds as it is drawn, the page's player playing the tune of the
+// drawing: the voice with the emptied bar comes in again with the other.
+test("on the page a voice with a bar of nothing is played in step with the others", { skip }, async () => {
+  const text =
+    "Two voices.\n\n```{.abc .play}\nX:1\nM:4/4\nL:1/4\nQ:1/4=240\n%%score [A B]\nK:C\n" +
+    "[V:A] c4 | | e4 | f4 |]\n[V:B] C4 | D4 | E4 | F4 |]\n```\n";
+  fs.writeFileSync(path.join(DIR, "emptied.mdm"), "---\nfilters:\n  - mdm\n---\n\n" + text);
+  const r = spawnSync(MDM, ["render", "emptied.mdm", "--to", "html"], { cwd: DIR, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const PIANO = path.join(ROOT, "vscode-mdm", "media", "vendor", "soundfont");
+  const browser = await puppeteer.launch({
+    executablePath: CHROME,
+    args: ["--no-sandbox", "--allow-file-access-from-files", "--autoplay-policy=no-user-gesture-required"],
+  });
+  OPEN_BROWSERS.add(browser);
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.setRequestInterception(true);
+    page.on("request", (req) => {
+      const note = /midi-js-soundfonts\/[^/]+\/(acoustic_grand_piano-mp3\/[A-Za-z0-9]+\.mp3)$/.exec(req.url());
+      if (note && fs.existsSync(path.join(PIANO, note[1]))) {
+        return req.respond({
+          status: 200,
+          contentType: "audio/mpeg",
+          headers: { "access-control-allow-origin": "*" },
+          body: fs.readFileSync(path.join(PIANO, note[1])),
+        });
+      }
+      return /^https?:/.test(req.url()) ? req.abort() : req.continue();
+    });
+    await page.goto("file://" + path.join(DIR, "emptied.html"), { waitUntil: "networkidle0" });
+    await page.waitForFunction(() => document.querySelector(".mdm-audio .abcjs-midi-start"), { timeout: 20000 });
+    await page.click(".mdm-audio .abcjs-midi-start");
+    const lit = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const seen = [];
+          const began = performance.now();
+          const notes = Array.from(document.querySelectorAll(".mdm-paper svg .abcjs-note"));
+          const names = ["c", "e", "f", "C", "D", "E", "F"];
+          function tick() {
+            const start = document.querySelector(".mdm-audio .abcjs-midi-start");
+            const playing = !!start && start.classList.contains("abcjs-pushed");
+            const now = notes.map((n, i) => (n.classList.contains("abcjs-note_selected") ? names[i] : "")).join("");
+            if (now && seen[seen.length - 1] !== now) seen.push(now);
+            if ((!playing && seen.length) || performance.now() - began > 15000) resolve({ notes: notes.length, seen: seen });
+            else requestAnimationFrame(tick);
+          }
+          requestAnimationFrame(tick);
+        })
+    );
+    assert.equal(lit.notes, 7);
+    assert.deepEqual(lit.seen, ["cC", "D", "eE", "fF"], "the notes lit together");
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    OPEN_BROWSERS.delete(browser);
+  }
 });
 
 // ---------- The block the YAML asks for, and the face it is set in ----------

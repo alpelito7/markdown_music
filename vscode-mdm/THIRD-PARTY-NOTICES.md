@@ -11,6 +11,8 @@ Licensed under the MIT licence.
 
 In `media/vendor/abcjs/` and `render/mdm/resources/`.
 
+Its code is changed for one thing, the same in both copies: where the rows of a score end. abcjs asks every row for one width and lets a row that needs more run on by itself; changed, it lays the rows of one score out again to one end, the column's edge or the longest row's, and the last row at the spacing of the row above. The change is a list of exact replacements made to the file abcjs released, kept with its reasons in the repository's `vscode-mdm/vendor-src/abcjs-rows.js`. A tune not marked by `media/mdm-rows.js` is laid out as abcjs lays it out.
+
 `media/mdm-repeats.js` and `render/mdm/resources/mdm-repeats.js` carry
 abcjs's code ported: the resolution of repeats of its synth
 (`src/synth/repeats.js`) and the timing of a tune it replaces

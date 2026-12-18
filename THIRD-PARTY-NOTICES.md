@@ -14,6 +14,8 @@ In `_extensions/mdm/resources/`, `vscode-mdm/media/vendor/abcjs/` and
 `vscode-mdm/render/mdm/resources/`. The three copies are pinned byte for byte
 by the test suite.
 
+Its code is changed for one thing, the same in the three copies: where the rows of a score end. abcjs asks every row for one width and lets a row that needs more run on by itself; changed, it lays the rows of one score out again to one end, the column's edge or the longest row's, and the last row at the spacing of the row above. The change is a list of exact replacements in `vscode-mdm/vendor-src/abcjs-rows.js`, which argues it and writes the three copies from the file abcjs released; `tests/score-rows.test.js` takes them back out and holds what is left to that file. A tune not marked by `vscode-mdm/media/mdm-rows.js` is laid out as abcjs lays it out.
+
 `mdm-repeats.js`, in `vscode-mdm/media/` and in the `resources/` of both
 render trees, carries abcjs's code ported: the resolution of repeats of its
 synth (`src/synth/repeats.js`) and the timing of a tune it replaces

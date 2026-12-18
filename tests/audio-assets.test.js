@@ -81,6 +81,7 @@ test("the harness mirrors the audio globals the real webview gets", () => {
   );
   assert.match(harness, /<script src="[^"]*vendor\/abcjs\/abcjs-basic-min\.js"><\/script>/);
   assert.match(harness, /<script src="[^"]*\/media\/mdm-repeats\.js"><\/script>/);
+  assert.match(harness, /<script src="[^"]*\/media\/mdm-rows\.js"><\/script>/);
   assert.ok(harness.includes("window.MDM_SOUNDFONT"));
   assert.ok(harness.includes("abcjs-audio.css"));
   assert.ok(harness.includes("vendor/cm6/cm6.bundle.js"));

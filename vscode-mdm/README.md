@@ -71,6 +71,7 @@ The row of favorites holds what is used on every page: the outline of the headin
   - **Notes**, **Bars**, **Move and select**: what the keys of Score navigation do, each beside its key.
   - **Follow the playhead**: the page scrolls to keep the sounding system in view while a tune plays; turned off, it stays where you are reading.
   - **Score fill**, **Ink staff lines**, **Scores at the left**: a paper, slate or brass ground under the scores, staff lines in ink rather than gray, and scores at the left rather than centred.
+  - **Full-width systems**: on unless you turn it off, it ends every row of a score at the edge of the column, where the text ends; turned off, the rows end where the longest one ends. Nothing is scaled, and the last row ends where its music ends unless it comes close to the edge. An export lays the rows out as the editor does.
 - **Export**: the document, and the audio of its scores (below).
 
 ### Export

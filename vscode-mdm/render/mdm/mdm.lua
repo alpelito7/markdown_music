@@ -191,6 +191,10 @@ local function read_look(meta)
     staff_lines = meta_word(meta, "mdm-staff-lines", { gray = true, ink = true }, "gray"),
     score_fill = meta_word(meta, "mdm-score-fill", SCORE_FILLS, "none"),
     score_align = meta_word(meta, "mdm-score-align", { center = true, left = true }, "center"),
+    -- Where the rows of a score end: at the edge of the column, which is the
+    -- editor's default (mdm.scoreRows) and so the fallback here too, or where
+    -- the longest row ends. resources/mdm-rows.js does it, on the page.
+    score_rows = meta_word(meta, "mdm-score-rows", { column = true, longest = true }, "column"),
     -- The face the words are set in: the roman is Latin Modern, carried by
     -- this extension, and the sans is what the page and the paper have always
     -- been set in, which is why it is the fallback here. The editor names it
@@ -286,6 +290,8 @@ local function look_css(l)
   -- to the colour the score is drawn in, which is what the editor does by
   -- letting its rule miss them.
   put("staff-fill", l.staff_lines == "gray" and side.staff or "currentColor")
+  -- Read by mdm.js as each score is drawn, and spent by no rule.
+  put("score-rows", l.score_rows or "column")
   local fill = SCORE_FILLS[l.score_fill]
   if fill then
     put("score-fill", dark and fill.dark or fill.light)
@@ -1427,7 +1433,7 @@ local function ensure_html_deps()
   quarto.doc.add_html_dependency({
     name = "mdm-abcjs",
     version = "6.7.0",
-    scripts = { "resources/abcjs-basic-min.js", "resources/mdm-repeats.js", "resources/mdm.js" },
+    scripts = { "resources/abcjs-basic-min.js", "resources/mdm-repeats.js", "resources/mdm-rows.js", "resources/mdm.js" },
     stylesheets = { "resources/abcjs-audio.css", "resources/mdm.css" },
   })
 end

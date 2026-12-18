@@ -104,6 +104,10 @@ const SETTINGS = {
   scoreFill: ["none", "paper", "slate", "brass"],
   staffLines: ["gray", "ink"],
   scoreAlign: ["center", "left"],
+  // The column first: every row of a score ends at the edge of the column,
+  // until the Full-width systems row of the Score menu ends them where the
+  // longest does (the owner, 2026-12-17).
+  scoreRows: ["column", "longest"],
   // Hidden first: a header is put away until it is asked for (headerOpen,
   // in the provider).
   frontMatter: ["hidden", "shown"],
@@ -510,6 +514,11 @@ function exportLook(document, text) {
       "mdm-score-fill:" + settings.scoreFill,
       "-M",
       "mdm-score-align:" + settings.scoreAlign,
+      // And where the rows of a score end, named on every render: the filter
+      // falls back to the column, which is the editor's default, but a page
+      // says what the editor shows and not what both happen to default to.
+      "-M",
+      "mdm-score-rows:" + settings.scoreRows,
       // The face the editor is showing the words in. Named on every render,
       // the roman included, because the filter's own fallback is the sans:
       // `bin/mdm render` passes no look at all and keeps the page it always
@@ -4857,6 +4866,7 @@ window.MDM_PALETTE = ${inlineJson(readPalette())};
 <script src="${mediaUri}/vendor/cm6/cm6.bundle.js"></script>
 <script src="${mediaUri}/vendor/abcjs/abcjs-basic-min.js"></script>
 <script src="${mediaUri}/mdm-repeats.js"></script>
+<script src="${mediaUri}/mdm-rows.js"></script>
 <script src="${mediaUri}/hyphenation-patterns.js"></script>
 <script src="${mediaUri}/mdm-hyphenation.js"></script>
 <script src="${mediaUri}/mdm-audio.js"></script>

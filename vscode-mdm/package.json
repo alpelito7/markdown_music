@@ -86,6 +86,16 @@
           "default": "center",
           "description": "Where a rendered score sits across the pane. Only scores narrower than the pane are affected; a full-width one fills the line either way."
         },
+        "mdm.scoreRows": {
+          "type": "string",
+          "enum": ["column", "longest"],
+          "enumDescriptions": [
+            "Every row of a score ends at the edge of the column, where the text ends, as printed music is laid out to its margins.",
+            "Every row of a score ends where its longest row ends."
+          ],
+          "default": "column",
+          "description": "Where the rows (systems) of a score of several end, in the editor and in an export. Nothing is scaled: the room is shared out between the notes. Either way the last row ends where its music ends unless it comes within 15% of the end (%%stretchlast in the score overrides that), and a row that needs more than the column runs past it alone and scrolls. The Full-width systems row of the Score menu switches between the two."
+        },
         "mdm.frontMatter": {
           "type": "string",
           "enum": ["hidden", "shown"],

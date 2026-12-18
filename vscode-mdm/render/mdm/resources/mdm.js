@@ -892,6 +892,30 @@
       paddingleft: 0,
       paddingright: 0,
     };
+    // The bars short in one voice filled, the empty ones counted in the
+    // numbers over the staff and the rows ended together, as the editor does
+    // between abcjs's reading of the score and its drawing
+    // (resources/mdm-rows.js, which says why). The player below plays the
+    // tune of this drawing, so it sounds as it is drawn. Where the rows end,
+    // at the column or at the longest row, is the editor's to say: mdm.lua
+    // writes it as --mdm-score-rows with the rest of the look. On a fill the
+    // rows end where its ground begins, which mdm.lua writes as
+    // --mdm-score-pad-inline, 0 with no fill.
+    params.afterParsing = function (tune) {
+      var rows = window.MDM_ROWS;
+      if (!rows) return tune;
+      var look = window.getComputedStyle ? getComputedStyle(document.documentElement) : null;
+      var end = look ? look.getPropertyValue("--mdm-score-rows").trim() : "";
+      var ground = look ? parseFloat(look.getPropertyValue("--mdm-score-pad-inline")) : 0;
+      rows.evenRows(tune, end === "longest" ? "longest" : "column", ground > 0);
+      try {
+        rows.evenBars(tune);
+        rows.numberBars(ABCJS, tune, source);
+      } catch (e) {
+        // A tune this cannot count is drawn and played as abcjs reads it.
+      }
+      return tune;
+    };
     var format = scoreFormat();
     if (format) params.format = format;
     var visual = ABCJS.renderAbc(paper, source, params)[0];

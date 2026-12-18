@@ -3189,7 +3189,18 @@ test("a score with an ending for turns 1 and 3 is lit, walked and ended as it so
               bar: bar,
               x: line ? parseFloat(line.getAttribute("x1")) : null,
               lo: Math.min.apply(null, boxes.map((b) => b.x)) - 12,
-              hi: Math.max.apply(null, boxes.map((b) => b.x + b.width)) + 45,
+              // To where the line goes from the bar's last note: the next
+              // head of the drawing, or the bar's closing barline after the
+              // last. 45 past the last head was that in abcjs's 740; in a
+              // row drawn out to the column's edge (2026-12-17) the line
+              // stood 49.9 past the B ending the first bar 53 ms before the
+              // ink went on, and 45.03 past the last G on its barline.
+              hi: Math.max(
+                Math.max.apply(null, boxes.map((b) => b.x + b.width)) + 45,
+                ...(svg.querySelector(".abcjs-note.abcjs-m" + (bar + 1))
+                  ? Array.from(svg.querySelectorAll(".abcjs-note.abcjs-m" + (bar + 1))).map((n) => n.getBBox().x)
+                  : Array.from(svg.querySelectorAll(".abcjs-bar.abcjs-m" + bar)).map((n) => n.getBBox().x + n.getBBox().width))
+              ),
             });
           }
           if ((!playing && out.length) || performance.now() - began > 15000) resolve(out);

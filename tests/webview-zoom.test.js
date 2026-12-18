@@ -236,8 +236,11 @@ test("at 100% the page is set at 0.81 of the sheet's lengths, and 100 is what a 
   assert.equal(seen.zoomed, false);
   assert.equal(seen.reading, 0, "the reading of the zoom is drawn at 100");
   // The score at 0.81 of the size it is engraved at, which is the size the
-  // page prints it at (html.test.js holds the two surfaces together at 100).
-  assert.ok(Math.abs(seen.svg[0] - PAGE * seen.svg[1]) < 0.01, "the score is drawn " + seen.svg[0] + " wide for " + seen.svg[1]);
+  // page prints it at (html.test.js holds the two surfaces together at 100),
+  // within the 1/64 of a pixel Chrome lays a box out in: engraved at the
+  // column's 820 since its rows end there (2026-12-17), it is 664.2, laid
+  // out at 664.1875.
+  assert.ok(Math.abs(seen.svg[0] - PAGE * seen.svg[1]) <= 1 / 64, "the score is drawn " + seen.svg[0] + " wide for " + seen.svg[1]);
   const s = await h.page.evaluate(SIZES);
   // The lengths the sheet names, at 0.81; the air over the first line in
   // whole pixels (ZM02 says why), a border in whole pixels too.
@@ -257,7 +260,10 @@ test("at 100% the page is set at 0.81 of the sheet's lengths, and 100 is what a 
   near("number", 16);
   near("callout", 10);
   near("rule", 2);
-  near("score", 740, 0.1);
+  // Its rows end at the column's edge (MDM_ROWS.evenRows, Full-width
+  // systems, on by default since 2026-12-17), so it is engraved 820 wide,
+  // the column's width, where abcjs's own 740 was the width before.
+  near("score", 820, 0.1);
   assert.deepEqual(s.chrome, { bar: 35, word: "13px", number: "11px", margin: "50px", rail: 24 });
   assert.deepEqual(h.errors, []);
   await h.close();
@@ -898,10 +904,13 @@ test("at a zoom in a pane narrower than its column, the prose rewraps, each bloc
   assert.ok(seen.page[0] <= seen.page[1], "the page scrolls sideways: " + seen.page);
   assert.ok(seen.score[0] > seen.score[1], "the score does not scroll inside its box: " + seen.score);
   // A fill gives way before the drawing does, at the drawing's size at the
-  // zoom: at 150% the score (740 drawn at 899.1, the page's 0.81 of 1110) is
-  // wider than a column of 850, and its fill keeps no padding beside it. The
-  // pane was 1050 at 0.9 (999 against 950), where at 0.81 the drawing fits
-  // that column with 15.55px of fill on each side.
+  // zoom: at 150% the score (794.4 drawn at 965.2, the page's 0.81 of
+  // 1191.6) is wider than a column of 850, and its fill keeps no padding
+  // beside it. On a fill its rows end where the ground begins, 12.8 inside
+  // either edge of the column's 820 (MDM_ROWS.evenRows, since 2026-12-17);
+  // before, it was abcjs's 740, and the pane was 1050 at 0.9 (999 against
+  // 950), where at 0.81 that drawing fitted the column with 15.55px of fill
+  // on each side.
   await h.page.setViewport({ width: 950, height: 1800 });
   await postSettings(h.page, { frontMatter: "hidden", zoom: 150, scoreFill: "paper" });
   await sleep(400);
@@ -922,7 +931,7 @@ test("at a zoom in a pane narrower than its column, the prose rewraps, each bloc
     };
   });
   assert.equal(filled.column, 850);
-  assert.ok(Math.abs(filled.drawing - 740 * 1.5 * PAGE) < 0.05, "the drawing is " + filled.drawing + " wide");
+  assert.ok(Math.abs(filled.drawing - (820 - 2 * 12.8) * 1.5 * PAGE) < 0.05, "the drawing is " + filled.drawing + " wide");
   assert.ok(filled.drawing > filled.column, "the drawing fits the column, so this reads nothing");
   assert.equal(filled.padding, "0px", "the fill keeps a padding beside a drawing wider than the column");
   assert.deepEqual(h.errors, []);

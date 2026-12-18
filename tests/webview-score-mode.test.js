@@ -4889,6 +4889,13 @@ test("back from another window with Alt let go before Tab, the release of Tab th
 // pone la nota y vuelvo a bajar el pentagrama vuelve a su posición original."
 test("past the drawing's ink the cursor is given the room a note there would have: the staff moves as it will for the note, stays as the note is written, and comes back with the cursor (SM70)", { skip }, async () => {
   const h = await open({ text: notesDoc("C2 z2 z4 | z8 |]") + "\nAfter the score.\n", scores: 1 });
+  // The drawing's own box out of the mode, which leaving it gives back: its
+  // row in a box as wide as the column, where under the mode it is in
+  // abcjs's 740 (S29 in tests/README.md).
+  const own = await h.page.evaluate(() => {
+    const svg = document.querySelector("#app .mdm-score code.language-abc svg");
+    return [svg.getAttribute("viewBox"), Number(svg.getAttribute("height"))];
+  });
   await pressMode(h.page);
   await h.page.keyboard.press("ArrowRight");
   assert.equal(await placeText(h.page), "z2");
@@ -4991,7 +4998,7 @@ test("past the drawing's ink the cursor is given the room a note there would hav
     const svg = document.querySelector("#app .mdm-score code.language-abc svg");
     return [svg.getAttribute("viewBox"), Number(svg.getAttribute("height")), svg.hasAttribute("data-mdm-room")];
   });
-  assert.deepEqual(left, [was.box, was.height, false]);
+  assert.deepEqual(left, [own[0], own[1], false]);
   assert.deepEqual(h.errors, []);
   await h.close();
   // Two scores: the room goes with the cursor from one to the other.

@@ -614,6 +614,7 @@ function settingsMessage(overrides) {
         scoreFill: "none",
         staffLines: "gray",
         scoreAlign: "center",
+        scoreRows: "column",
         outline: "hidden",
         outlineWidth: 250,
         scorePanel: "hidden",

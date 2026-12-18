@@ -116,6 +116,7 @@ test("hostile setting values never reach the webview HTML", () => {
     "mdm.scoreFill": "x y",
     "mdm.staffLines": 42,
     "mdm.scoreAlign": "left; drop",
+    "mdm.scoreRows": "longest; drop",
     "mdm.frontMatter": null,
     "mdm.code": "shown; drop",
     "mdm.codeWrap": "wrap; drop",
@@ -141,6 +142,7 @@ test("hostile setting values never reach the webview HTML", () => {
     scoreFill: "none",
     staffLines: "gray",
     scoreAlign: "center",
+    scoreRows: "column",
     frontMatter: "hidden",
     code: "hidden",
     codeWrap: "scroll",
@@ -165,6 +167,7 @@ test("valid setting values pass through to the webview HTML", () => {
     "mdm.scoreFill": "brass",
     "mdm.staffLines": "ink",
     "mdm.scoreAlign": "left",
+    "mdm.scoreRows": "longest",
     "mdm.frontMatter": "shown",
     "mdm.code": "shown",
     "mdm.codeWrap": "wrap",
@@ -186,6 +189,7 @@ test("valid setting values pass through to the webview HTML", () => {
     scoreFill: "brass",
     staffLines: "ink",
     scoreAlign: "left",
+    scoreRows: "longest",
     frontMatter: "shown",
     code: "shown",
     codeWrap: "wrap",
@@ -4565,6 +4569,7 @@ test("the export carries the look the editor is showing", async () => {
       "mdm.scoreFill": "brass",
       "mdm.staffLines": "ink",
       "mdm.scoreAlign": "left",
+      "mdm.scoreRows": "longest",
     },
     seedTheme("#e6db74")
   );
@@ -4573,6 +4578,7 @@ test("the export carries the look the editor is showing", async () => {
   assert.equal(look["mdm-score-fill"], "brass");
   assert.equal(look["mdm-staff-lines"], "ink");
   assert.equal(look["mdm-score-align"], "left");
+  assert.equal(look["mdm-score-rows"], "longest");
   // Nothing travels about the header: the editor draws the title block the
   // YAML asks for whether the header's source is open or put away, so the
   // page opens with it, which is what the filter does when it is told
@@ -4587,6 +4593,10 @@ test("the export carries the look the editor is showing", async () => {
   // an export that said nothing would come out in a face the editor is not
   // showing.
   assert.equal(look["mdm-text-font"], "roman", "the default face did not travel");
+  // Where the rows of a score end, on every render for the same reason,
+  // though the column is the editor's default and the filter's fallback
+  // alike: the look says what the editor shows.
+  assert.equal(plain["mdm-score-rows"], "column", "the default end of the rows did not travel");
   const sans = lookOf(
     await exportWith("html", { "mdm.textFont": "sans" }, seedTheme("#e6db74"))
   );
@@ -5633,6 +5643,20 @@ test("the page loads the walk of the repeats before the editor that engraves wit
   const main = h.html.indexOf("/main.js");
   assert.ok(repeats !== -1, "mdm-repeats.js is not on the page");
   assert.ok(repeats < main, "main.js runs before the module it times the cursor with");
+});
+
+// media/mdm-rows.js is what main.js gives a score before abcjs draws it
+// (score-rows.test.js): a bar short in one voice filled, and the rows ended
+// together. mdm-bars.js takes the first of the two from it as it loads, so
+// it goes before both; missing, the panel comes up with no score editing.
+test("the page loads the rows of a score before the module and the editor that use them", () => {
+  const h = boot("Body\n");
+  const rows = h.html.indexOf("/mdm-rows.js");
+  const bars = h.html.indexOf("/mdm-bars.js");
+  const main = h.html.indexOf("/main.js");
+  assert.ok(rows !== -1, "mdm-rows.js is not on the page");
+  assert.ok(rows < bars, "mdm-bars.js runs before the module it takes evenBars from");
+  assert.ok(rows < main, "main.js runs before the module it ends the rows with");
 });
 
 // ---------- A link followed from the editor ----------

@@ -27,11 +27,11 @@
 // (restMusic, verifyRests).
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require("./mdm-rows.js"));
   } else {
-    root.MDM_BARS = factory();
+    root.MDM_BARS = factory(root.MDM_ROWS);
   }
-})(typeof globalThis === "object" ? globalThis : this, function () {
+})(typeof globalThis === "object" ? globalThis : this, function (rows) {
   "use strict";
 
   // ---------- Lines of source ----------
@@ -205,7 +205,7 @@
   // barsOf gives the second barline of `C | | G` to the bar of the G, so a
   // voice with an empty bar has one bar fewer there than the voices it
   // stands beside. A barline closes a bar here once anything stands before
-  // it on the line, a barline included, as closedBars counts them.
+  // it on the line, a barline included, as closedBars counts them (mdm-rows.js).
   function columnsOf(elems, music) {
     const bars = [];
     let run = [];
@@ -1814,27 +1814,6 @@
       }
     }
     return meter;
-  }
-
-  // A bar of a meter, in whole notes (C and C| are a whole note, 2+3/8 is
-  // five eighths), or null for no meter and for one this does not read.
-  function meterLength(meter) {
-    if (!meter) return null;
-    if (meter.type === "common_time" || meter.type === "cut_time") return 1;
-    if (!meter.value || !meter.value.length) return null;
-    let sum = 0;
-    for (let i = 0; i < meter.value.length; i++) {
-      let num = 0;
-      String(meter.value[i].num)
-        .split("+")
-        .forEach(function (part) {
-          num += Number(part);
-        });
-      const den = Number(meter.value[i].den);
-      if (!(num > 0) || !(den > 0)) return null;
-      sum += num / den;
-    }
-    return sum;
   }
 
   // What follows `z` for a rest `length` whole notes long where the unit is
@@ -6770,175 +6749,6 @@
     return REASONS[reason] || REASONS.unsafe;
   }
 
-  // ---- The barlines of a line kept together ----
-  //
-  // A bar that is shorter in one voice than in the others. The keys of the
-  // score mode leave them on the way to a full one (a figure written over a
-  // longer rest takes its own length and nothing more, the owner's rule of
-  // 2026-10-04), and abcjs sets every voice of a line by the time its notes
-  // add up to: the short voice's barline stood where its notes ended, in the
-  // middle of the system, and everything after it on the line was drawn, and
-  // sounded, that much early. Seen on an organ score while the README's take
-  // of the mode was recorded (2026-10-05): a half note written over the
-  // pedal's whole rest, and the pedal's final barline under the third beat
-  // of the two manuals.
-  //
-  // So the time a bar is missing is given back to it as a rest that is not
-  // drawn, in the tune abcjs has parsed and never in the text: the bar reads
-  // as short in the document, which is what it is, and on the staff its
-  // barline stands with the others, the room after its last note empty. The
-  // same is done to the tune the synth plays and to the one an audio file is
-  // written from (evenScoreBars in main.js), so the gap sounds as the
-  // silence it is and the voices are together after it.
-  //
-  // Only where the voices disagree and at least one of them has a bar that
-  // is not the length its meter gives it: two voices under two meters (3/4
-  // over 4/4) have bars of two lengths that are both right, and an upbeat is
-  // short in every voice alike. A line whose voices do not close the same
-  // number of bars, or that holds a rest of several bars (Z), is left as
-  // abcjs reads it, since nothing there says which bar goes with which. What
-  // comes after a line's last barline is left too: no barline is waiting
-  // for it. A voice laid over another with `&` is a voice like the rest
-  // here, which is how abcjs hands it over.
-  //
-  // One case is not told apart. abcjs 6.7.0 keeps no meter that a voice
-  // names for itself at the head of its line (with no M: in the header it
-  // keeps none, with one it gives every staff the header's; measured, and
-  // held in score-bars.test.js), so two voices written under two meters
-  // that way, with as many bars each, read as bars ill filled and the
-  // shorter is filled. Such a score has one voice ending bars before the
-  // other, which is not what two meters are written for.
-  //
-  // The rest is abcjs's `x`: no ink, the room of its length, and its length
-  // on the clock. It is given the place of the barline it stands before and
-  // no length in the text, so nothing that reads the source by an element's
-  // characters (the ink of the playhead, a click, the mode's places) finds
-  // it there. It is marked `mdmGap` as well, for the one reader that has to
-  // see through it: a bar with nothing written in it, in a voice whose
-  // others have music in that bar, is filled whole by one, and the mode
-  // still has to find a bar with nothing in it there for the cursor to
-  // stand in (scoreTracks in main.js).
-  function evenBars(tune) {
-    if (!tune || !tune.lines) return tune;
-    const meters = {};
-    tune.lines.forEach(function (line) {
-      if (!line.staff) return;
-      const voices = [];
-      let plain = true;
-      line.staff.forEach(function (staff, s) {
-        (staff.voices || []).forEach(function (elems, v) {
-          const key = s + "/" + v;
-          if (staff.meter) meters[key] = staff.meter;
-          const bars = closedBars(elems, meters, key);
-          if (!bars) plain = false;
-          voices.push({ elems: elems, bars: bars });
-        });
-      });
-      if (!plain || voices.length < 2) return;
-      const count = voices[0].bars.length;
-      const same = voices.every(function (voice) {
-        return voice.bars.length === count;
-      });
-      if (!same) return;
-      hideOpenings(voices);
-      // From the last bar back: a rest put into a voice moves every element
-      // after it, and the bars before it are still where they were read.
-      for (let k = count - 1; k >= 0; k--) {
-        let longest = 0;
-        let amiss = false;
-        voices.forEach(function (voice) {
-          const bar = voice.bars[k];
-          longest = Math.max(longest, bar.length);
-          if (bar.meter === null || Math.abs(bar.length - bar.meter) > 1e-6) amiss = true;
-        });
-        if (!amiss) continue;
-        voices.forEach(function (voice) {
-          const bar = voice.bars[k];
-          const missing = longest - bar.length;
-          if (missing <= 1e-6) return;
-          const barline = voice.elems[bar.end];
-          voice.elems.splice(bar.end, 0, {
-            el_type: "note",
-            rest: { type: "invisible" },
-            duration: missing,
-            startChar: barline.startChar,
-            endChar: barline.startChar,
-            mdmGap: true,
-          });
-        });
-      }
-    });
-    return tune;
-  }
-
-  // The barline that opens a line for the sake of an empty bar, not drawn
-  // where it stands in some of the voices and not in the rest. A bar with
-  // nothing in it is the room between two barlines, so at the head of a line
-  // it is written with one that the bar of music it was had no need of
-  // (headBarline), and abcjs drew it: a barline after the key signature of
-  // one staff, with the others' notes under it, in a bar the owner had asked
-  // for "sin silencio ni nada más" (2026-12-17). Made abcjs's invisible
-  // barline it keeps its place among the elements, and the room it had.
-  // Where every voice opens its line so it is drawn, as it has been since
-  // the + writes it (2026-11-08): the two barlines are then all there is to
-  // see of the bar.
-  function hideOpenings(voices) {
-    const opening = voices.map(function (voice) {
-      for (let i = 0; i < voice.elems.length; i++) {
-        const el = voice.elems[i];
-        if (el.el_type === "note") return null;
-        if (el.el_type === "bar") return el.type === "bar_thin" && !el.startEnding && voice.bars.length && !hasNote(voice.elems, span(i, voice.bars[0].end)) ? el : null;
-      }
-      return null;
-    });
-    const every = opening.every(function (el) {
-      return !!el;
-    });
-    if (every) return;
-    opening.forEach(function (el) {
-      if (el) el.type = "bar_invisible";
-    });
-  }
-
-  // The indexes from `first` to `last`, both of them in.
-  function span(first, last) {
-    const list = [];
-    for (let i = first; i <= last; i++) list.push(i);
-    return list;
-  }
-
-  // The bars a voice closes on a line, each with where its barline stands
-  // among the voice's elements, how long what is written in it lasts and how
-  // long its meter says a bar is (null with no meter, or one this does not
-  // read). A barline with nothing before it on the line closes no bar: `|:`
-  // at the head of one voice and not of another is one bar fewer in neither.
-  // Null for a voice this cannot count (a rest of several bars).
-  // The meter a voice is under is kept in `meters` from line to line, as
-  // abcjs names it only where it is written.
-  function closedBars(elems, meters, key) {
-    const bars = [];
-    let length = 0;
-    let factor = 1;
-    let begun = false;
-    let odd = false;
-    elems.forEach(function (el, i) {
-      if (el.el_type === "meter") {
-        meters[key] = el;
-      } else if (el.el_type === "note") {
-        if (el.rest && /multimeasure/.test(el.rest.type)) odd = true;
-        if (el.startTriplet && el.tripletMultiplier) factor = el.tripletMultiplier;
-        length += (el.duration || 0) * factor;
-        if (el.endTriplet) factor = 1;
-        begun = true;
-      } else if (el.el_type === "bar") {
-        if (begun) bars.push({ end: i, length: length, meter: meterLength(meters[key]) });
-        length = 0;
-        begun = true;
-      }
-    });
-    return odd ? null : bars;
-  }
-
   return {
     moveBars: moveBars,
     addBar: addBar,
@@ -6974,6 +6784,8 @@
     alignLyrics: alignLyrics,
     // The bars of a parsed tune made as long in every voice of a line, for
     // the drawing and the sound (not for the text, which none of this reads).
-    evenBars: evenBars,
+    // Of mdm-rows.js, which the exported page has as well: what the bars of a
+    // score are read through once they are made even for the drawing.
+    evenBars: rows.evenBars,
   };
 });

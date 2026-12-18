@@ -98,6 +98,8 @@ there (measured in `example.mdm`: 75 units between the first and the second
 note, against 42 everywhere else). With `P:` the notes sit exactly where
 they would with no label at all.
 
+The rows of one score end together, in the editor, on the exported page and on the paper printed from it: at the edge of the column, where the prose ends, as printed music is laid out to its margins, or, with **Full-width systems** in the Score menu turned off (`mdm.scoreRows`: `column`, `longest`), where the longest row ends. Nothing is scaled for it: the room is shared out between the notes. A row that needs more than the column (a long name at the head of a voice, say) goes past it alone and scrolls, and the other rows stop at the edge of the column; a shorter name, or a line break inside it (`name="Soprano\n1 and 2"`), brings it back. A score with a tie or a slur running on into the next row stops 4 units short of the edge, so that the tie, which is drawn past the end of its staff, does not make it scroll. The last row keeps the spacing of the row above and ends where its music ends, unless that is within 15% of the end, where it is drawn out with the rest. `%%stretchlast false` in the score keeps it short always, `%%stretchlast true` draws it out always, and a number sets the share (`%%stretchlast 0.3`). A score of one row follows the same rule, at abcjs's own spacing, and stands at the left of the column with its title over the column's middle, as the short last system of a printed page does; with Full-width systems off it is in abcjs's own box. On a Score fill the edge is where the ground of the fill begins, so that the ground stays whole beside the rows.
+
 ### The dialect
 
 The editor reads CommonMark and Quarto reads Pandoc's Markdown, which asks for
@@ -958,7 +960,8 @@ What it does:
 - **Scores**: no background by default, so a score reads as part of the
   document the way an equation does (`mdm.scoreFill`: `none`, `paper`,
   `slate`, `brass`); centred like a display equation or lined up left
-  (`mdm.scoreAlign`); staff lines grey Guitar Pro style or in ink
+  (`mdm.scoreAlign`); every row of a score to the edge of the column or to
+  the end of its longest row (`mdm.scoreRows`); staff lines grey Guitar Pro style or in ink
   (`mdm.staffLines`), the ledger lines of a high or a low note with them,
   and notes, clefs and barlines always in ink; scaled to
   the width of the panel, and narrow ones (`%%staffwidth`) centred.

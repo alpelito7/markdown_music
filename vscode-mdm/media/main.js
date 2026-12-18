@@ -21,6 +21,7 @@
   let scoreFill = SETTINGS.scoreFill || "none";
   let staffLines = SETTINGS.staffLines || "gray";
   let scoreAlign = SETTINGS.scoreAlign || "center";
+  let scoreRowEnd = SETTINGS.scoreRows === "longest" ? "longest" : "column";
   let hyphenation = SETTINGS.hyphenation || "none";
   // VS Code's own editor.multiCursorModifier ("alt" or "ctrlCmd"): the click
   // that adds a caret here is the one the user already makes in text editors.
@@ -1196,6 +1197,35 @@
     syncRow("mdm-score-align");
   }
 
+  // ---------- Where the rows of a score end ----------
+
+  // Every row of a score of several ends at the edge of the column, where the
+  // prose ends, as printed music justifies its systems to the margins; or,
+  // with the switch off, where the longest of them ends (MDM_ROWS.evenRows
+  // says why, and what the last row does). The owner's switch of 2026-12-17:
+  // "un botón para que el usuario decida si quiere que abarque toda la
+  // columna o si quiere que ajuste al row más largo", on by default, "por
+  // defecto a la columna". A switch of the Score menu, "Full-width systems",
+  // ticked while the rows reach the column; the page and the paper are told
+  // which with the rest of the look (exportLook in extension.js).
+  //
+  // Its glyph is the two edges of the column and an arrow from one to the
+  // other, A of design/design-score-rows-icon.html, mine: staff lines between
+  // two bars are already Ink staff lines' (STAFF_ICON), and lines of text the
+  // prose's justification.
+  const ROWS_ICON =
+    '<svg viewBox="0 0 16 16"><rect x="1" y="2" width="1.3" height="12" rx=".65"/><rect x="13.7" y="2" width="1.3" height="12" rx=".65"/><rect x="5.4" y="7.35" width="5.2" height="1.3"/><path d="M3.3 8 6.6 4.9V11.1zM12.7 8 9.4 4.9V11.1z"/></svg>';
+
+  // A change draws every score again, which a settings message does for
+  // nothing else unless the face moved (applyTextFont).
+  function applyScoreRows(next) {
+    if (next !== scoreRowEnd) {
+      scoreRowEnd = next;
+      engraveScoresAgain();
+    }
+    syncRow("mdm-score-rows");
+  }
+
   // ---------- Front matter button ----------
 
   // Whether the source of the YAML header is open in the editor. Open, it is
@@ -1501,6 +1531,7 @@
     const root = document.getElementById("app");
     if (!root) return;
     const color = fillColor(scoreFill);
+    const was = root.classList.contains("mdm-score--filled");
     root.classList.toggle("mdm-score--filled", !!color);
     root.classList.toggle("mdm-staff--gray", staffLines === "gray");
     root.style.setProperty("--mdm-score-fill", color || "transparent");
@@ -1508,6 +1539,10 @@
     // row that leads to the languages does not: the tick is in its submenu.
     // As a button it was lit while a fill was on.
     updateFillMenu();
+    // The rows of a score end where the ground of a fill begins
+    // (layScoreOut), so a fill that comes or goes draws the scores again;
+    // one fill for another leaves them as they are.
+    if (!!color !== was) engraveScoresAgain();
   }
 
   function fillMenuItems() {
@@ -17133,7 +17168,7 @@
 
   // A bar that is shorter in one voice than in the others is given the time
   // it is missing as a rest nobody sees, in what abcjs has parsed and before
-  // it draws or plays it (MDM_BARS.evenBars, which says why and where it
+  // it draws or plays it (MDM_ROWS.evenBars, which says why and where it
   // keeps its hands off): the barlines of a line stand together on the
   // staff, and the voices are together after the gap in the sound. One
   // function for the three readings the editor makes of a score, the
@@ -17142,19 +17177,41 @@
   // agree to the millisecond: the playhead is the synth's clock laid over
   // the drawing's timings.
   //
-  // The exported page reads the score without this, as abcjs alone does,
-  // so a score saved with a short bar in one voice is drawn there with that
-  // voice's barline where its notes end, and the rest of its line early.
-  // Not matched yet (tests/README.md, Pending).
+  // The exported page reads its scores through the same file (renderBlock in
+  // the render trees' mdm.js), for its drawing and for the player that plays
+  // it.
   function evenScoreBars(tune) {
     try {
-      if (tune && window.MDM_BARS && typeof window.MDM_BARS.evenBars === "function") {
-        window.MDM_BARS.evenBars(tune);
-      }
+      if (tune && window.MDM_ROWS) window.MDM_ROWS.evenBars(tune);
     } catch (e) {
       // A tune this cannot count is drawn and played as abcjs reads it.
     }
     return tune;
+  }
+
+  // And for the drawing, which alone has numbers over its bars and rows: the
+  // empty bars counted in the numbers (MDM_ROWS.numberBars) and the rows
+  // brought to the end the Full-width systems row asks for (MDM_ROWS.evenRows,
+  // scoreRowEnd). `source` is the score as written, which under the mode is
+  // not the text drawn.
+  //
+  // Under Score navigation the rows end where the longest does, whatever the
+  // row asks for: the mode draws its chrome in the room past the end of a
+  // line, the pair that moves the line's end, the + of its last barline and
+  // the place past the last note, and rows at the column's edge left none,
+  // the pair standing over the last bar of every line (SM42, 2026-12-17).
+  // Mine, for the owner to confirm (S29 in tests/README.md): the other way
+  // is the chrome in the margin past the column. On a fill they end where
+  // its ground begins (applyScoreFill draws them again as one comes or goes).
+  function layScoreOut(tune, source) {
+    evenScoreBars(tune);
+    if (!window.MDM_ROWS) return tune;
+    try {
+      window.MDM_ROWS.numberBars(window.ABCJS, tune, source);
+    } catch (e) {
+      // The numbers stay as abcjs counted them.
+    }
+    return window.MDM_ROWS.evenRows(tune, scoreMode ? "longest" : scoreRowEnd, !!fillColor(scoreFill));
   }
 
   // Engraves one score into its <code>. abcjs is loaded by the page before
@@ -17184,14 +17241,16 @@
         paddingbottom: SCORE_PAD,
         paddingleft: 0,
         paddingright: 0,
-        afterParsing: evenScoreBars,
+        afterParsing: function (tune) {
+          return layScoreOut(tune, source);
+        },
       };
       const format = scoreFormat();
       if (format) params.format = format;
       const tight = scoreMode ? tightScore(source, keep) : null;
       if (tight && tight.pairs.length) {
         params.afterParsing = function (tune) {
-          evenScoreBars(tune);
+          layScoreOut(tune, source);
           try {
             window.MDM_BARS.keepEndings(tune, tight.ends);
           } catch (e) {
@@ -19555,7 +19614,7 @@
           const pair = drawn && elem.type === "bar_thin_thin" && visual.mdmTight ? tightPair(visual.mdmTight, elem) : null;
           if (pair) track.push(tightStop(pair, child, voice.staff, group, at));
           // The rest that gives a bar the time the voice's others have music
-          // for in it (MDM_BARS.evenBars), standing alone between two
+          // for in it (MDM_ROWS.evenBars), standing alone between two
           // barlines: the bar has nothing written in it all the same, and
           // is the place of one, between the barlines, for a note to be
           // written there. Read as a rest, it was a bar the cursor could not
@@ -23877,6 +23936,9 @@
     leaveDocument();
     view.dispatch({ effects: [frozen.reconfigure(FROZEN), setFocused.of(false)] });
     app().classList.add("mdm--score-mode");
+    // The rows to the longest, for the room the mode's chrome stands in
+    // (layScoreOut), before the cursor is placed on the drawing.
+    if (scoreRowEnd === "column") engraveScoresAgain();
     updateScoreRows();
     startScoreCursor();
     // The score panel comes up with the mode where it is asked for. After
@@ -23929,6 +23991,16 @@
     document.querySelectorAll("#app .mdm-score-notice").forEach(function (el) {
       el.parentNode.removeChild(el);
     });
+    // And back to the column the row asks for (layScoreOut). Drawn again,
+    // the score the reader is on is a new drawing, and that is the one held:
+    // the old one, out of the page, held nothing, and the score went up by
+    // what the text gained as the panel went (SM114).
+    if (scoreRowEnd === "column") {
+      const code = held && held.svg.closest("code.language-abc");
+      engraveScoresAgain();
+      const drawn = code && code.querySelector("svg");
+      if (drawn) held.svg = drawn;
+    }
     drawScoreCursor();
     updateScoreRows();
     applyScorePanel(held);
@@ -28855,6 +28927,17 @@
             askSetting("scoreAlign", scoreAlign === "left" ? "center" : "left");
           },
         },
+        {
+          name: "mdm-score-rows",
+          icon: ROWS_ICON,
+          tip: "Full-width systems",
+          on: function () {
+            return scoreRowEnd === "column";
+          },
+          click: function () {
+            askSetting("scoreRows", scoreRowEnd === "column" ? "longest" : "column");
+          },
+        },
       ]),
       // The export menu last of the words: the one that leaves the editor.
       // It has two branches, and the headers are what tells them apart.
@@ -29137,6 +29220,7 @@
       // again with the colours and the side of the theme that was picked.
       applyTheme();
       applyScoreAlign();
+      applyScoreRows(next.scoreRows === "longest" ? "longest" : "column");
       updateFrontMatter();
       // The score panel, which fits the outline to the room it leaves as
       // it comes or goes; then the outline's width, and the outline shown by

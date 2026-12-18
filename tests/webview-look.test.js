@@ -1915,6 +1915,163 @@ test("a title wider than its staff is not cropped", { skip }, async () => {
   await h.close();
 });
 
+// ---------- The rows of a score ended together ----------
+
+// Where every row of every score ends, in the units of its drawing (the
+// furthest end of its staves), where it starts, the width of its box, and
+// where its title stands.
+function rowEnds(page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll("#app code.language-abc")).map((code) => {
+      const svg = code.querySelector("svg");
+      const title = svg.querySelector(".abcjs-title");
+      const box = title && title.getBBox();
+      return {
+        rows: Array.from(svg.querySelectorAll(":scope > g.abcjs-staff-wrapper")).map((g) =>
+          Math.max(...Array.from(g.querySelectorAll(".abcjs-staff")).map((staff) => staff.getBBox().x + staff.getBBox().width))
+        ),
+        start: svg.querySelector(".abcjs-staff").getBBox().x,
+        title: box && box.x + box.width / 2,
+        box: Number(svg.getAttribute("width")),
+        scrolls: code.scrollWidth - code.clientWidth,
+      };
+    })
+  );
+}
+
+const EIGHTHS = "cdef gabc' | ";
+const SIXTEENTHS = "cdefgabc'cdefgabc' | ";
+const QUARTERS = "c4 d4 e4 f4 | ";
+const ROWS_OF = [
+  ["four bars, four and three", "L:1/8\nK:C\n" + EIGHTHS.repeat(4) + "\n" + EIGHTHS.repeat(4) + "\n" + EIGHTHS.repeat(2) + "cdef gabc' |]"],
+  ["a last row of one bar", "L:1/8\nK:C\n" + EIGHTHS.repeat(4) + "\ncdef gabc' |]"],
+  ["a row that needs more than abcjs's 740", "L:1/16\nK:C\n" + SIXTEENTHS.repeat(4) + "\n" + QUARTERS.repeat(2) + "\nc4 d4 e4 f4 |]\n%%text The end"],
+  ["a row longer than the column", "L:1/16\nK:C\n" + SIXTEENTHS.repeat(5) + "\n" + QUARTERS.repeat(2) + "\n" + QUARTERS.repeat(3)],
+  ["a last row never drawn out", "%%stretchlast false\nL:1/8\nK:C\n" + EIGHTHS.repeat(4) + "\n" + EIGHTHS.repeat(3) + "cdef ga |]"],
+  ["a last row always drawn out", "%%stretchlast true\nL:1/8\nK:C\n" + EIGHTHS.repeat(4) + "\ncdef gabc' |]"],
+  ["a row of the same four bars at the end", "L:1/8\nK:C\n" + EIGHTHS.repeat(4) + "\n" + EIGHTHS.repeat(3) + "cdef ga |]"],
+  ["one row", "L:1/8\nK:C\n" + EIGHTHS + "cdef gabc' |]"],
+  ["a tie into the next row", "L:1/8\nK:C\n" + EIGHTHS.repeat(3) + "cdef gabc'- |\n" + "c'def gabc' | " + EIGHTHS.repeat(3) + "\ncdef gabc' |]"],
+];
+
+// The owner's, of a choir whose eight rows ended anywhere between 741 and
+// 806 of the 820 the column holds: every row of a score to one end,
+// "excepto el último", which may end before (2026-12-17); and which end is
+// the reader's, with a switch of the Score menu, Full-width systems: the
+// column's edge, "por defecto a la columna", or the longest row's. abcjs
+// asks each row for 740 and lets one that needs more run on by itself; the
+// rows are evened by media/mdm-rows.js and the change to abcjs of
+// vendor-src/abcjs-rows.js, where the rule of the last one is argued. No
+// score is drawn smaller for it, nor past the column but for the row that
+// does not fit there by itself, which scrolls as it did.
+test("the rows of a score end at the column's edge, or with Full-width systems off where its longest ends, and the last one where its music does", { skip }, async () => {
+  const text = ROWS_OF.map(([name, abc]) => "```abc\nX:1\nT:" + name + "\nM:4/4\n" + abc + "\n```\n").join("\n");
+  const h = await open({ text: "# Rows\n\n" + text, scores: ROWS_OF.length, height: 6000 });
+  await h.page.evaluate(() => document.fonts.ready);
+  await sleep(400);
+  const near = (a, b, why) => assert.ok(Math.abs(a - b) <= 0.5, why + ": " + a.toFixed(1) + " and " + b.toFixed(1));
+  const drawn = async () => {
+    const scores = await rowEnds(h.page);
+    assert.equal(scores.length, ROWS_OF.length);
+    scores.forEach((score, i) => {
+      if (i !== 3) assert.ok(score.scrolls <= 0, ROWS_OF[i][0] + " scrolls");
+    });
+    return scores;
+  };
+  const row = async () => {
+    const s = await barState(h.page, "mdm-score-rows");
+    return [s.under, s.name, s.on];
+  };
+
+  // The column, which the editor opens with.
+  assert.deepEqual(await row(), ["menu-score", "Full-width systems", true]);
+  const column = await drawn();
+  const [three, one, long, wide, never, always, full, single, tie] = column;
+  near(three.rows[0], 820, "a full row does not reach the column's edge");
+  near(three.rows[1], 820, "a full row does not reach the column's edge");
+  // Three bars of four, at the spacing of the rows over them: three
+  // quarters of the music, and the clef before it.
+  const bar = (three.rows[0] - three.rows[2]) / (three.rows[0] - three.start);
+  assert.ok(bar > 0.2 && bar < 0.27, "a last row of three bars under rows of four ends " + bar.toFixed(2) + " of a row early");
+  assert.ok(one.rows[1] < 240, "a last bar alone was drawn out to " + one.rows[1].toFixed(1));
+  near(long.rows[0], 820, "a row that needs more than 740 does not reach the column's edge");
+  near(long.rows[1], 820, "a short row does not reach the column's edge");
+  assert.ok(long.rows[2] < long.rows[1] - 100, "the last row was drawn out with a line of text under it");
+  near(long.title, (long.rows[0] + long.start) / 2, "the title is not over the middle of the rows");
+  assert.ok(wide.rows[0] > 830, "the long row fits the column, so nothing was tested: " + wide.rows[0]);
+  near(wide.rows[1], 820, "the other rows went past the column, or short of it, with the one that does not fit");
+  near(wide.title, 410 + wide.start / 2, "the title of a score that runs past the column is not over the column");
+  assert.ok(wide.scrolls > 0, "a row longer than the column does not scroll");
+  assert.ok(never.rows[1] < never.rows[0] - 5, "%%stretchlast false drew the last row out");
+  near(always.rows[0], always.rows[1], "%%stretchlast true left the last row short");
+  near(full.rows[0], full.rows[1], "a last row all but as full as the one over it ends short of it");
+  // A score of one row is a last row: it ends where its music does, at the
+  // left of a box as wide as the column, under a title over the column's
+  // middle, as a short system stands on a printed page. In a box as wide as
+  // its row it was centred anew at every note written under Score
+  // navigation, and moved by half a note (SM71).
+  assert.ok(single.rows[0] < 700, "a short score of one row was drawn out to " + single.rows[0].toFixed(1));
+  near(single.box, 820, "a score of one row is not in a box as wide as the column");
+  near(single.title, 410 + single.start / 2, "the title of a score of one row is not over the column");
+  near(tie.rows[0], 816, "a score with a tie into the next row does not stop 4 short of the column");
+  near(tie.rows[1], 816, "a score with a tie into the next row does not stop 4 short of the column");
+
+  // On a fill the rows end where its ground begins, 12.8 units inside the
+  // column on either side, and the ground beside a full row is whole; the
+  // scores are drawn again as a fill comes and goes.
+  await postSettings(h.page, { scoreFill: "paper" });
+  await sleep(400);
+  const filled = await drawn();
+  near(filled[0].rows[0], 794.4, "a full row on a fill does not end where the ground begins");
+  near(filled[8].rows[0], 790.4, "a tie into the next row on a fill does not stop 4 short of the ground");
+  const ground = await h.page.evaluate(() => parseFloat(getComputedStyle(document.querySelector("#app .mdm-score code.language-abc")).paddingLeft));
+  assert.ok(Math.abs(ground - 0.8 * 16 * PAGE) < 0.05, "the ground beside a full row on a fill is " + ground);
+  await postSettings(h.page, { scoreFill: "none" });
+  await sleep(400);
+  near((await rowEnds(h.page))[0].rows[0], 820, "the rows did not go back to the column's edge as the fill went");
+
+  // Under Score navigation the rows end where the longest does, for the
+  // room its chrome stands in past the end of a line (layScoreOut), and at
+  // the column again as the mode goes.
+  await pressBar(h.page, "mdm-score-navigation");
+  await sleep(500);
+  const mode = await rowEnds(h.page);
+  near(mode[0].rows[0], 740, "under the score mode, a row at the column leaves no room for the chrome");
+  near(mode[0].rows[1], 740, "under the score mode, a row at the column leaves no room for the chrome");
+  near(mode[2].rows[1], mode[2].rows[0], "under the score mode, a short row does not go to the end of the long one");
+  await pressBar(h.page, "mdm-score-navigation");
+  await sleep(500);
+  (await rowEnds(h.page)).forEach((score, i) => {
+    assert.equal(score.rows.length, column[i].rows.length);
+    score.rows.forEach((end, r) => near(end, column[i].rows[r], "out of the score mode again, row " + (r + 1) + " of " + ROWS_OF[i][0]));
+  });
+
+  // The row asks the host, and the scores are drawn again as the answer
+  // comes back, and not before.
+  await pressBar(h.page, "mdm-score-rows");
+  await sleep(200);
+  assert.deepEqual((await setSettingPosts(h.page)).pop(), { type: "setSetting", key: "scoreRows", value: "longest" });
+  near((await rowEnds(h.page))[0].rows[0], 820, "the rows moved before the host answered");
+  await postSettings(h.page, { scoreRows: "longest" });
+  await sleep(400);
+  assert.deepEqual(await row(), ["menu-score", "Full-width systems", false]);
+  const longest = await drawn();
+  near(longest[0].rows[0], 740, "rows that fit abcjs's width were widened");
+  near(longest[0].rows[1], 740, "rows that fit abcjs's width were widened");
+  assert.ok(longest[0].rows[2] < 600, "the last of four, four and three was drawn out");
+  assert.ok(longest[2].rows[0] > 745 && longest[2].rows[0] < 815, "nothing needed more than 740, or it went to the column: " + longest[2].rows[0]);
+  near(longest[2].rows[1], longest[2].rows[0], "a short row does not go to the end of the long one");
+  near(longest[3].rows[1], 820, "with a row past the column, the others are not at its edge");
+  near(longest[8].rows[0], 740, "a tie into the next row moved the end of the rows");
+  near(longest[7].box, 740, "a score of one row is not in abcjs's box of 740");
+  // And back.
+  await postSettings(h.page, { scoreRows: "column" });
+  await sleep(400);
+  near((await rowEnds(h.page))[0].rows[0], 820, "the rows did not go back to the column");
+  assert.deepEqual(h.errors, []);
+  await h.close();
+});
+
 test("an edited score keeps no card behind it, in either theme", { skip }, async () => {
   // Vditor stamped `hljs` on the <code> of every block it re-rendered, a score
   // among them, and the card rule for code blocks then matched it: from the
@@ -7133,12 +7290,16 @@ const scoreWords = (page, tune) =>
     const scratch = document.createElement("div");
     scratch.style.cssText = "position:absolute;left:-10000px;top:0";
     document.body.appendChild(scratch);
+    // Its rows laid out as the editor lays them out, at the column's edge
+    // (MDM_ROWS.evenRows): the tune is one row that %%stretchlast 1 draws
+    // out to the end, which is abcjs's 740 and the column's 820.
     window.ABCJS.renderAbc(scratch, tune, {
       add_classes: true,
       paddingtop: 2,
       paddingbottom: 2,
       paddingleft: 0,
       paddingright: 0,
+      afterParsing: (t) => window.MDM_ROWS.evenRows(t, "column"),
     });
     const stock = scratch.querySelector("svg");
     const out = {
@@ -7880,6 +8041,7 @@ const SWITCHES = [
   { name: "mdm-follow", says: "Follow the playhead", key: "followPlayhead", on: "follow", off: "still", fresh: true },
   { name: "mdm-staff-lines", says: "Ink staff lines", key: "staffLines", on: "ink", off: "gray", fresh: false },
   { name: "mdm-score-align", says: "Scores at the left", key: "scoreAlign", on: "left", off: "center", fresh: false },
+  { name: "mdm-score-rows", says: "Full-width systems", key: "scoreRows", on: "column", off: "longest", fresh: true },
 ];
 // The YAML header row is not one of them: its tick is no setting's, it reads
 // the document, ticked while the header's source is open by the row's own
@@ -8078,8 +8240,11 @@ test("the page never scrolls sideways, whatever the toolbar hangs over the edge"
 // a 600 px column. 710 is a pane where the padding gives way only in part.
 test("a fill under a score never makes the drawing smaller", { skip }, async () => {
   const sizes = {};
+  // With Full-width systems off, the drawings at abcjs's 740 the widths
+  // below are chosen for: at the column's edge the rows on a fill end where
+  // its ground begins, which the test of the rows' ends reads.
   for (const fill of ["none", "paper"]) {
-    const h = await open({ scores: 0, seed: { settings: { textFont: "roman", scoreFill: fill } } });
+    const h = await open({ scores: 0, seed: { settings: { textFont: "roman", scoreFill: fill, scoreRows: "longest" } } });
     await h.page.waitForFunction(() => document.querySelector("#app .mdm-score code.language-abc svg[data-mdm-fit]"));
     sizes[fill] = [];
     // At 710 the column (610) holds the drawing (599.4, the page's 0.81 of
@@ -8238,10 +8403,10 @@ test("the names of a menu stand in one column and its keys at one edge, the glyp
     // five of the look, Show code, and Wrap code, with no glyph yet either
     // and the one row that names a key (Alt+Z).
     ["menu-page", 10, 1, 8],
-    // Score: its ten rows, the one that names a key (the play), and the
-    // seven that wear a glyph (the mode, the side panel, the play, the
-    // playhead and the three of the look).
-    ["menu-score", 10, 1, 7],
+    // Score: its eleven rows, the one that names a key (the play), and the
+    // eight that wear a glyph (the mode, the side panel, the play, the
+    // playhead and the four of the look, Full-width systems the last).
+    ["menu-score", 11, 1, 8],
   ]) {
     const seen = await read(word);
     assert.equal(seen.rows, rows, word + ": its rows");
