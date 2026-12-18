@@ -54,7 +54,7 @@ The row of favorites holds what is used on every page: the outline of the headin
 
 - **Edit**: undo and redo, find and replace, the carets and the lines. `Ctrl+D` adds the next match of the selection, whole words only unless **Match inside words** is ticked. `Alt+click` adds a caret. `Shift+click` on a score, a table, an equation or a picture opens every one from the caret's to it, and `Ctrl+click` (`Cmd+click` on a Mac) one more, so that several sources are edited side by side with a caret in each.
 - **Format**: the marks on words, from bold to a link and inline code.
-- **Paragraph**: the heading levels, the code block, the lists and the quote; **Alignment**, which sets the lines left, centred or right, and **Indent**, which sets them in or back out by 2em a press (a div with `style="margin-left: 2em"`, which the page sets in too) or nests a list item and lifts it, as `Tab` and `Shift+Tab` do.
+- **Paragraph**: **Heading**, which opens on Paragraph and the six heading levels, then the code block, the lists and the quote; **Alignment**, which sets the lines left, centred or right, a list with all its items, and **Indent**, which sets them in or back out by 2em a press (a div with `style="margin-left: 2em"`, which the page sets in too). On a list item after the first, Indent nests the item and lifts it, as `Tab` and `Shift+Tab` do; on the first, it sets the whole list in.
 - **Insert**: an equation, a table, a picture, a footnote, a rule, a music symbol.
 - **Page**: settings shared by every document, except the hyphenation, which each file keeps.
   - **Favorites**: the row of favorite buttons under the words, on unless you turn it off.

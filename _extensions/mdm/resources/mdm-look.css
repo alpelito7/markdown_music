@@ -386,19 +386,61 @@ body main.content li {
    came last here, in three of the six nestings (the second reading of
    2026-11-26). Headings take it as they always did; Pandoc puts a heading
    and what follows it in a <section> inside the div, which passes it on. A
-   list, a quote and a callout that names no side of its own keep the
-   prose's alignment for what they hold, as in the editor, and a table and
-   code stand at the left, where the editor draws them; a callout that
-   names one is aligned by it, on both surfaces. */
+   quote and a callout that names no side of its own keep the prose's
+   alignment for what they hold, as in the editor, and a table and code
+   stand at the left, where the editor draws them; a callout that names one
+   is aligned by it, on both surfaces. A list takes the side (below). */
 body main.content :is(.text-center, .text-end, .text-start) p {
   text-align: inherit;
 }
-body main.content :is(.text-center, .text-end, .text-start) :is(blockquote, li, .callout:not(.text-center, .text-end, .text-start)) {
+body main.content :is(.text-center, .text-end, .text-start) :is(blockquote, .callout:not(.text-center, .text-end, .text-start)) {
   text-align: var(--mdm-text-align);
 }
-body main.content :is(.text-center, .text-end, .text-start) :is(blockquote, li, .callout) :is(h1, h2, h3, h4, h5, h6),
+body main.content :is(.text-center, .text-end, .text-start) :is(blockquote, .callout) :is(h1, h2, h3, h4, h5, h6),
 body main.content :is(.text-center, .text-end, .text-start) :is(pre, table) {
   text-align: left;
+}
+/* A list in an aligned div takes its side, item by item, the marker hanging
+   before the words of the first row (the owner, 2026-12-07: "ni indent ni
+   alignment funcionan cuando hay bullets"; a list kept the prose's
+   alignment until then, on both surfaces). The editor draws an item's
+   first row hung back by the marker's 1.5em, with the marker in the row
+   (style.css, .mdm-li-first): set to a side, the row's words stand where
+   they would with no marker and the marker just before them. Here the
+   marker stood out of the flow at the item's left edge, where the side
+   would have left it behind the words; it comes into the row, pulled back
+   by its own width, which makes the same row. A loose item's words are in
+   a paragraph, in front of which the marker would be a row of its own: its
+   marker is the paragraph's. A task's box is pulled back by its own width
+   already (below), so it hangs before its words alike. */
+body main.content :is(.text-center, .text-end, .text-start) li {
+  text-align: inherit;
+}
+body main.content :is(.text-center, .text-end) :is(ul, ol) > li::before {
+  position: static;
+  display: inline-block;
+  margin-left: -1.5em;
+}
+body main.content :is(.text-center, .text-end) :is(ul, ol) > li:has(> p:first-child)::before {
+  content: none;
+}
+body main.content :is(.text-center, .text-end) :is(ul, ol) > li > p:first-child::before {
+  display: inline-block;
+  width: 1.5em;
+  margin-left: -1.5em;
+  box-sizing: border-box;
+  text-align: right;
+  white-space: pre;
+  color: color-mix(in srgb, var(--mdm-ink) 70%, transparent);
+}
+body main.content :is(.text-center, .text-end) ul > li > p:first-child::before {
+  content: "• ";
+}
+body main.content :is(.text-center, .text-end) ol > li > p:first-child::before {
+  content: counter(list-item) ". ";
+}
+body main.content :is(.text-center, .text-end) :is(ul, ol) > li > p:first-child:has(> input[type="checkbox"]:first-child, > label:first-child > input[type="checkbox"]:first-child)::before {
+  content: none;
 }
 /* A figure stands across the column where Quarto stands it, by the class it
    writes on the figure from the picture's `fig-align` or the header's, in

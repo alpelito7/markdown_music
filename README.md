@@ -696,7 +696,7 @@ What it does:
   under it so that the next line is a paragraph, unnests an empty nested
   item, opens a line above a heading when pressed at the head of its text,
   keeps the `>` inside a fence that stands in a quote, and answers each of
-  several carets on its own; it takes no no-break space with it. `Backspace`
+  several carets on its own; it takes no no-break space with it. A `- `, a `1. ` or a `> ` typed at the head of a line leaves the words where they stood while the caret is on the line, the mark in front of them as text, and once the caret leaves the line it is drawn as an item or a quote, its words moved in; an item that `Enter` continues is drawn at once. `Backspace`
   after the `## ` of a heading or after a list marker takes the whole mark,
   beside a rendered block it opens the block instead of eating its line
   break, and an emoji with a skin tone goes as one glyph. `Tab` and

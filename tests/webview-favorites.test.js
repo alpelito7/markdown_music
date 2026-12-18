@@ -183,20 +183,17 @@ test("the row stands under the words, the outline at its head, set B in order, t
 
 test("every button of the row is a row of a menu: its glyph, its name and its key, the tip saying the two (FV02)", { skip }, async () => {
   const h = await withRow();
-  // The menu row each button is: the levels' button stands for the rows that
-  // open the Paragraph menu and wears the glyph of the first of the six.
-  // Alignment and Indent are rows of the Paragraph menu themselves since
-  // 2026-12-06, each over its rows.
-  const ROWS_OF = { outline: "page-outline", headings: "heading-1" };
+  // The menu row each button is: the outline's is Page's Outline row, and
+  // the levels', the alignment's and the indent's are rows of the Paragraph
+  // menu themselves, each over its rows (2026-12-06 and 2026-12-07).
+  const ROWS_OF = { outline: "page-outline" };
   for (const name of ROW.filter((n) => n !== "|")) {
     const b = await button(h.page, name);
     const row = await barState(h.page, ROWS_OF[name] || name);
     assert.ok(b && row && row.kind === "row", name + " is not a row of a menu");
     assert.ok(b.glyph !== "" && b.glyph === row.glyph, name + ": the button does not wear its row's glyph");
-    const over = { headings: "Heading" };
-    const says = over[name] || row.name;
-    assert.equal(b.tip, row.key && !over[name] ? says + " (" + row.key + ")" : says, name + ": the tip");
-    assert.equal(!!b.keys, !!row.keys && !over[name], name + ": the key a reader of the page is told");
+    assert.equal(b.tip, row.key ? row.name + " (" + row.key + ")" : row.name, name + ": the tip");
+    assert.equal(!!b.keys, !!row.keys, name + ": the key a reader of the page is told");
   }
   assert.deepEqual(h.errors, []);
   await h.close();
@@ -286,15 +283,15 @@ test("the Indent button opens the two rows of the Paragraph menu, greyed alike, 
   assert.deepEqual(
     (await panelRows(h.page, "indent")).map((r) => [r[0], r[1]]),
     [
-      ["indent-less", "Decrease indent"],
       ["indent-more", "Increase indent"],
+      ["indent-less", "Decrease indent"],
     ]
   );
   const greyed = () =>
     h.page.evaluate(() =>
       Array.from(document.querySelectorAll('#app .mdm-favorites > .mdm-toolbar__item > button[data-type="indent"] + .mdm-menu > [data-type]')).map((el) => el.classList.contains("mdm-menu__item--off"))
     );
-  assert.deepEqual(await greyed(), [true, false], "out of a div, Decrease is not greyed alone");
+  assert.deepEqual(await greyed(), [false, true], "out of a div, Decrease is not greyed alone");
   await h.page.click('#app .mdm-favorites [data-type="indent"] + .mdm-menu [data-type="indent-more"]');
   await sleep(150);
   assert.equal(await docText(h.page), '::: {style="margin-left: 2em"}\nPlain.\n:::\n\n> quoted\n');

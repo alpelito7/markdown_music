@@ -8527,10 +8527,15 @@
   // The lines an aligned div aligns: its paragraphs and headings, and those
   // of a plain div inside it that names no side of its own (the innermost
   // side wins, as it does on the page, where the paragraphs take the side
-  // of the innermost element that names one). Not those of a list, a quote,
-  // a callout, a table or code inside it, which the page leaves where they
+  // of the innermost element that names one), and those of a list, each
+  // item's first row with its bullet, number or box hanging before its
+  // words (the first row hangs back by the marker's gap, which the side
+  // takes in: the words stand where they would without the marker, on the
+  // page as well, mdm-look.css; the owner, 2026-12-07, "ni indent ni
+  // alignment funcionan cuando hay bullets"). Not those of a quote, a
+  // callout, a table or code inside it, which the page leaves where they
   // stand too (mdm-look.css, measured on the export of a centered div
-  // holding all five), nor those of a div that is a figure, a table or a
+  // holding all of them), nor those of a div that is a figure, a table or a
   // listing, which stand where its own placing puts them. Nor a picture
   // alone in its paragraph: its drawing stands where the paragraph's text
   // would (proseSideAt), and its source is set as typed. That one is read
@@ -8543,8 +8548,12 @@
     const walk = function (parent) {
       for (let c = parent.firstChild; c; c = c.nextSibling) {
         if (c.name === "Paragraph" && LONE_PICTURE.test(text(c.from, c.to))) continue;
-        if (/^(Paragraph|ATXHeading[1-6]|SetextHeading[12])$/.test(c.name)) {
+        // A task's words are a Task in the tree, where an item's are a
+        // paragraph.
+        if (/^(Paragraph|Task|ATXHeading[1-6]|SetextHeading[12])$/.test(c.name)) {
           lines.mark(c.from, c.to, "mdm-div--" + align);
+        } else if (/^(?:BulletList|OrderedList|ListItem)$/.test(c.name)) {
+          walk(c);
         } else if (c.name === "Callout") {
           const opener = c.getChild("CalloutMark");
           const f = opener ? text(opener.from, opener.to) : "";
@@ -8556,12 +8565,12 @@
   }
 
   // The side the prose at a position stands on, by the divs around it: that
-  // of the innermost div or callout that names one, unless a list, a quote,
-  // a callout that names none or a figure's div stands between; null for
-  // the prose's own.
+  // of the innermost div or callout that names one, unless a quote, a
+  // callout that names none or a figure's div stands between; null for the
+  // prose's own. A list takes the side (divAlign).
   function proseSideAt(tree, pos, text) {
     for (let n = tree.resolveInner(pos, 1); n; n = n.parent) {
-      if (n.name === "Blockquote" || n.name === "ListItem") return null;
+      if (n.name === "Blockquote") return null;
       if (n.name !== "Callout") continue;
       const opener = n.getChild("CalloutMark");
       if (!opener) continue;
@@ -10050,6 +10059,73 @@
     return out;
   }
 
+  // ---- A list item or a quote typed into a line ----
+  //
+  // The owner, 2026-12-07: "quiero que cuando uno ponga el - del bullet el
+  // texto no se vaya hacia la derecha, sino que se quede donde está y cuando
+  // el cursor abandone la línea entonces sale el bullet y se mueve el texto
+  // si hace falta". Typing `- ` at the head of a line made it an item at the
+  // second key: its words went 29.6 px right at once (the item's 19 and the
+  // `- ` shown as source past them), and back to 19 with the bullet when the
+  // caret left. Now the marks typed at the head of a line that make it an
+  // item or a quote (`- `, `* `, `+ `, `1. `, `1) `, `> `) leave it drawn
+  // as it was drawn before them while the caret stays on it: the marks as
+  // typed and the words past them, no bullet, no bar, no inset. The caret
+  // leaving the line draws it as what it is now. A quote is the item's
+  // twin: its `> ` set the words 14 px in at once in the same way.
+  //
+  // Only marks typed (`input.type`): an item that Enter continues, Tab
+  // nests, a row of the bar writes or an undo brings back is drawn as an
+  // item at once, as it was. The value is where the first new mark stands,
+  // followed through the edits, and how many marks are new from it; null
+  // when there is none.
+  const HEAD_MARK = /^(?:>|[-*+]|\d{1,9}[.)])/;
+  function headMarks(text) {
+    const out = [];
+    let i = 0;
+    for (;;) {
+      while (i < text.length && (text[i] === " " || text[i] === "\t")) i++;
+      const m = HEAD_MARK.exec(text.slice(i));
+      if (!m) break;
+      const end = i + m[0].length;
+      // A list's marker is one with a space after it or at the line's end;
+      // a quote's `>` with or without.
+      if (m[0] !== ">" && end < text.length && text[end] !== " " && text[end] !== "\t") break;
+      out.push({ at: i, kind: m[0] === ">" ? "q" : /\d/.test(m[0]) ? "n" : "b" });
+      i = end;
+    }
+    return out;
+  }
+  const freshField = StateField.define({
+    create: function () {
+      return null;
+    },
+    update: function (value, tr) {
+      const state = tr.state;
+      const head = state.selection.main.head;
+      if (value && tr.docChanged) value = { at: tr.changes.mapPos(value.at, 1), count: value.count };
+      // The caret off the line puts it as it is now, and so does the
+      // document left to nobody (a press in the dead margin, a second click
+      // on a drawing, the score mode), every line of which is drawn then.
+      if (value && state.doc.lineAt(value.at).number !== state.doc.lineAt(head).number) value = null;
+      for (const e of tr.effects) if (e.is(setFocused) && !e.value) value = null;
+      if (tr.docChanged && tr.isUserEvent("input.type")) {
+        const line = state.doc.lineAt(head);
+        let fresh = null;
+        tr.changes.iterChanges(function (fromA, toA, fromB, toB) {
+          if (fresh !== null || fromB < line.from || toB > line.to) return;
+          const was = headMarks(tr.startState.doc.lineAt(fromA).text);
+          const now = headMarks(line.text);
+          let i = 0;
+          while (i < was.length && i < now.length && was[i].kind === now[i].kind) i++;
+          if (i < now.length && line.from + now[i].at < toB) fresh = { at: line.from + now[i].at, count: now.length - i };
+        });
+        if (fresh) value = fresh;
+      }
+      return value;
+    },
+  });
+
   // The decorations of the document, or, given a `region` of whole lines
   // that holds whole top-level blocks, those of that stretch alone, as the
   // ranges to put in place of the ones standing there (rebuilt, below).
@@ -10082,6 +10158,22 @@
     // of it inside a line, the `:::` of a div. Nothing else: a drawing keeps
     // its source behind it, and the marks of the prose their place.
     const allCode = state.field(codeShownField, false) === true;
+    // The marks just typed at the head of a line, which leave it drawn as
+    // it was until the caret leaves it (freshField): the item or the quote
+    // they open takes no level of the frame on any of its lines (the next
+    // line of a paragraph the marks went in front of is the item's too) and
+    // draws no marker, and a level they add on that line to a block that
+    // starts above it (a `> ` typed under a quote's empty line, which takes
+    // the line into the quote) is taken off at the end. `freshSkipped`
+    // counts the ones the walk did not give. The marks themselves show as
+    // on any line with the caret on it: the document is somebody's while
+    // the note stands.
+    const fresh = state.field(freshField, false) || null;
+    const freshLine = fresh ? doc.lineAt(fresh.at).number : 0;
+    let freshSkipped = 0;
+    const isFresh = function (at) {
+      return !!fresh && at >= fresh.at && doc.lineAt(at).number === freshLine;
+    };
     // ---- The frame a line stands in ----
     //
     // A line inside a quote or a callout is drawn inside it: a bar for every
@@ -11140,6 +11232,12 @@
         }
 
         if (name === "Blockquote") {
+          const quoteMark = node.getChild("QuoteMark");
+          if (quoteMark && isFresh(quoteMark.from)) {
+            freshSkipped++;
+            inkLevel(doc.lineAt(n.from).number, doc.lineAt(n.to).number, null);
+            return true;
+          }
           frameLevel(n.from, n.to, { kind: "quote" });
           inkLevel(doc.lineAt(n.from).number, doc.lineAt(n.to).number, null);
           return true;
@@ -11160,6 +11258,10 @@
         if (name === "ListItem") {
           const mark = node.getChild("ListMark");
           if (!mark) return true;
+          if (isFresh(mark.from)) {
+            freshSkipped++;
+            return true;
+          }
           const line = doc.lineAt(mark.from);
           const markText = text(mark.from, mark.to);
           const ordered = node.parent.name === "OrderedList";
@@ -11893,6 +11995,16 @@
       const ink = inkAt(n);
       if (ink && ink.color) lines.ink(n, ink.color, ink.own);
     });
+    if (fresh && frames.has(freshLine)) {
+      const levels = frames.get(freshLine).slice();
+      for (let k = fresh.count - freshSkipped; k > 0 && levels.length; k--) {
+        const last = levels[levels.length - 1];
+        if (last.kind !== "quote" && last.kind !== "list") break;
+        levels.pop();
+      }
+      if (levels.length) frames.set(freshLine, levels);
+      else frames.delete(freshLine);
+    }
     frames.forEach(function (levels, n) {
       const frame = frameAt(n, false);
       const line = doc.line(n);
@@ -13524,13 +13636,14 @@
   }
 
   // The walk of divAlignAt from a node up: the div that names a side, false
-  // where a list, a quote, a callout that names none or a figure's div
-  // stands between (whose lines keep their own place: with the caret in a
-  // list inside a centred div, Centered was ticked and took the div off, the
-  // second reading of 2026-11-26), null where nothing does.
+  // where a quote, a callout that names none or a figure's div stands
+  // between (whose lines keep their own place: with the caret in a list
+  // inside a centred div, Centered was ticked and took the div off, the
+  // second reading of 2026-11-26, while a list kept its place; it takes the
+  // div's side since 2026-12-07), null where nothing does.
   function divAlignFrom(state, start) {
     for (let n = start; n; n = n.parent) {
-      if (n.name === "Blockquote" || n.name === "ListItem") return false;
+      if (n.name === "Blockquote") return false;
       if (n.name !== "Callout") continue;
       const opener = n.getChild("CalloutMark");
       if (!opener) continue;
@@ -13542,10 +13655,12 @@
     return null;
   }
 
-  // Whether a position is inside a list or a quote.
-  function inListOrQuote(tree, pos) {
+  // Whether a position is inside a quote, where the rows of the alignment
+  // and the indent do nothing (a list was such a place too until
+  // 2026-12-07).
+  function inQuote(tree, pos) {
     for (let n = tree.resolveInner(pos, 1); n; n = n.parent) {
-      if (n.name === "Blockquote" || n.name === "ListItem") return true;
+      if (n.name === "Blockquote") return true;
     }
     return false;
   }
@@ -13617,7 +13732,7 @@
         return dropDiv(v, div.node, openerLine);
       }
       // Out of an aligned div the lines stand at the left already.
-      if (side === "left" || inListOrQuote(tree, head)) return true;
+      if (side === "left" || inQuote(tree, head)) return true;
       return wrapInDiv(v, "::: {." + DIV_SIDE_CLASS[side] + "}");
     };
   }
@@ -13652,10 +13767,11 @@
     return !isBlank(text) && !/^[ \t]*:{3,}/.test(text);
   }
 
-  // A new div opened by `opener`, round what the main selection touches
+  // A new div opened by `opener`, round `span` where it is given (a list
+  // whole, indentPlan), round what the main selection touches
   // (divAlignSpan) or round the empty line the caret is on: Centered and
   // Right-aligned text, and Increase indent.
-  function wrapInDiv(v, opener) {
+  function wrapInDiv(v, opener, span) {
     const state = v.state;
     const tree = CM.syntaxTree(state);
     const doc = state.doc;
@@ -13666,7 +13782,7 @@
     // row read the line as an empty one, the header's lines being no
     // span (divAlignSpan), and wrote a div over it (the second reading of
     // 2026-11-26).
-    if (range.empty && isBlank(caretLine.text)) {
+    if (!span && range.empty && isBlank(caretLine.text)) {
       const above = gapBeside(doc, caretLine.number - 1) ? "\n" : "";
       const below = gapBeside(doc, caretLine.number + 1) ? "\n" : "";
       v.dispatch({
@@ -13675,7 +13791,7 @@
       });
       return true;
     }
-    const span = divAlignSpan(state, tree, range);
+    if (!span) span = divAlignSpan(state, tree, range);
     if (!span) return true;
     const first = span.first;
     const last = span.last;
@@ -13705,12 +13821,16 @@
 
   // The lines a new aligned div takes: those of the blocks the main
   // selection touches, out to the whole of each, a div whole where the
-  // selection reaches one of its ::: lines; null where they do not stand in
-  // one container, the document or one div, or where one is in a list or a
-  // quote. The second reading of 2026-11-26 found a selection out of a div
+  // selection reaches one of its ::: lines and a list whole where it
+  // reaches one of its lines, from its outermost list; null where they do
+  // not stand in one container, the document or one div, or where one is in
+  // a quote. The second reading of 2026-11-26 found a selection out of a div
   // writing the new closer inside it, so that the div's own closer closed
   // the new one, a selection into a list splitting the list in two, and two
-  // carets wrapping the paragraph between them as well.
+  // carets wrapping the paragraph between them as well; a list was left
+  // alone then, and is taken whole since the owner found the rows doing
+  // nothing on one (2026-12-07, "ni indent ni alignment funcionan cuando hay
+  // bullets").
   function divAlignSpan(state, tree, range) {
     const doc = state.doc;
     let first = doc.lineAt(range.from).number;
@@ -13723,6 +13843,9 @@
       let block = blockOfLine(tree, line);
       if (!block) return null;
       if (block.name === "CalloutMark" && block.parent) block = block.parent;
+      for (let up = block.parent; up && /^(?:ListItem|BulletList|OrderedList)$/.test(up.name); up = up.parent) {
+        if (up.name !== "ListItem") block = up;
+      }
       // Never the header, whose lines are YAML.
       if (block.name === "FrontMatter") return null;
       const up = block.parent;
@@ -13752,7 +13875,7 @@
     const state = view.state;
     const tree = CM.syntaxTree(state);
     const head = state.selection.main.head;
-    return !divAlignAt(state, tree, head) && inListOrQuote(tree, head);
+    return !divAlignAt(state, tree, head) && inQuote(tree, head);
   }
 
   // The three rows, which the Alignment row of the Paragraph menu and the
@@ -13778,8 +13901,11 @@
   // in one the rows wrote; Decrease indent takes a step off, and the div's
   // code with the last of it. In a list they nest and lift the item, as Tab
   // and Shift+Tab do, which is what a word processor's buttons do to an
-  // item; in a quote they do nothing, as Centered text does. A step is two
-  // em, the owner's example. No keys, as the alignment has none.
+  // item; on the first item of a list, where there is nothing to nest it
+  // under, they set the whole list in and back out by the div, as Word does
+  // (the owner, 2026-12-07: "ni indent ni alignment funcionan cuando hay
+  // bullets"). In a quote they do nothing, as the alignment does. A step is
+  // two em, the owner's example. No keys, as the alignment has none.
   const INDENT_STEP_EM = 2;
 
   // The glyphs: the lines of the alignment's, the two in the middle set in;
@@ -13815,19 +13941,24 @@
   // The innermost div around a position that sets its lines in by an em
   // margin, with its opener and the margin, or null: none, or a quote, an
   // item, a callout or a figure's div between, whose lines stand where
-  // they stand (divAlignFrom says the same of a side).
+  // they stand. An item's own place is the item's (indentPlan).
   function divIndentAt(state, tree, pos) {
     for (const bias of [1, -1]) {
-      for (let n = tree.resolveInner(pos, bias); n; n = n.parent) {
-        if (n.name === "Blockquote" || n.name === "ListItem") break;
-        if (n.name !== "Callout") continue;
-        const opener = n.getChild("CalloutMark");
-        if (!opener) continue;
-        const fence = state.doc.sliceString(opener.from, state.doc.lineAt(opener.from).to);
-        if (CM.calloutKind(fence) || DIV_FLOAT.test(fence)) break;
-        const em = emIndentOf(fence);
-        if (em !== null) return { node: n, opener: opener, fence: fence, em: em };
-      }
+      const found = divIndentFrom(state, tree.resolveInner(pos, bias));
+      if (found) return found;
+    }
+    return null;
+  }
+  function divIndentFrom(state, start) {
+    for (let n = start; n; n = n.parent) {
+      if (n.name === "Blockquote" || n.name === "ListItem") return null;
+      if (n.name !== "Callout") continue;
+      const opener = n.getChild("CalloutMark");
+      if (!opener) continue;
+      const fence = state.doc.sliceString(opener.from, state.doc.lineAt(opener.from).to);
+      if (CM.calloutKind(fence) || DIV_FLOAT.test(fence)) return null;
+      const em = emIndentOf(fence);
+      if (em !== null) return { node: n, opener: opener, fence: fence, em: em };
     }
     return null;
   }
@@ -13890,39 +14021,70 @@
     return true;
   }
 
+  // What a press of Increase indent (dir 1) or Decrease indent (-1) does
+  // at the main selection, or null where it would do nothing, which is
+  // where the row greys: the items nested or lifted (`items`), the div the
+  // rows wrote stepped (`div`), or a new div round a span (`wrap`, null for
+  // the empty line the caret is on, which wrapInDiv takes itself).
+  //
+  // With both ends of the selection in a list the items are what moves: as
+  // Tab and Shift+Tab move them where they can; and where they cannot, on
+  // the first item of a list that stands in the document or in a div, the
+  // list whole, by the div round it or a new one. A nested list's first
+  // item has nothing to nest under and no div of its own: nothing.
+  function indentPlan(state, dir) {
+    const tree = CM.syntaxTree(state);
+    const doc = state.doc;
+    const range = state.selection.main;
+    const step = function (div) {
+      return { div: div, em: Math.max(0, div.em + dir * INDENT_STEP_EM) };
+    };
+    const item = itemAround(tree, doc, range.from) && itemAround(tree, doc, range.to) ? itemAround(tree, doc, range.head) : null;
+    if (item) {
+      const moved = dir > 0 ? nestItems(state, tree, range, new Set()) : unnestItems(state, tree, range, new Set());
+      if (moved) return { items: true };
+      const list = item.parent;
+      if (!list || !list.parent || !/^(?:Document|Callout)$/.test(list.parent.name)) return null;
+      const div = divIndentFrom(state, list.parent);
+      if (div) return step(div);
+      if (dir < 0) return null;
+      const first = doc.lineAt(list.from);
+      let last = lastLineOf(doc, list);
+      while (last.number > first.number && isBlank(last.text)) last = doc.line(last.number - 1);
+      return { wrap: { first: first, last: last } };
+    }
+    const div = divIndentAt(state, tree, range.head);
+    if (div) return step(div);
+    // Nothing to take off; nothing to set in inside a quote.
+    if (dir < 0 || inQuote(tree, range.head)) return null;
+    if (range.empty && isBlank(doc.lineAt(range.head).text)) return { wrap: null };
+    const span = divAlignSpan(state, tree, range);
+    return span ? { wrap: span } : null;
+  }
+
   function stepIndent(dir) {
     return function (v) {
-      const state = v.state;
-      const tree = CM.syntaxTree(state);
-      const doc = state.doc;
-      const head = state.selection.main.head;
-      if (itemAround(tree, doc, head)) return stepItems(v, dir);
-      const div = divIndentAt(state, tree, head);
-      if (div) {
-        const openerLine = doc.lineAt(div.opener.from);
-        const text = setDivIndent(div.fence, Math.max(0, div.em + dir * INDENT_STEP_EM));
+      const plan = indentPlan(v.state, dir);
+      if (!plan) return true;
+      if (plan.items) return stepItems(v, dir);
+      if (plan.div) {
+        const div = plan.div;
+        const openerLine = v.state.doc.lineAt(div.opener.from);
+        const text = setDivIndent(div.fence, plan.em);
         if (text !== null) {
           v.dispatch({ changes: { from: div.opener.from, to: openerLine.to, insert: text } });
           return true;
         }
         return dropDiv(v, div.node, openerLine);
       }
-      // Nothing to take off; nothing to set in inside a quote.
-      if (dir < 0 || inListOrQuote(tree, head)) return true;
-      return wrapInDiv(v, '::: {style="margin-left: ' + INDENT_STEP_EM + 'em"}');
+      return wrapInDiv(v, '::: {style="margin-left: ' + INDENT_STEP_EM + 'em"}', plan.wrap);
     };
   }
 
-  // Greyed where a press would do nothing: Decrease out of any div the rows
-  // set in and out of a list, and both in a quote.
+  // Greyed where a press would do nothing (indentPlan).
   function indentRowOff(dir) {
     return function () {
-      if (!view) return false;
-      const state = view.state;
-      const tree = CM.syntaxTree(state);
-      const head = state.selection.main.head;
-      if (itemAround(tree, state.doc, head) || divIndentAt(state, tree, head)) return false;
-      return dir < 0 || inListOrQuote(tree, head);
+      return !!view && !indentPlan(view.state, dir);
     };
   }
 
@@ -13931,8 +14093,9 @@
   // a command (buildToolbar).
   function indentMenuItems(run) {
     return [
-      { name: "indent-less", icon: INDENT_LESS_ICON, tip: "Decrease indent", click: run(stepIndent(-1)), off: indentRowOff(-1), caret: true },
+      // Increase first, the owner's ask of 2026-12-07.
       { name: "indent-more", icon: INDENT_MORE_ICON, tip: "Increase indent", click: run(stepIndent(1)), off: indentRowOff(1), caret: true },
+      { name: "indent-less", icon: INDENT_LESS_ICON, tip: "Decrease indent", click: run(stepIndent(-1)), off: indentRowOff(-1), caret: true },
     ];
   }
 
@@ -25207,6 +25370,7 @@
         headerField,
         codeShownField,
         citesField,
+        freshField,
         renderField,
         hyphenationField,
         EditorView.lineWrapping,
@@ -28152,14 +28316,17 @@
         // the letter under BLOCK_MOD for what the line is).
         { name: "inline-code", icon: CODE_ICON, tip: "Inline code", key: "E", click: run(toggleInline("`")), caret: true },
       ]),
-      // Paragraph: what a line is. The level of a heading first (the rows the
-      // heading button's own menu had), then the blocks that have no level,
-      // then the two ways out of a line that only had a key.
+      // Paragraph: what a line is. The level of a heading first, one row
+      // over the seven rows the heading button's own menu had, as its button
+      // on the row of favorites opens them (the owner, 2026-12-07: "sí, hazlo
+      // también con los headings", of the alignment's and the indent's rows
+      // under a row each); then the blocks that have no level, then the two
+      // ways out of a line that only had a key.
       word(
         "menu-paragraph",
         "Paragraph",
-        headingMenuItems()
-          .concat([
+        [
+            { name: "headings", icon: HEADING_ICON, tip: "Heading", menu: headingMenuItems(), caret: true },
             "|",
             { name: "code-block", icon: CODE_BLOCK_ICON, tip: "Code block", key: "C", also: BLOCK_MOD, click: run(toggleCodeBlock), caret: true },
             { name: "unordered-list", icon: LIST_ICON, tip: "Unordered list", click: run(toggleList(false)), caret: true },
@@ -28180,7 +28347,7 @@
             "|",
             { name: "line-break", tip: "Line break", bind: { key: "Shift-Enter" }, click: run(hardBreak), caret: true },
             { name: "leave-block", tip: "Out of the block", bind: { key: "Mod-Enter" }, click: run(leaveBlock), caret: true },
-          ])
+          ]
       ),
       // Insert: what a document holds beside its words, in the order a
       // reader meets it (the maths inline and on lines of its own, then the
@@ -28444,14 +28611,12 @@
     });
     // The head of the words, the outline's button and the rule after it,
     // which the row of favorites takes while it is shown (applyFavorites);
-    // and the row, a line of its own under the words. The levels of a
-    // heading are one button there over their rows, the button the bar had
-    // before it was words: in the Paragraph menu they are rows of their own
-    // and no row leads to them.
+    // and the row, a line of its own under the words. Its buttons are rows
+    // of the menus (rowsByName), the levels of a heading, the alignment and
+    // the indent each the row of the Paragraph menu that leads to theirs.
     const outlineItem = bar.querySelector(':scope > .mdm-toolbar__item > button[data-type="outline"]').parentNode;
     outlineHead = [outlineItem, outlineItem.nextElementSibling];
     const byName = rowsByName(specs);
-    byName.headings = { name: "headings", icon: HEADING_ICON, tip: "Heading", menu: headingMenuItems(), caret: true };
     favoritesBar = favoritesRow(byName);
     bar.appendChild(favoritesBar);
     // A press on the chrome must not take the focus off the text. The

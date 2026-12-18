@@ -6131,8 +6131,9 @@ test("a paragraph that cites breaks on the same words in the editor as on the pa
 // the editor drew them at the left with the div's code over and under them.
 // Now both align the paragraphs and headings of the div, and the editor puts
 // its code out of sight (the owner, 2026-11-26): every row of them ends on
-// the same word on both surfaces and stands as far from each edge. A list
-// and code inside the div stay where they stand outside one, on both. The
+// the same word on both surfaces and stands as far from each edge. Code
+// inside the div stays where it stands outside one, on both, and a list
+// takes the div's side since 2026-12-07 (the test after this one). The
 // heading and what follows it are in a <section> inside the div on the page
 // (Pandoc), which is what the paragraph after the heading is here for.
 const ALIGNED =
@@ -6146,12 +6147,20 @@ const ROW_PLACES = function (arg) {
   const col = document.querySelector(arg.col).getBoundingClientRect();
   const out = {};
   arg.needles.forEach((needle) => {
-    const el = Array.from(document.querySelectorAll(arg.blocks)).find((b) => b.textContent.indexOf(needle) >= 0 && !/^:::/.test(b.textContent));
+    // The innermost where blocks hold blocks (a nested item is in its
+    // parent's <li> on the page), else the first.
+    const hits = Array.from(document.querySelectorAll(arg.blocks)).filter((b) => b.textContent.indexOf(needle) >= 0 && !/^:::/.test(b.textContent));
+    const el = arg.innermost ? hits[hits.length - 1] : hits[0];
     if (!el) return;
     const rows = [];
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let n;
     while ((n = walk.nextNode())) {
+      // Text that is not the words', the editor's marker of an item.
+      if (arg.skip && n.parentElement && n.parentElement.closest(arg.skip)) continue;
+      // And, read innermost, the text of a block inside this one (a nested
+      // item's, in its parent's <li>).
+      if (arg.innermost && n.parentElement && n.parentElement.closest(arg.blocks) !== el) continue;
       for (let i = 0; i < n.data.length; i++) {
         const rg = document.createRange();
         rg.setStart(n, i);
@@ -6175,7 +6184,7 @@ const ROW_PLACES = function (arg) {
   return out;
 };
 
-test("a div of .text-center or .text-end stands its paragraphs and headings the same in the editor as on the page, and leaves a list and code where they were", { skip }, async () => {
+test("a div of .text-center or .text-end stands its paragraphs and headings the same in the editor as on the page, and leaves code where it was", { skip }, async () => {
   fs.writeFileSync(
     path.join(DIR, "aligned.mdm"),
     "---\nformat:\n  html:\n    embed-resources: true\nfilters:\n  - mdm\n---\n\n" + ALIGNED
@@ -6198,7 +6207,7 @@ test("a div of .text-center or .text-end stands its paragraphs and headings the 
     editor = await h.page.evaluate(
       (fn, arg) => eval("(" + fn + ")")(arg),
       ROW_PLACES.toString(),
-      { col: "#app .cm-content", blocks: "#app .cm-content > .cm-line", needles: needles }
+      { col: "#app .cm-content", blocks: "#app .cm-content > .cm-line", needles: needles, skip: ".mdm-li-marker" }
     );
     // While it is read, none of the code of the two divs is on screen.
     const code = await h.page.evaluate(() =>
@@ -6218,12 +6227,98 @@ test("a div of .text-center or .text-end stands its paragraphs and headings the 
   assert.ok(editor["A report on"].length >= 2, JSON.stringify(editor["A report on"]));
   editor["A report on"].forEach((row) => assert.ok(Math.abs(row.left - row.right) <= 1, JSON.stringify(row)));
   assert.equal(editor["Madrid"][0].right, 0);
-  // A list and code inside the div stand at the left on both surfaces.
-  for (const needle of ["an item of a list", "some code"]) {
+  // Code inside the div stands at the left on both surfaces, and the list
+  // as the page has it.
+  assert.deepEqual(editor["an item of a list"], pageRows["an item of a list"]);
+  for (const needle of ["some code"]) {
     for (const rows of [editor[needle], pageRows[needle]]) {
       assert.ok(rows && rows.length && rows[0].left < rows[0].right / 4, needle + " is not at the left: " + JSON.stringify(rows));
     }
   }
+});
+
+// A list in an aligned div takes its side, item by item (the owner,
+// 2026-12-07: "ni indent ni alignment funcionan cuando hay bullets"; a list
+// kept the prose's alignment on both surfaces until then): each row of its
+// items ends on the same word in the editor as on the page and stands as
+// far from each edge, the marker hanging just before the first row's words,
+// in a tight list with an item of two rows and a nested one, a numbered
+// list at the right, a list of tasks and a loose list.
+const ALIGNED_LISTS =
+  "::: {.text-center}\n- a tight item of a list\n- another item, written long enough to run over to a second row of the column so that both of its rows can be read and set beside the rows of the page\n  - a nested item\n:::\n\n" +
+  "::: {.text-end}\n1. a numbered item\n2. a second numbered item\n:::\n\n" +
+  "::: {.text-center}\n- [ ] a task to do\n- [x] a task done\n:::\n\n" +
+  "::: {.text-center}\n- a loose item\n\n- a second loose item\n:::\n";
+
+test("a list in a div of .text-center or .text-end stands each row of its items where the page does, the marker hanging before the words", { skip }, async () => {
+  fs.writeFileSync(
+    path.join(DIR, "aligned-lists.mdm"),
+    "---\nformat:\n  html:\n    embed-resources: true\nfilters:\n  - mdm\n---\n\n" + ALIGNED_LISTS
+  );
+  const look = ["-M", "mdm-text-font:roman", "-M", "mdm-text-align:justify", "-M", "mdm-hyphenation:none", "-M", "mdm-look:light"];
+  const r = spawnSync(MDM, ["render", "aligned-lists.mdm", "--to", "html"].concat(look), { cwd: DIR, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const needles = ["a tight item", "another item", "a nested item", "a numbered item", "a second numbered", "a task to do", "a task done", "a loose item", "a second loose"];
+  const { open: openEditor } = require("./webview/helpers.js");
+  const h = await openEditor({
+    text: ALIGNED_LISTS,
+    scores: 0,
+    seed: { settings: { textFont: "roman", textAlign: "justify", hyphenation: "none", theme: "light" } },
+  });
+  let editor;
+  let gaps;
+  try {
+    await h.page.setViewport({ width: SIDE_BY_SIDE_WIDTH, height: 1200 });
+    await h.page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await new Promise((r) => setTimeout(r, 500));
+    // The words alone: the editor's marker is a widget in the row, the
+    // page's a ::before that no range reaches.
+    editor = await h.page.evaluate(
+      (fn, arg) => eval("(" + fn + ")")(arg),
+      ROW_PLACES.toString(),
+      { col: "#app .cm-content", blocks: "#app .cm-content > .cm-line", needles: needles, skip: ".mdm-li-marker" }
+    );
+    // From the end of each item's marker to its first letter.
+    gaps = await h.page.evaluate((needles) =>
+      needles.map((needle) => {
+        const line = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent.indexOf(needle) >= 0);
+        const marker = line && line.querySelector(".mdm-li-marker");
+        if (!marker) return null;
+        const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = walk.nextNode())) {
+          if (n.parentElement.closest(".mdm-li-marker")) continue;
+          const i = n.data.search(/\S/);
+          if (i < 0) continue;
+          const rg = document.createRange();
+          rg.setStart(n, i);
+          rg.setEnd(n, i + 1);
+          return Math.round(rg.getBoundingClientRect().left - marker.getBoundingClientRect().right);
+        }
+        return null;
+      }),
+      needles
+    );
+  } finally {
+    await h.close();
+  }
+  const pageRows = await readPlaces("file://" + path.join(DIR, "aligned-lists.html"), needles, null, true);
+  for (const needle of needles) {
+    assert.ok(editor[needle] && editor[needle].length, "not found in the editor: " + needle);
+    assert.deepEqual(editor[needle], pageRows[needle], needle + ": editor " + JSON.stringify(editor[needle]) + " page " + JSON.stringify(pageRows[needle]));
+  }
+  // Centred: the long item in two rows or more, each row as far from the
+  // two edges but for the item's inset (19px a level), a short one far from
+  // both; the numbered ones at the right edge.
+  assert.ok(editor["another item"].length >= 2, JSON.stringify(editor["another item"]));
+  for (const needle of ["a tight item", "another item", "a nested item", "a task to do", "a loose item"]) {
+    editor[needle].forEach((row) => assert.ok(row.left >= row.right && row.left - row.right <= 45, needle + " is not centred: " + JSON.stringify(row)));
+  }
+  for (const needle of ["a tight item", "a nested item", "a task to do", "a loose item"]) {
+    assert.ok(editor[needle][0].right > 100, needle + " is not centred: " + JSON.stringify(editor[needle]));
+  }
+  for (const needle of ["a numbered item", "a second numbered"]) assert.equal(editor[needle][0].right, 0, needle + " is not at the right edge");
+  gaps.forEach((gap, i) => assert.ok(gap !== null && gap >= -1 && gap <= 1, needles[i] + ": the marker stands " + gap + "px from the words"));
 });
 
 // What the second reading of 2026-11-26 found the two surfaces setting
@@ -6445,7 +6540,7 @@ test("a div's style that sets it in by margin-left sets its lines in by as much 
 });
 
 // The rows ROW_PLACES reads, from an exported page at the side-by-side width.
-async function readPlaces(url, needles, blocks) {
+async function readPlaces(url, needles, blocks, innermost) {
   const browser = await puppeteer.launch({
     executablePath: CHROME,
     args: ["--no-sandbox", "--allow-file-access-from-files"],
@@ -6459,7 +6554,7 @@ async function readPlaces(url, needles, blocks) {
     return await page.evaluate(
       (fn, arg) => eval("(" + fn + ")")(arg),
       ROW_PLACES.toString(),
-      { col: "main.content", blocks: blocks || "main.content :is(p, h2, li, pre)", needles: needles }
+      { col: "main.content", blocks: blocks || "main.content :is(p, h2, li, pre)", needles: needles, innermost: !!innermost }
     );
   } finally {
     await browser.close();

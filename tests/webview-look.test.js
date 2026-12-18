@@ -2864,7 +2864,9 @@ test("the small caps glyph sets two shapes at one height, where the heading glyp
   // glyph again (its Heading button's rows, and the »'s), drawn only while
   // their panels are open.
   const read = (name) =>
-    h.page.$$eval('#app .mdm-word + .mdm-menu button[data-type="' + name + '"] svg path', (ps) =>
+    // The row's glyph alone: a row that opens rows of its own (Heading) also
+    // draws the arrow that says so.
+    h.page.$$eval('#app .mdm-word + .mdm-menu button[data-type="' + name + '"] .mdm-menu__icon > svg path', (ps) =>
       ps.map((el) => {
         const b = el.getBBox();
         const m = el.ownerSVGElement.getScreenCTM().inverse().multiply(el.getScreenCTM());
@@ -2889,7 +2891,9 @@ test("the small caps glyph sets two shapes at one height, where the heading glyp
   const caps = await read("small-caps");
   await h.page.click('#app button[data-type="menu-paragraph"]');
   await sleep(120);
-  const heads = await read("heading-1");
+  // The heading glyph is the Heading row's since the levels went under it
+  // (2026-12-07); the levels' rows draw it only while its rows are open.
+  const heads = await read("headings");
   const overlap = (a, b, axis, size) =>
     Math.min(a[axis] + a[size], b[axis] + b[size]) - Math.max(a[axis], b[axis]);
   const baseline = (pair) => Math.max(pair[0].y + pair[0].h, pair[1].y + pair[1].h);
@@ -8225,10 +8229,10 @@ test("the names of a menu stand in one column and its keys at one edge, the glyp
   for (const [word, rows, keyed, drawn] of [
     ["menu-edit", 12, 11, 4],
     ["menu-format", 9, 4, 9],
-    // Paragraph: the levels, the code block, the lists and the quote, the
-    // Alignment row and the Indent row, each opening rows of its own, and
-    // the two ways out of a line.
-    ["menu-paragraph", 16, 11, 8],
+    // Paragraph: the Heading row, the code block, the lists and the quote,
+    // the Alignment row and the Indent row, each opening rows of its own,
+    // and the two ways out of a line.
+    ["menu-paragraph", 10, 4, 8],
     ["menu-insert", 7, 0, 7],
     // Page: the outline, the row of favorites (no glyph yet), the zoom, the
     // five of the look, Show code, and Wrap code, with no glyph yet either

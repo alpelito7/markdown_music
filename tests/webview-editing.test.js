@@ -2436,10 +2436,11 @@ async function headingOn(text, pos, level) {
   return { text: out, ranges, open: open_, focused };
 }
 
-// The rows of the levels: the first seven of the Paragraph menu, which were
-// the heading button's own menu while the bar was buttons.
+// The rows of the levels: the seven under the Heading row the Paragraph
+// menu opens on, which were the heading button's own menu while the bar was
+// buttons and the menu's first seven rows until 2026-12-07.
 const menuRows = (page) =>
-  page.$$eval('#app button[data-type="menu-paragraph"] + .mdm-menu > .mdm-menu__item', (els) =>
+  page.$$eval('#app button[data-type="menu-paragraph"] + .mdm-menu button[data-type="headings"] + .mdm-menu > .mdm-menu__item', (els) =>
     els.slice(0, 7).map((el) => [el.getAttribute("data-type"), el.textContent])
   );
 
@@ -2447,7 +2448,7 @@ const menuRows = (page) =>
 // the heading off, and it is back with the keys: at the keyboard there is no
 // tick to read, so a hand needs one key that says paragraph whatever the line
 // was. Every row names its key, written as VS Code writes it per platform.
-test("the Paragraph menu opens on Paragraph and the six levels, the caret's line ticked, each naming its key", { skip }, async () => {
+test("the Paragraph menu opens on the Heading row, over Paragraph and the six levels, the caret's line ticked, each naming its key", { skip }, async () => {
   const h = await open({ text: "## Title\n\nBody.\n", scores: 0 });
   await setSelection(h.page, 4);
   await h.page.click('#app button[data-type="menu-paragraph"]');
@@ -4516,7 +4517,8 @@ test("a closer of a fenced div taken apart and written back gives the div back, 
 // The rows Centered text and Right-aligned text of the Paragraph menu (the
 // owner, 2026-11-26): the blocks the selection touches put in a fenced div
 // of Bootstrap's class, the alignment taken off by the row of its side or
-// turned by the other one, and nothing done in a list or a quote.
+// turned by the other one, and nothing done in a quote. A list is taken
+// whole (2026-12-07; nothing was done in one before).
 test("Left-aligned, Centered and Right-aligned text put the blocks in an aligned div, take it off and turn it", { skip }, async () => {
   const cases = [
     // A paragraph, all of it, whatever line the caret is on.
@@ -4539,16 +4541,19 @@ test("Left-aligned, Centered and Right-aligned text put the blocks in an aligned
     ["::: {.text-center}\nX.\n:::\n", 20, "align-left", "X.\n"],
     ["::: {.text-end lang=\"es\"}\nX.\n:::\n", 27, "align-left", "::: {lang=\"es\"}\nX.\n:::\n"],
     ["Plain.\n", 2, "align-left", "Plain.\n"],
-    // In a list or a quote, nothing.
-    ["- an item\n", 4, "align-center", "- an item\n"],
+    // In a list, the list whole; in a quote, nothing.
+    ["- an item\n", 4, "align-center", "::: {.text-center}\n- an item\n:::\n"],
+    ["- one\n- two\n  - nested\n\nAfter.\n", 18, "align-right", "::: {.text-end}\n- one\n- two\n  - nested\n:::\n\nAfter.\n"],
+    ["1. one\n2. two\n", 11, "align-center", "::: {.text-center}\n1. one\n2. two\n:::\n"],
     ["> quoted\n", 4, "align-right", "> quoted\n"],
+    ["> - quoted item\n", 6, "align-center", "> - quoted item\n"],
   ];
   for (const [text, pos, name, want] of cases) {
     const out = await buttonOn(text, pos, name);
     assert.equal(out.text, want, name + " on " + JSON.stringify(text));
   }
   // The row of the side the caret's div stands on is ticked, the other not;
-  // both are greyed in a list.
+  // in a list, as in a paragraph.
   const h = await open({ text: "::: {.text-end}\nX.\n:::\n\n- an item\n", scores: 0 });
   try {
     await setSelection(h.page, 17);
@@ -4558,11 +4563,11 @@ test("Left-aligned, Centered and Right-aligned text put the blocks in an aligned
     await h.page.keyboard.press("Escape");
     await setSelection(h.page, 25);
     await pressBar(h.page, "menu-paragraph");
-    // In a list, out of any div: at the left, the two others greyed.
+    // In a list, out of any div: at the left, and the two others ready.
     assert.deepEqual(await ticks(), [true, false, false]);
     assert.deepEqual(
       [(await barState(h.page, "align-left")).off, (await barState(h.page, "align-center")).off, (await barState(h.page, "align-right")).off],
-      [false, true, true]
+      [false, false, false]
     );
     assert.deepEqual(h.errors, []);
   } finally {
@@ -4821,13 +4826,15 @@ test("a press in the dead margin or on the bare bar that puts a div's code away 
 
 // What the second reading of 2026-11-26 found the rows doing, and the code
 // of a div hidden where a caret could stand on it unseen.
-test("the alignment rows leave the header, a div's edges and a list alone, keep two paragraphs apart and the caret in the text", { skip }, async () => {
+test("the alignment rows leave the header and a div's edges alone, take a list whole, keep two paragraphs apart and the caret in the text", { skip }, async () => {
   const cases = [
-    // A selection out of a div, and one into a list: nothing, where the
-    // closer went inside the div and the list was split in two.
+    // A selection out of a div: nothing, where the closer went inside the
+    // div. One into a list: the list whole, where the list was split in two
+    // (and where nothing was done from the second reading of 2026-11-26 to
+    // 2026-12-07).
     ["::: {.column}\nB inside.\n:::\n\nC outside.\n", [{ anchor: 16, head: 33 }], "align-center", "::: {.column}\nB inside.\n:::\n\nC outside.\n"],
-    ["Para.\n\n- item a\n- item b\n", [{ anchor: 1, head: 12 }], "align-center", "Para.\n\n- item a\n- item b\n"],
-    ["Para.\n\n- item a\n- item b\n", [{ anchor: 10, head: 6 }], "align-center", "Para.\n\n- item a\n- item b\n"],
+    ["Para.\n\n- item a\n- item b\n", [{ anchor: 1, head: 12 }], "align-center", "::: {.text-center}\nPara.\n\n- item a\n- item b\n:::\n"],
+    ["Para.\n\n- item a\n- item b\n", [{ anchor: 10, head: 6 }], "align-center", "Para.\n\n::: {.text-center}\n- item a\n- item b\n:::\n"],
     // Two carets: the main one's paragraph alone, not the one between.
     ["One.\n\nTwo.\n\nThree.\n", [{ anchor: 1 }, { anchor: 14 }], "align-center", "::: {.text-center}\nOne.\n:::\n\nTwo.\n\nThree.\n"],
     // Text straight under the closer stays a paragraph of its own.
@@ -4836,8 +4843,9 @@ test("the alignment rows leave the header, a div's edges and a list alone, keep 
     ["::: {.text-center}\n::: {.text-end}\nX.\n:::\n:::\n", 36, "align-left", "::: {.text-center}\n::: {.text-start}\nX.\n:::\n:::\n"],
     // A side in a class attribute, taken off.
     ["::: {class=\"text-center\"}\nX.\n:::\n", 28, "align-center", "X.\n"],
-    // A list inside a centred div: nothing, and the div left as it is.
-    ["::: {.text-center}\n- an item\n:::\n", 23, "align-center", "::: {.text-center}\n- an item\n:::\n"],
+    // A list inside a centred div is centred: the row ticked takes the
+    // div off (it was left as it was while a list kept its place).
+    ["::: {.text-center}\n- an item\n:::\n", 23, "align-center", "- an item\n"],
   ];
   for (const [text, pos, name, want] of cases) {
     const out = await buttonOn(text, pos, name);
@@ -4856,13 +4864,14 @@ test("the alignment rows leave the header, a div's edges and a list alone, keep 
     await pressBar(h.page, "align-center");
     await sleep(150);
     assert.equal(await docText(h.page), header);
-    // In a list inside a centred div, Left-aligned is ticked and Centered not.
+    // In a list inside a centred div, Centered is ticked and Left-aligned
+    // not.
     await update(h.page, "::: {.text-center}\n- an item\n:::\n", false, 0);
     await setSelection(h.page, 23);
     await pressBar(h.page, "menu-paragraph");
     assert.deepEqual(
       [(await barState(h.page, "align-left")).on, (await barState(h.page, "align-center")).on],
-      [true, false]
+      [false, true]
     );
     assert.deepEqual(h.errors, []);
   } finally {
@@ -4912,6 +4921,16 @@ test("Increase and Decrease indent set the blocks in by a div's margin, step it 
     ["- one\n- two\n", "two", "indent-more", 1, "- one\n  - two\n"],
     ["- one\n  - two\n", "two", "indent-less", 1, "- one\n- two\n"],
     ["1. one\n2. two\n", "two", "indent-more", 1, "1. one\n   1. two\n"],
+    // The first item of a list, with nothing to nest it under, sets the
+    // list in whole and back out, by a div as a paragraph is (2026-12-07,
+    // Word's way with a list's first item); a nested list's first item has
+    // no such div, and nothing moves.
+    ["- one\n- two\n", "one", "indent-more", 1, IN(2) + "- one\n- two\n:::\n"],
+    ["Text.\n\n1. one\n2. two\n   - nested\n\nAfter.\n", "one", "indent-more", 1, "Text.\n\n" + IN(2) + "1. one\n2. two\n   - nested\n:::\n\nAfter.\n"],
+    [IN(2) + "- one\n- two\n:::\n", "one", "indent-more", 1, IN(4) + "- one\n- two\n:::\n"],
+    [IN(2) + "- one\n- two\n:::\n", "one", "indent-less", 1, "- one\n- two\n"],
+    ["- one\n- two\n", "one", "indent-less", 1, "- one\n- two\n"],
+    ["- one\n  - two\n", "two", "indent-more", 1, "- one\n  - two\n"],
     // In a quote, nothing.
     ["> quoted\n", "quoted", "indent-more", 1, "> quoted\n"],
     ["> quoted\n", "quoted", "indent-less", 1, "> quoted\n"],
@@ -4921,6 +4940,9 @@ test("Increase and Decrease indent set the blocks in by a div's margin, step it 
     const out = await buttonOn(text, pos, name, times);
     assert.equal(out.text, want, name + (times > 1 ? " x" + times : "") + " on " + JSON.stringify(text));
   }
+  // A selection over the whole list, its first item in it: the list whole.
+  const whole = await buttonOn("- one\n- two\n", [{ anchor: 2, head: 11 }], "indent-more");
+  assert.equal(whole.text, IN(2) + "- one\n- two\n:::\n");
   // The alignment's rows, which write a div the same way, with no blank
   // line beside the ::: of another either: in a div that sets its lines in,
   // and under the closer of one beside it.
@@ -4959,7 +4981,7 @@ test("Increase and Decrease indent set the blocks in by a div's margin, step it 
 // glyph without its triangle, its two rows with it, pointing the way the
 // lines go. Decrease is greyed where there is nothing to take off, both in
 // a quote; in an item and in a div that sets its lines in, both work.
-test("the Paragraph menu has one Alignment row and one Indent row, each over its rows, and the indent's rows grey where they have nothing to do", { skip }, async () => {
+test("the Paragraph menu has one Heading, one Alignment and one Indent row, each over its rows, and the indent's rows grey where they have nothing to do", { skip }, async () => {
   const text = "Plain.\n\n" + '::: {style="margin-left: 2em"}\nSet in.\n:::\n' + "\n- an item\n\n> quoted\n";
   const h = await open({ text, scores: 0 });
   try {
@@ -4977,16 +4999,19 @@ test("the Paragraph menu has one Alignment row and one Indent row, each over its
       ["indent-less", "row", "menu-paragraph", "Decrease indent", null],
       ["indent-more", "row", "menu-paragraph", "Increase indent", null],
     ]);
-    // The rows that lead to the others, and the two they lead to.
+    // The rows that lead to the others, and the ones they lead to: the
+    // levels under the Heading row (2026-12-07, "sí, hazlo también con los
+    // headings"), and Increase before Decrease (the same day).
     const sub = await h.page.evaluate(() =>
-      ["alignment", "indent"].map((name) => {
+      ["headings", "alignment", "indent"].map((name) => {
         const row = document.querySelector('#app .mdm-word[data-type="menu-paragraph"] + .mdm-menu > .mdm-menu__group > button[data-type="' + name + '"]');
         return row ? Array.from(row.parentNode.querySelectorAll(":scope > .mdm-menu > [data-type]")).map((el) => el.getAttribute("data-type")) : null;
       })
     );
     assert.deepEqual(sub, [
+      ["paragraph", "heading-1", "heading-2", "heading-3", "heading-4", "heading-5", "heading-6"],
       ["align-left", "align-center", "align-right"],
-      ["indent-less", "indent-more"],
+      ["indent-more", "indent-less"],
     ]);
     // The glyphs: the Alignment row wears Centered text's, the Indent row
     // the lines alone, and each of its rows the lines and a triangle.
@@ -5011,8 +5036,113 @@ test("the Paragraph menu has one Alignment row and one Indent row, each over its
     };
     assert.deepEqual(await offAt("Plain"), [true, false], "in a paragraph");
     assert.deepEqual(await offAt("Set in"), [false, false], "in a div set in");
-    assert.deepEqual(await offAt("an item"), [false, false], "in an item");
+    assert.deepEqual(await offAt("an item"), [true, false], "in a list's first item, out of any div");
     assert.deepEqual(await offAt("quoted"), [true, true], "in a quote");
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+// A list's or a quote's marks typed at the head of a line (the owner,
+// 2026-12-07: "quiero que cuando uno ponga el - del bullet el texto no se
+// vaya hacia la derecha, sino que se quede donde está y cuando el cursor
+// abandone la línea entonces sale el bullet y se mueve el texto si hace
+// falta"): the line drawn as it was while the caret stays on it, the marks
+// at its head where its first letter stood and no marker drawn; the caret
+// gone, the item or the quote drawn, its words where an item's or a
+// quote's stand. A bullet, a number and a quote alike; the next line of a
+// paragraph the marks went in front of, which is the item's or the
+// quote's, with them; a `> ` under a quote's empty line, which takes the
+// line into the quote above; and the document left to nobody by a press
+// in the dead margin, the caret still on the line, drawing it as the caret
+// leaving would. An item that Enter continues is drawn as an item at once,
+// as before.
+test("a bullet, a number or a quote typed at the head of a line leaves it drawn as it was until the caret leaves it", { skip }, async () => {
+  const h = await open({
+    text: "Hello world.\n\nOther words.\n\nNext words.\n\nTwo rows\nof one paragraph.\n\nSome rows\nof a second paragraph.\n\n> a quote\n>\nJoined words.\n\nLast words.\n\n- an item\n\n> quoted\n",
+    scores: 0,
+  });
+  try {
+    const x = (needle) =>
+      h.page.evaluate((needle) => {
+        const v = window.__mdm.view;
+        const c = v.coordsAtPos(v.state.doc.toString().indexOf(needle));
+        return c ? Math.round(c.left - document.querySelector("#app .cm-content").getBoundingClientRect().left) : null;
+      }, needle);
+    const markerOn = (needle) =>
+      h.page.evaluate((needle) => {
+        const line = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent.indexOf(needle) >= 0);
+        return !!line && !!line.querySelector(".mdm-li-marker");
+      }, needle);
+    // What the frame sets the line in by: 0px for a line in no quote and no
+    // item (style.css, --mdm-inset).
+    const insetOf = (needle) =>
+      h.page.evaluate((needle) => {
+        const line = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent.indexOf(needle) >= 0);
+        return line ? parseFloat(getComputedStyle(line).getPropertyValue("--mdm-inset")) || 0 : null;
+      }, needle);
+    const away = async () => {
+      await setSelection(h.page, await posOf(h.page, "quoted"));
+      await sleep(250);
+    };
+    const itemAt = await x("an item");
+    const quoteAt = await x("quoted");
+    assert.ok(itemAt > 10 && quoteAt > 10, "the fixture's item and quote are not set in: " + itemAt + ", " + quoteAt);
+    for (const [needle, marks, at, under] of [
+      ["Hello", "- ", itemAt],
+      ["Other", "1. ", itemAt],
+      ["Next", "> ", quoteAt],
+      ["Two", "- ", itemAt, "of one paragraph"],
+      ["Some", "> ", quoteAt, "of a second paragraph"],
+      ["Joined", "> ", quoteAt],
+    ]) {
+      const before = await x(needle);
+      await setSelection(h.page, await posOf(h.page, needle));
+      await h.page.keyboard.type(marks);
+      await sleep(250);
+      assert.equal(await x(marks + needle), before, JSON.stringify(marks) + " typed: the marks do not stand where the line's first letter stood");
+      assert.equal(await insetOf(needle), 0, JSON.stringify(marks) + " typed: the line is set in as an item's or a quote's");
+      assert.equal(await markerOn(needle), false, JSON.stringify(marks) + " typed: a marker is drawn with the caret on the line");
+      if (under) assert.equal(await insetOf(under), 0, JSON.stringify(marks) + " typed: the paragraph's next line is set in as an item's or a quote's");
+      await h.page.keyboard.type("x");
+      await sleep(150);
+      assert.equal(await x(marks + "x" + needle), before, JSON.stringify(marks) + " and a letter typed: the line was drawn anew");
+      await away();
+      assert.equal(await x("x" + needle), at, JSON.stringify(marks) + ": the caret gone, the words are not where an item's or a quote's are");
+      assert.ok((await insetOf(needle)) > 0, JSON.stringify(marks) + ": the caret gone, the line is not set in");
+      if (under) assert.ok((await insetOf(under)) > 0, JSON.stringify(marks) + ": the caret gone, the paragraph's next line is not set in");
+      if (marks !== "> ") assert.equal(await markerOn(needle), true, JSON.stringify(marks) + ": the caret gone, no marker is drawn");
+    }
+    // Enter at the end of an item: the next is drawn as an item at once,
+    // its marks where an item's stand.
+    await setSelection(h.page, (await posOf(h.page, "an item")) + "an item".length);
+    await h.page.keyboard.press("Enter");
+    await h.page.keyboard.type("new");
+    await sleep(250);
+    assert.equal(
+      await docText(h.page),
+      "- xHello world.\n\n1. xOther words.\n\n> xNext words.\n\n- xTwo rows\nof one paragraph.\n\n> xSome rows\nof a second paragraph.\n\n> a quote\n>\n> xJoined words.\n\nLast words.\n\n- an item\n- new\n\n> quoted\n"
+    );
+    assert.ok((await x("- new")) >= itemAt - 1, "the item Enter made is not drawn as an item: " + (await x("- new")));
+    // The marks typed, then a press out in the dead margin, left of the
+    // line numbers: the document is nobody's and the line is drawn as an
+    // item, the caret where it was.
+    await setSelection(h.page, await posOf(h.page, "Last words"));
+    await h.page.keyboard.type("- ");
+    await sleep(250);
+    assert.equal(await insetOf("Last words"), 0, "\"- \" typed before the press in the margin: the line is set in");
+    const margin = await h.page.evaluate(() => {
+      const l = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((x) => x.textContent.indexOf("Last words") >= 0);
+      const b = l.getBoundingClientRect();
+      return { x: b.left - 60, y: b.top + b.height / 2 };
+    });
+    await sleep(700);
+    await h.page.mouse.click(margin.x, margin.y);
+    await sleep(250);
+    assert.equal(await h.page.evaluate(() => document.querySelector("#app").classList.contains("mdm--nobody")), true, "the press in the margin did not leave the document to nobody");
+    assert.equal(await x("Last words"), itemAt, "the document left to nobody, the words are not where an item's are");
+    assert.equal(await markerOn("Last words"), true, "the document left to nobody, no marker is drawn");
     assert.deepEqual(h.errors, []);
   } finally {
     await h.close();
@@ -7286,13 +7416,7 @@ const MENUS = {
   ],
   "menu-format": ["bold", "italic", "strikethrough", "superscript", "subscript", "small-caps", "highlight", "|", "link", "inline-code"],
   "menu-paragraph": [
-    "paragraph",
-    "heading-1",
-    "heading-2",
-    "heading-3",
-    "heading-4",
-    "heading-5",
-    "heading-6",
+    ["headings", ["paragraph", "heading-1", "heading-2", "heading-3", "heading-4", "heading-5", "heading-6"]],
     "|",
     "code-block",
     "unordered-list",
@@ -7301,7 +7425,7 @@ const MENUS = {
     "quote",
     "|",
     ["alignment", ["align-left", "align-center", "align-right"]],
-    ["indent", ["indent-less", "indent-more"]],
+    ["indent", ["indent-more", "indent-less"]],
     "|",
     "line-break",
     "leave-block",
@@ -7461,6 +7585,8 @@ const ROWS = [
   ["highlight", "Highlight", null, null, true],
   ["link", "Link", "Ctrl+K", "\u2318K", true],
   ["inline-code", "Inline code", "Ctrl+E", "\u2318E", true],
+  // The levels, under one row of their own since 2026-12-07.
+  ["headings", "Heading", null, null, true],
   ["paragraph", "Paragraph", "Ctrl+0", "\u2325\u23180", false],
   ["heading-1", "Heading 1", "Ctrl+1", "\u2325\u23181", true],
   ["heading-2", "Heading 2", "Ctrl+2", "\u2325\u23182", false],
@@ -7473,10 +7599,14 @@ const ROWS = [
   ["ordered-list", "Ordered list", null, null, true],
   ["task-list", "Task list", "Ctrl+Shift+T", "\u2325\u2318T", true],
   ["quote", "Quote", null, null, true],
-  // Each over its rows, which the test of the indent names
-  // (webview-editing, "the Paragraph menu has one Alignment row").
+  // Each over its rows.
   ["alignment", "Alignment", null, null, true],
+  ["align-left", "Left-aligned text", null, null, true],
+  ["align-center", "Centered text", null, null, true],
+  ["align-right", "Right-aligned text", null, null, true],
   ["indent", "Indent", null, null, true],
+  ["indent-more", "Increase indent", null, null, true],
+  ["indent-less", "Decrease indent", null, null, true],
   ["line-break", "Line break", "Shift+Enter", "\u21e7Return", false],
   ["leave-block", "Out of the block", "Ctrl+Enter", "\u2318Return", false],
   ["insert-equation", "Equation", null, null, true],
@@ -7535,9 +7665,12 @@ test("every row says its name, and the key it shares with the keyboard as the pl
     }
     assert.deepEqual(said, ROWS.map((row) => [row[0], row[1], row[column], row[4]]), platform || "a PC");
     // And every row of the menus of the bar is in that list: one added
-    // without a line here would be a row nobody decided the name of.
-    const all = await h.page.$$eval("#app .mdm-word + .mdm-menu > .mdm-menu__item, #app .mdm-word + .mdm-menu > .mdm-menu__group > .mdm-menu__item", (els) =>
-      els.map((el) => el.getAttribute("data-type"))
+    // without a line here would be a row nobody decided the name of. The
+    // rows under the rows of the Paragraph menu are counted too, which were
+    // its own until they went under a row each (2026-12-06 and 2026-12-07).
+    const all = await h.page.$$eval(
+      "#app .mdm-word + .mdm-menu > .mdm-menu__item, #app .mdm-word + .mdm-menu > .mdm-menu__group > .mdm-menu__item, #app .mdm-word[data-type='menu-paragraph'] + .mdm-menu .mdm-menu__item",
+      (els) => [...new Set(els.map((el) => el.getAttribute("data-type")))]
     );
     assert.deepEqual(all.slice().sort(), ROWS.map((row) => row[0]).sort(), platform || "a PC");
     // The glyph of the outline is the one drawing in both places it stands.
