@@ -3493,13 +3493,30 @@ test("Alt and a figure's key put a note of that figure in after the cursor's pla
   await chord(h.page, ["Control", "Alt"], "3");
   await chord(h.page, ["Control", "Shift", "Alt"], "3");
   assert.equal(await music(h.page), "[CE]2 G4 D2 E2 F2- | F8 |]");
-  // A tie it would cut is said, and nothing is put in; before the tied
-  // note, the tie is not crossed.
+  // Between two tied notes the note goes in, the tie left on the first
+  // (the keys written raw, the owner's call of 2026-12-17; with the music
+  // kept it was refused, the test after this one). Before the tied note,
+  // the tie is not crossed.
   await press(h.page, "ArrowRight", 3);
   assert.equal(await placeText(h.page), "F2-");
   await chord(h.page, ["Alt"], "3");
-  assert.equal(await music(h.page), "[CE]2 G4 D2 E2 F2- | F8 |]");
-  assert.deepEqual(await notices(h.page), ["A tie crosses here"]);
+  assert.deepEqual([await music(h.page), await notices(h.page)], ["[CE]2 G4 D2 E2 F2- G2 | F8 |]", []]);
+  await chord(h.page, ["Control"], "z");
+  assert.deepEqual([await music(h.page), await placeText(h.page)], ["[CE]2 G4 D2 E2 F2- | F8 |]", "F2-"]);
+  await chord(h.page, ["Control"], "3");
+  assert.equal(await music(h.page), "[CE]2 G4 D2 E2 G2 F2- | F8 |]");
+  assert.deepEqual(h.errors, []);
+  await h.close();
+});
+
+test("kept, a note put in after a tied note would cut the tie: it is said and nothing is put in; before the tied note, the tie is not crossed (SM63)", { skip }, async () => {
+  const h = await open({ keepsMusic: true, text: notesDoc("[CE]2 G4 D2 E2 F2- | F8 |]"), scores: 1 });
+  await pressMode(h.page);
+  await toStep(h.page, 4);
+  await press(h.page, "ArrowRight", 4);
+  assert.equal(await placeText(h.page), "F2-");
+  await chord(h.page, ["Alt"], "3");
+  assert.deepEqual([await music(h.page), await notices(h.page)], ["[CE]2 G4 D2 E2 F2- | F8 |]", ["A tie crosses here"]]);
   await chord(h.page, ["Control"], "3");
   assert.equal(await music(h.page), "[CE]2 G4 D2 E2 G2 F2- | F8 |]");
   assert.deepEqual(h.errors, []);
@@ -3651,12 +3668,32 @@ test("Shift and a figure's key make the cursor's place a rest of that figure, a 
   assert.deepEqual(h.errors, []);
   await h.close();
 
-  // What the score cannot take is said over the cursor and the score left
-  // as it was, the key's figure kept all the same: a note with a tie on it
-  // is made no rest, and none goes in after it, between the two notes
-  // tied. Before it, one does.
+  // A note with a tie on it is made a rest and takes its tie with it, a
+  // rest holding none, and a rest goes in after it, between the two notes
+  // tied, the tie taken off the first, which abcjs would draw on to the end
+  // of the staff (the keys written raw, the owner's call of 2026-12-17, and
+  // the tie mine, untieBroken in mdm-bars.js; with the music kept both were
+  // refused, the test after this one). Before it, one goes in as well.
   const tied = "c4- c4 | d8 |]";
   const g = await open({ text: notesDoc(tied), scores: 1 });
+  await pressMode(g.page);
+  assert.deepEqual([await placeText(g.page), await kept(g.page)], ["c4-", 0.5]);
+  await chord(g.page, ["Shift"], "Digit3");
+  assert.deepEqual([await music(g.page), await notices(g.page), await kept(g.page)], ["z2 c4 | d8 |]", [], 0.25]);
+  await chord(g.page, ["Control"], "z");
+  assert.deepEqual([await music(g.page), await placeText(g.page)], [tied, "c4-"]);
+  await chord(g.page, ["Alt", "Shift"], "Digit4");
+  assert.deepEqual([await music(g.page), await notices(g.page), await kept(g.page)], ["c4 z c4 | d8 |]", [], 0.125]);
+  await chord(g.page, ["Control"], "z");
+  await chord(g.page, ["Control", "Shift"], "Digit4");
+  assert.deepEqual([await music(g.page), await placeText(g.page)], ["z c4- c4 | d8 |]", "z"]);
+  assert.deepEqual(g.errors, []);
+  await g.close();
+});
+
+test("kept, a note with a tie on it is made no rest and none goes in after it, between the two notes tied, which the score says over the cursor, the key's figure kept all the same; before it, one goes in (SM97)", { skip }, async () => {
+  const tied = "c4- c4 | d8 |]";
+  const g = await open({ keepsMusic: true, text: notesDoc(tied), scores: 1 });
   await pressMode(g.page);
   assert.deepEqual([await placeText(g.page), await kept(g.page)], ["c4-", 0.5]);
   await chord(g.page, ["Shift"], "Digit3");
@@ -5729,7 +5766,7 @@ test("on a staff two voices share, the ink of a stretch says which of them is ch
 // A beam is a shape of its own in the drawing: left in the score's ink, it
 // lay black over two eighths in the brass (seen in the pictures made for
 // the owner's sheet of the colours, 2026-10-04).
-test("the beam of notes chosen takes their ink once every note it joins is chosen, and the beam of an ornament with the note the ornament is on; a tie and a slur, once both their notes are (SM84)", { skip }, async () => {
+test("the beam of notes chosen takes their ink once every note it joins is chosen, and the beam of an ornament with the note the ornament is on; a slur once both its notes are, and a tie once either of them is (SM84)", { skip }, async () => {
   const h = await open({ text: notesDoc("G2 AB c2 {gab}c2 | (3def g/a/b/c'/ d'4 |]"), scores: 1 });
   await pressMode(h.page);
   // Each beam the score draws, in order: the two eighths, the ornament's,
@@ -5772,10 +5809,13 @@ test("the beam of notes chosen takes their ink once every note it joins is chose
   assert.deepEqual(h.errors, []);
   await h.close();
 
-  // A slur over two quarters, and a tie over the barline: each in the ink
-  // with both its notes, and not with one. Delete takes an arc with its two
-  // notes and is refused with one of them (the owner's rule of 2026-10-06,
-  // SM100).
+  // A slur over two quarters, and a tie over the barline. The slur is in
+  // the ink with both its notes, and not with one: Delete takes it with its
+  // two notes and is refused with one of them (the owner's rule of
+  // 2026-10-06, SM100). The tie is in the ink with either of its notes,
+  // since the keys are written raw (2026-12-17): Delete takes it with the
+  // one, off the note that stays. With the music kept, as the slur (the
+  // test after this one).
   const g = await open({ text: notesDoc("(c2 d2) e4- | e2 f2 z4 |]"), scores: 1 });
   await pressMode(g.page);
   const arcs = () =>
@@ -5788,22 +5828,31 @@ test("the beam of notes chosen takes their ink once every note it joins is chose
   await chord(g.page, ["Shift"], "ArrowRight");
   assert.deepEqual(await arcs(), ["slur true", "tie false"]);
   await chord(g.page, ["Shift"], "ArrowRight");
-  assert.deepEqual(await arcs(), ["slur true", "tie false"]);
+  assert.deepEqual(await arcs(), ["slur true", "tie true"]);
   await chord(g.page, ["Shift"], "ArrowRight");
   assert.deepEqual(await arcs(), ["slur true", "tie true"]);
   await g.page.keyboard.press("Escape");
   assert.deepEqual(await arcs(), ["slur false", "tie false"]);
+  // The note tied to, alone: Escape leaves the cursor on the last note of
+  // the stretch, and chosen alone the tie is in the ink with it, and Delete
+  // takes it off the note before.
+  assert.equal(await placeText(g.page), "e2");
+  await chord(g.page, ["Shift"], "ArrowRight");
+  assert.deepEqual(await arcs(), ["slur false", "tie true"]);
+  await g.page.keyboard.press("Delete");
+  assert.equal(await music(g.page), "(c2 d2) e4 | f2 z4 |]");
   assert.deepEqual(g.errors, []);
   await g.close();
 
   // Arcs cut by the end of a line, which abcjs draws in pieces: a slur
   // from the first line to the third, a piece on each, and two ties, from
   // the first line to the second and from the second to the third, in two
-  // pieces each. Every piece of an arc takes the ink with both its notes,
-  // wherever they stand, and none with one. The pieces as the score draws
-  // them: on the first line the slur's and the first tie's; on the second
-  // the slur's, the end of the first tie and the head of the second; on
-  // the third the slur's, and the end of the second tie.
+  // pieces each. Every piece of the slur takes the ink with both its
+  // notes, wherever they stand, and none with one; every piece of a tie
+  // with either of its notes. The pieces as the score draws them: on the
+  // first line the slur's and the first tie's; on the second the slur's,
+  // the end of the first tie and the head of the second; on the third the
+  // slur's, and the end of the second tie.
   const w = await open({ text: notesDoc("c2 d2 (e2 f2- |\nf2 g2 a2 b2- |\nb2 c'2) a2 g2 |]"), scores: 1 });
   await pressMode(w.page);
   const pieces = () => w.page.evaluate(() => Array.from(document.querySelectorAll("#app .mdm-score code.language-abc svg .abcjs-slur")).map((arc) => (arc.classList.contains("mdm-score-picked") ? "x" : ".")).join(""));
@@ -5817,17 +5866,18 @@ test("the beam of notes chosen takes their ink once every note it joins is chose
   for (let i = 0; i < 2; i++) await chord(w.page, ["Shift"], "ArrowRight");
   assert.deepEqual([await placeText(w.page), await pieces()], ["b2", "....x.x"]);
   await w.page.keyboard.press("Escape");
-  // From the note the slur begins on to the one tied on: nothing yet.
+  // From the note the slur begins on to the one tied on: the first tie,
+  // both its pieces.
   await click(2);
   for (let i = 0; i < 2; i++) await chord(w.page, ["Shift"], "ArrowRight");
-  assert.deepEqual([await placeText(w.page), await pieces()], ["f2-", "......."]);
-  // The note it is tied to, on the line below: the first tie.
+  assert.deepEqual([await placeText(w.page), await pieces()], ["f2-", ".x.x..."]);
+  // The note it is tied to, on the line below: the same.
   await chord(w.page, ["Shift"], "ArrowRight");
   assert.equal(await pieces(), ".x.x...");
-  // On to the end of the second line, and to the note tied to it: the
-  // second tie with the first.
+  // On to the end of the second line, the note tied on: the second tie
+  // with the first, and the same with the note tied to it.
   for (let i = 0; i < 3; i++) await chord(w.page, ["Shift"], "ArrowRight");
-  assert.deepEqual([await placeText(w.page), await pieces()], ["b2-", ".x.x..."]);
+  assert.deepEqual([await placeText(w.page), await pieces()], ["b2-", ".x.xx.x"]);
   await chord(w.page, ["Shift"], "ArrowRight");
   assert.equal(await pieces(), ".x.xx.x");
   // And to the slur's last note: the slur, all three pieces.
@@ -5838,6 +5888,21 @@ test("the beam of notes chosen takes their ink once every note it joins is chose
   assert.deepEqual((await docText(w.page)).split("\n").slice(7, 9), ["c2 d2 |", "a2 g2 |]"]);
   assert.deepEqual(w.errors, []);
   await w.close();
+});
+
+test("kept, a tie takes the ink of a stretch once both its notes are chosen, as a slur does (SM84)", { skip }, async () => {
+  const g = await open({ keepsMusic: true, text: notesDoc("(c2 d2) e4- | e2 f2 z4 |]"), scores: 1 });
+  await pressMode(g.page);
+  const arcs = () =>
+    g.page.evaluate(() =>
+      Array.from(document.querySelectorAll("#app .mdm-score code.language-abc svg .abcjs-slur")).map((arc) => (arc.classList.contains("abcjs-tie") ? "tie " : "slur ") + arc.classList.contains("mdm-score-picked"))
+    );
+  for (let i = 0; i < 3; i++) await chord(g.page, ["Shift"], "ArrowRight");
+  assert.deepEqual([await placeText(g.page), await arcs()], ["e4-", ["slur true", "tie false"]]);
+  await chord(g.page, ["Shift"], "ArrowRight");
+  assert.deepEqual(await arcs(), ["slur true", "tie true"]);
+  assert.deepEqual(g.errors, []);
+  await g.close();
 });
 
 // What a stretch chosen wears, shape by shape: the brass on everything
@@ -5865,6 +5930,54 @@ const INK_SOURCE = [
   'C2 "Am"C "^above"E | !1!.G !fermata!c !>!e !p!f | c3/2 d/ ^f/ z/ _B/c/ | {/g}a (a b) c\'- | c\'2 (3def | !<(!g a !<)!b2 | G4 |]',
 ].join("\n");
 const INK = ["Ink.", "", "```abc", INK_SOURCE, "```", ""].join("\n");
+// The syllables of a stretch chosen with the music kept (SCORE_KEEPS_MUSIC,
+// SM100 opens it so): they wear the brass with their notes, on the screen
+// as well, and the ones beside the stretch keep the score's ink; Delete
+// takes each with its note, and the syllables that stay are under the notes
+// they were under. What is drawn under each note is read note by note and
+// not off the span of the band, as the shapes are: abcjs ends a syllable's
+// text on an empty line, which stands nowhere.
+async function keptSyllables(s, accent) {
+  await pressMode(s.page);
+  const sungUnder = () =>
+    s.page.evaluate((accent) => {
+      return Array.from(document.querySelectorAll("#app .mdm-score code.language-abc svg g.abcjs-note")).map((note) => {
+        const text = note.querySelector(".abcjs-lyric");
+        return text ? [text.textContent, getComputedStyle(text.querySelector("tspan") || text).fill === accent] : ["", false];
+      });
+    }, accent);
+  const inInk = (words) => words.map((word) => [word, false]);
+  assert.deepEqual(await sungUnder(), inInk(["one", "two", "three", "four", "five", "six", "sev-", "en"]));
+  await chooseFrom(s.page, 1, 3);
+  const under = (await selection(s.page)).bands[0];
+  const sung = await paints(s.page, under);
+  assert.deepEqual(sung.over, [["head", [accent]], ["stem", [accent]], ["syllable", [accent]]]);
+  assert.deepEqual(await sungUnder(), [["one", false], ["two", true], ["three", true], ["four", true]].concat(inInk(["five", "six", "sev-", "en"])));
+  const taken = await inkIn(s.page, await shapeBox(s.page, ".abcjs-lyric", false, 1));
+  assert.ok(taken.ink > 2 && taken.share > 0.7, "the syllable of a note chosen in the brass: " + JSON.stringify(taken));
+  const kept = await inkIn(s.page, await shapeBox(s.page, ".abcjs-lyric", false, 0));
+  assert.ok(kept.ink > 2 && kept.share < 0.3, "the syllable beside the stretch in the score's ink: " + JSON.stringify(kept));
+  await s.page.keyboard.press("Delete");
+  assert.deepEqual([(await docText(s.page)).split("\n").slice(7, 9), await notices(s.page)], [["C | G A B c |]", "w: one five six sev-en"], []]);
+  assert.deepEqual(await sungUnder(), inInk(["one", "five", "six", "sev-", "en"]));
+  // The last notes of the line, which until this went and left their
+  // syllables written under nothing.
+  await s.page.keyboard.press("Escape");
+  await chooseFrom(s.page, 3, 2);
+  await s.page.keyboard.press("Delete");
+  assert.deepEqual((await docText(s.page)).split("\n").slice(7, 9), ["C | G A |]", "w: one five six"]);
+  assert.deepEqual(await sungUnder(), inInk(["one", "five", "six"]));
+  // And one note by itself, with nothing chosen: its syllable goes too.
+  await s.page.keyboard.press("Escape");
+  const second = (await heads(s.page, 0))[1];
+  await s.page.mouse.click(second.x, second.y);
+  await s.page.keyboard.press("Delete");
+  assert.deepEqual([(await docText(s.page)).split("\n").slice(7, 9), await notices(s.page)], [["C | A |]", "w: one six"], []]);
+  assert.deepEqual(await sungUnder(), inInk(["one", "six"]));
+  assert.deepEqual(s.errors, []);
+  await s.close();
+}
+
 // The kinds of shape the score draws over the span of that stretch, every
 // one of which Delete takes, and the ones it draws beside it.
 const TAKEN = ["accent", "accidental", "annotation", "barline", "beam", "chord symbol", "dot", "dynamic", "fermata", "fingering", "flag", "hairpin", "head", "ledger line", "rest", "slur", "staccato", "stem", "tie", "tuplet"];
@@ -6061,16 +6174,19 @@ test("a stretch chosen wears the brass on everything Delete takes with it and on
   assert.deepEqual(h.errors, []);
   await h.close();
 
-  // A verse under the notes. The syllables of the notes chosen wear the
-  // brass with them, on the screen as well, and the ones beside the
-  // stretch keep the score's ink: Delete takes each with its note, and the
-  // syllables that stay are under the notes they were under.
+  // A verse under the notes. Since the keys are written raw (2026-12-17)
+  // Delete leaves the verse as it is written, the syllables moving on to
+  // the notes after: the syllables of the notes chosen keep the score's
+  // ink, as the ones beside the stretch do. With the music kept they wear
+  // the brass, Delete taking each with its note (the test after this one).
   const s = await open({ text: SUNG, scores: 1 });
   await pressMode(s.page);
+  const ink = await s.page.evaluate(() => {
+    const text = document.querySelector("#app .mdm-score code.language-abc svg .abcjs-lyric");
+    return getComputedStyle(text.querySelector("tspan") || text).fill;
+  });
   // What is drawn under each note, in the order of the notes, and whether
-  // it is in the brass. (Read note by note and not off the span of the
-  // band, as the shapes above are: abcjs ends a syllable's text on an empty
-  // line, which stands nowhere.)
+  // it is in the brass.
   const sungUnder = () =>
     s.page.evaluate((accent) => {
       return Array.from(document.querySelectorAll("#app .mdm-score code.language-abc svg g.abcjs-note")).map((note) => {
@@ -6081,39 +6197,31 @@ test("a stretch chosen wears the brass on everything Delete takes with it and on
   const inInk = (words) => words.map((word) => [word, false]);
   assert.deepEqual(await sungUnder(), inInk(["one", "two", "three", "four", "five", "six", "sev-", "en"]));
   await chooseFrom(s.page, 1, 3);
-  const under = (await selection(s.page)).bands[0];
-  const sung = await paints(s.page, under);
-  assert.deepEqual(sung.over, [["head", [accent]], ["stem", [accent]], ["syllable", [accent]]]);
-  assert.deepEqual(await sungUnder(), [["one", false], ["two", true], ["three", true], ["four", true]].concat(inInk(["five", "six", "sev-", "en"])));
-  const taken = await inkIn(s.page, await shapeBox(s.page, ".abcjs-lyric", false, 1));
-  assert.ok(taken.ink > 2 && taken.share > 0.7, "the syllable of a note chosen in the brass: " + JSON.stringify(taken));
-  const kept = await inkIn(s.page, await shapeBox(s.page, ".abcjs-lyric", false, 0));
-  assert.ok(kept.ink > 2 && kept.share < 0.3, "the syllable beside the stretch in the score's ink: " + JSON.stringify(kept));
+  const sung = await paints(s.page, (await selection(s.page)).bands[0]);
+  assert.deepEqual(sung.over, [["head", [accent]], ["stem", [accent]], ["syllable", [ink]]]);
+  assert.deepEqual(await sungUnder(), inInk(["one", "two", "three", "four", "five", "six", "sev-", "en"]));
+  const left = await inkIn(s.page, await shapeBox(s.page, ".abcjs-lyric", false, 1));
+  assert.ok(left.ink > 2 && left.share < 0.3, "the syllable of a note chosen in the score's ink: " + JSON.stringify(left));
   await s.page.keyboard.press("Delete");
-  assert.deepEqual([(await docText(s.page)).split("\n").slice(7, 9), await notices(s.page)], [["C | G A B c |]", "w: one five six sev-en"], []]);
-  assert.deepEqual(await sungUnder(), inInk(["one", "five", "six", "sev-", "en"]));
-  // The last notes of the line, which until this went and left their
-  // syllables written under nothing.
+  assert.deepEqual([(await docText(s.page)).split("\n").slice(7, 9), await notices(s.page)], [["C | G A B c |]", "w: one two three four five six sev-en"], []]);
+  assert.deepEqual(await sungUnder(), inInk(["one", "two", "three", "four", "five"]));
+  // A line the stretch takes whole takes its verses: they wear the brass.
   await s.page.keyboard.press("Escape");
-  await chooseFrom(s.page, 3, 2);
-  await s.page.keyboard.press("Delete");
-  assert.deepEqual((await docText(s.page)).split("\n").slice(7, 9), ["C | G A |]", "w: one five six"]);
-  assert.deepEqual(await sungUnder(), inInk(["one", "five", "six"]));
-  // And one note by itself, with nothing chosen: its syllable goes too.
-  await s.page.keyboard.press("Escape");
-  const second = (await heads(s.page, 0))[1];
-  await s.page.mouse.click(second.x, second.y);
-  await s.page.keyboard.press("Delete");
-  assert.deepEqual([(await docText(s.page)).split("\n").slice(7, 9), await notices(s.page)], [["C | A |]", "w: one six"], []]);
-  assert.deepEqual(await sungUnder(), inInk(["one", "six"]));
+  await chooseFrom(s.page, 0, 5);
+  assert.deepEqual(await sungUnder(), [["one", true], ["two", true], ["three", true], ["four", true], ["five", true]]);
   assert.deepEqual(s.errors, []);
   await s.close();
+
+  // The same with the music kept.
+  const sk = await open({ keepsMusic: true, text: SUNG, scores: 1 });
+  await keptSyllables(sk, accent);
 
   // Whole bars go with one of their barlines, the one that closes them, or
   // where that one says more than a barline (the end of the tune) the one
   // before them: that barline wears the brass, though it stands outside
   // the band, and the others keep their ink.
   const b = await open({ text: BARS, scores: 1 });
+
   await pressMode(b.page);
   await chooseFrom(b.page, 4, 4);
   assert.deepEqual(await barPaints(b.page), ["ink", "brass", "ink"]);
@@ -8355,8 +8463,10 @@ test("a place of another voice that a stretch takes a part of is left by Delete,
   assert.deepEqual(e.errors, []);
   await e.close();
 
-  // A rest held under the stretch is shortened as a note is. A note tied to
-  // the next is not: the two would no longer be the note they were.
+  // A rest held under the stretch is shortened as a note is, and so is a
+  // note tied to the next, its tie kept (the keys written raw, the owner's
+  // call of 2026-12-17; with the music kept it is not, the two no longer
+  // being the note they were: the test after this one).
   const held = (bass) => ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "c d e f | g4 |", "V:2 clef=bass", bass].join("\n");
   const r = await open({ text: ["Held.", "", "```abc", held("z4 | G,4 |"), "```", "", "```abc", held("C,4- | C,4 |"), "```", ""].join("\n"), scores: 2 });
   await pressMode(r.page);
@@ -8372,7 +8482,20 @@ test("a place of another voice that a stretch takes a part of is left by Delete,
   await r.page.mouse.click(tied.x, tied.y);
   await chord(r.page, all, "ArrowRight");
   await r.page.keyboard.press("Delete");
-  assert.deepEqual([await stagedAt(r.page, 1), await notices(r.page)], [held("C,4- | C,4 |"), ["A tie crosses here"]]);
+  assert.deepEqual([await stagedAt(r.page, 1), await notices(r.page)], [held("C,3- | C,4 |").replace("c d e f |", "c e f |"), []]);
+  assert.deepEqual(r.errors, []);
+  await r.close();
+});
+
+test("kept, a note of another voice tied to the next that a stretch takes a part of is not shortened, and the score says why (SM104)", { skip }, async () => {
+  const held = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "c d e f | g4 |", "V:2 clef=bass", "C,4- | C,4 |"].join("\n");
+  const r = await open({ keepsMusic: true, text: ["Held.", "", "```abc", held, "```", ""].join("\n"), scores: 1 });
+  await pressMode(r.page);
+  const d = (await heads(r.page, 0))[1];
+  await r.page.mouse.click(d.x, d.y);
+  await chord(r.page, ["Control", "Shift"], "ArrowRight");
+  await r.page.keyboard.press("Delete");
+  assert.deepEqual([await stagedAt(r.page, 0), await notices(r.page)], [held, ["A tie crosses here"]]);
   assert.deepEqual(r.errors, []);
   await r.close();
 });
@@ -8438,9 +8561,26 @@ test("0 with a stretch chosen makes rests of its notes, as long as they were, an
   assert.deepEqual(h.errors, []);
   await h.close();
 
-  // Half a tie stays, and the score says why; with both its notes chosen
-  // the tie goes with them.
+  // Half a tie goes with the note made a rest, a rest holding none (the
+  // keys written raw, the owner's call of 2026-12-17; with the music kept
+  // it stays and the score says why, the test after this one); with both
+  // its notes chosen the tie goes with them.
   const g = await open({ text: notesDoc("c2 d2- | d2 f2 |]"), scores: 1 });
+  await pressMode(g.page);
+  await g.page.keyboard.press("ArrowRight");
+  await chord(g.page, ["Shift"], "ArrowRight");
+  await g.page.keyboard.press("0");
+  assert.deepEqual([await music(g.page), await notices(g.page)], ["c2 z2 | d2 f2 |]", []]);
+  await chord(g.page, ["Control"], "z");
+  await chord(g.page, ["Shift"], "ArrowRight");
+  await g.page.keyboard.press("0");
+  assert.equal(await music(g.page), "c2 z2 | z2 f2 |]");
+  assert.deepEqual(g.errors, []);
+  await g.close();
+});
+
+test("kept, 0 on a stretch with half a tie in it leaves the tie, and the score says why; with both its notes chosen the tie goes with them (SM89)", { skip }, async () => {
+  const g = await open({ keepsMusic: true, text: notesDoc("c2 d2- | d2 f2 |]"), scores: 1 });
   await pressMode(g.page);
   await g.page.keyboard.press("ArrowRight");
   await chord(g.page, ["Shift"], "ArrowRight");
@@ -9370,7 +9510,7 @@ test("a row of the Score menu that chooses, copies, pastes or plays does what it
 // figures and the score panel lights it on the pad, and both follow it
 // wherever it changes: a note the cursor comes to, a key, and a key the
 // score then refuses, which changes the figure and draws nothing.
-test("the figure in use is ticked under Notes and lit on the pad, and follows the cursor and the keys, a refused one too (SM111)", { skip }, async () => {
+test("the figure in use is ticked under Notes and lit on the pad, and follows the cursor and the keys, on a tied note and a refused one too (SM111)", { skip }, async () => {
   const h = await open({ text: ROSTER, scores: 1, seed: { settings: { scorePanel: "shown" } } });
   const inUse = async (page) => {
     const out = { ticked: [], lit: [] };
@@ -9397,18 +9537,17 @@ test("the figure in use is ticked under Notes and lit on the pad, and follows th
   await press(h.page, "ArrowRight");
   await sleep(150);
   assert.deepEqual(await inUse(), { ticked: [3], lit: [3] }, "on the quarter after it");
-  // A key the score refuses: the first of the tied pair is not rewritten,
-  // and the figure the key left is in use all the same.
+  // The first of the tied pair takes the figure, its tie kept (the keys
+  // written raw, the owner's call of 2026-12-17; until then it was
+  // refused).
   const tied = (await heads(h.page, 0))[8];
   await h.page.mouse.click(tied.x, tied.y);
   await sleep(150);
   assert.deepEqual(await inUse(), { ticked: [2], lit: [2] }, "on the tied half note");
-  const text = await docText(h.page);
   await h.page.keyboard.press("4");
   await sleep(300);
-  assert.equal(await docText(h.page), text, "the tied note was rewritten, so the refusal reads nothing");
-  assert.ok(await h.page.$("#app .mdm-score-notice"), "the score did not say why");
-  assert.deepEqual(await inUse(), { ticked: [4], lit: [4] }, "after a key the score refused");
+  assert.match(await docText(h.page), /\nc\/2- c2 \| A G F E \|\]\n/);
+  assert.deepEqual(await inUse(), { ticked: [4], lit: [4] }, "after the key on the tied note");
   // The tick is a row's own mark and the disc a button's: read with the
   // menu open, the tick stands after the name.
   await pressBar(h.page, "score-notes");
@@ -9425,6 +9564,21 @@ test("the figure in use is ticked under Notes and lit on the pad, and follows th
   assert.deepEqual(await inUse(), { ticked: [], lit: [] }, "out of the mode");
   assert.deepEqual(h.errors, []);
   await h.close();
+
+  // A key the score refuses: a note of a tuplet keeps its figure, the
+  // tuplet being counted in it, and the figure the key left is in use all
+  // the same.
+  const t = await open({ text: notesDoc("(3CDE F2 z4 |]"), scores: 1, seed: { settings: { scorePanel: "shown" } } });
+  await pressMode(t.page);
+  await t.page.keyboard.press("ArrowRight");
+  const text = await docText(t.page);
+  await t.page.keyboard.press("3");
+  await sleep(300);
+  assert.equal(await docText(t.page), text, "the note of the tuplet was rewritten, so the refusal reads nothing");
+  assert.ok(await t.page.$("#app .mdm-score-notice"), "the score did not say why");
+  assert.deepEqual(await inUse(t.page), { ticked: [3], lit: [3] }, "after a key the score refused");
+  assert.deepEqual(t.errors, []);
+  await t.close();
 
   // A score that opens with a rest: the cursor starts on it, no figure is
   // kept yet, and the one in use is the one the meter counts in, which is
@@ -10327,8 +10481,47 @@ const underNotes = (page) =>
     })
   );
 
-test("0 under a verse makes rests of the notes and takes the syllables they had with them, every other note keeping its own: a stretch chosen, the note under the cursor, Shift with a figure's key; undo gives the syllables back; a verse abcjs reads otherwise than its lines say is refused as it was (SM125)", { skip }, async () => {
+// Since the keys are written raw (the owner's call of 2026-12-17, "sí, haz
+// raw también esas teclas", taking with it that the lyrics shift when a
+// note is put in or taken out): the verse is left as it is written, and the
+// syllables move on to the notes after the rests, which abcjs gives none.
+test("0 under a verse makes rests of the notes and leaves the verse as it is written, the syllables moving on to the notes after them: a stretch chosen, the note under the cursor, Shift with a figure's key; undo gives the notes back; a verse carried on with a backslash is no reason to refuse (SM125)", { skip }, async () => {
   const h = await open({ text: VERSE, scores: 1 });
+  await pressMode(h.page);
+  const lines = async () => (await docText(h.page)).split("\n").slice(7, 9);
+  const verse = "w: 1 2 3 4 5 6 7 8";
+  await chooseFrom(h.page, 1, 3);
+  await h.page.keyboard.press("0");
+  assert.deepEqual([await lines(), await notices(h.page)], [["C z z z | G A B c |]", verse], []]);
+  assert.deepEqual(await underNotes(h.page), ["1", "z", "z", "z", "2", "3", "4", "5"]);
+  await chord(h.page, ["Control"], "z");
+  assert.deepEqual(await lines(), ["C D E F | G A B c |]", verse]);
+  assert.deepEqual(await underNotes(h.page), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+  await h.page.keyboard.press("Escape");
+  const e = (await heads(h.page, 0))[2];
+  await h.page.mouse.click(e.x, e.y);
+  await h.page.keyboard.press("0");
+  assert.deepEqual([await lines(), await notices(h.page)], [["C D z F | G A B c |]", verse], []]);
+  await h.page.keyboard.press("ArrowRight");
+  await chord(h.page, ["Shift"], "Digit4");
+  assert.deepEqual([await lines(), await notices(h.page)], [["C D z z/2 | G A B c |]", verse], []]);
+  assert.deepEqual(await underNotes(h.page), ["1", "2", "z", "z", "3", "4", "5", "6"]);
+  assert.deepEqual(h.errors, []);
+  await h.close();
+
+  const carried = VERSE.replace("w: 1 2 3 4 5 6 7 8", "w: 1 2 3 4 \\\nw: 5 6 7 8");
+  const g = await open({ text: carried, scores: 1 });
+  await pressMode(g.page);
+  const d = (await heads(g.page, 0))[1];
+  await g.page.mouse.click(d.x, d.y);
+  await g.page.keyboard.press("0");
+  assert.deepEqual([await docText(g.page), await notices(g.page)], [carried.replace("C D E F", "C z E F"), []]);
+  assert.deepEqual(g.errors, []);
+  await g.close();
+});
+
+test("kept, 0 under a verse makes rests of the notes and takes the syllables they had with them, every other note keeping its own: a stretch chosen, the note under the cursor, Shift with a figure's key; undo gives the syllables back; a verse abcjs reads otherwise than its lines say is refused as it was (SM125)", { skip }, async () => {
+  const h = await open({ keepsMusic: true, text: VERSE, scores: 1 });
   await pressMode(h.page);
   const lines = async () => (await docText(h.page)).split("\n").slice(7, 9);
   assert.deepEqual(await underNotes(h.page), ["1", "2", "3", "4", "5", "6", "7", "8"]);
@@ -10361,7 +10554,7 @@ test("0 under a verse makes rests of the notes and takes the syllables they had 
   // abcjs, and the engine, which reads its lines one at a time, refuses it:
   // 0 says so over the score, as it did, and writes nothing.
   const carried = VERSE.replace("w: 1 2 3 4 5 6 7 8", "w: 1 2 3 4 \\\nw: 5 6 7 8");
-  const g = await open({ text: carried, scores: 1 });
+  const g = await open({ keepsMusic: true, text: carried, scores: 1 });
   await pressMode(g.page);
   const d = (await heads(g.page, 0))[1];
   await g.page.mouse.click(d.x, d.y);
@@ -10459,8 +10652,9 @@ test("`.` puts a dot on the cursor's note, rest or chord and takes it off, the f
   await untilSounding(h.page, false);
   await sleep(200);
   assert.equal(await docText(h.page), quiet, "a dot was written over the music");
-  // The tied half note: refused, and said over the score. Its head read
-  // as the page stands now, which the music has moved.
+  // The tied half note takes the dot, its tie kept (the keys written raw,
+  // the owner's call of 2026-12-17; until then it was refused). Its head
+  // read as the page stands now, which the music has moved.
   const drawn = await heads(h.page, 0);
   const tied = drawn.find((p) => p.y > drawn[0].y + 20);
   await h.page.mouse.click(tied.x, tied.y);
@@ -10468,8 +10662,8 @@ test("`.` puts a dot on the cursor's note, rest or chord and takes it off, the f
   const text = await docText(h.page);
   await h.page.keyboard.press(".");
   await sleep(200);
-  assert.equal(await docText(h.page), text);
-  assert.deepEqual(await notices(h.page), ["A tie crosses here"]);
+  assert.equal(await docText(h.page), text.replace("\nc2- c2 |", "\nc3- c2 |"));
+  assert.deepEqual(await notices(h.page), []);
   assert.deepEqual(h.errors, []);
   await h.close();
   // An eighth dotted is written against the eighth before it in its beat,
@@ -10828,38 +11022,71 @@ test("on a Mac Control puts a note, a rest and a barline to the left and Option 
   await h.close();
 });
 
+// The syllables drawn in the first score, left to right, each with the head
+// it stands under.
+const syllablesDrawn = (page) =>
+  page.evaluate(() => {
+    const svg = document.querySelector("#app .mdm-score code.language-abc svg");
+    const heads = Array.from(svg.querySelectorAll(".abcjs-notehead")).map((el) => {
+      const r = el.getBoundingClientRect();
+      return (r.left + r.right) / 2;
+    });
+    return Array.from(svg.querySelectorAll(".abcjs-lyric"))
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        const x = (r.left + r.right) / 2;
+        let near = 0;
+        heads.forEach((hx, i) => {
+          if (Math.abs(hx - x) < Math.abs(heads[near] - x)) near = i;
+        });
+        return { text: el.textContent.trim(), head: near };
+      })
+      // A `*` is drawn as a text of nothing.
+      .filter((s) => s.text !== "")
+      .sort((a, b) => a.head - b.head);
+  });
+
+// A note put in under a verse, since the keys are written raw (the owner's
+// call of 2026-12-17): the verse is left as it is written, and the note
+// put in takes the syllable after it, every syllable from there on moving
+// one note along.
+test("on a Mac Control and Option with a figure's key put a note in beside a note under a verse, which is left as it is written, the note put in taking the syllable after it; Cmd+Z takes each back (SM139)", { skip }, async () => {
+  const source = ["%%staffwidth 320pt", "X:1", "L:1", "K:Am", "A B :|1 c d | e f | ^g a", "w: I II III IV V VI VII I"].join("\n");
+  const h = await open({ text: ["Degrees.", "", "```abc", source, "```", ""].join("\n"), scores: 1, platform: "MacIntel" });
+  await pressMode(h.page);
+  const verse = async () => (await staged(h.page)).split("\n")[5];
+  const was = await syllablesDrawn(h.page);
+  assert.deepEqual(was.map((s) => s.head), [0, 1, 2, 3, 4, 5, 6, 7]);
+  await press(h.page, "ArrowRight", 2);
+  assert.equal(await placeText(h.page), "c");
+  for (const [mod, name] of [["Control", "Control+3"], ["Alt", "Option+3"]]) {
+    await chord(h.page, [mod], "3");
+    await sleep(150);
+    assert.notEqual(await staged(h.page), source, name + " put nothing in");
+    assert.deepEqual([await verse(), await notices(h.page)], ["w: I II III IV V VI VII I", []], name);
+    const now = await syllablesDrawn(h.page);
+    assert.deepEqual(now.map((s) => s.text), was.map((s) => s.text), name);
+    assert.deepEqual(now.map((s) => s.head), [0, 1, 2, 3, 4, 5, 6, 7], name);
+    await chord(h.page, ["Meta"], "z");
+    await sleep(150);
+    assert.deepEqual([await staged(h.page), await placeText(h.page)], [source, "c"], name);
+  }
+  assert.deepEqual(h.errors, []);
+  await h.close();
+});
+
 // A note put in under a verse is given nothing, and every note keeps its
 // syllable: the owner's call of 2026-11-22 on S16 of tests/README.md, from
 // the degrees under the harmonic minor scale of his referencias.mdm, where
 // Control with a figure's key beside a note said Lyrics can't make room
 // and Option had gone in only after the last note (MDM_BARS.wordsGiven).
-test("on a Mac Control and Option with a figure's key put a note in beside a note under a verse, which keeps every syllable under its note and gives the new one none; Cmd+Z takes each back (SM139)", { skip }, async () => {
+// With the music kept since 2026-12-17.
+test("kept, on a Mac Control and Option with a figure's key put a note in beside a note under a verse, which keeps every syllable under its note and gives the new one none; Cmd+Z takes each back (SM139)", { skip }, async () => {
   const source = ["%%staffwidth 320pt", "X:1", "L:1", "K:Am", "A B :|1 c d | e f | ^g a", "w: I II III IV V VI VII I"].join("\n");
-  const h = await open({ text: ["Degrees.", "", "```abc", source, "```", ""].join("\n"), scores: 1, platform: "MacIntel" });
+  const h = await open({ keepsMusic: true, text: ["Degrees.", "", "```abc", source, "```", ""].join("\n"), scores: 1, platform: "MacIntel" });
   await pressMode(h.page);
   const verse = async () => (await staged(h.page)).split("\n")[5];
-  // The syllables drawn, left to right, each with the head it stands under.
-  const drawn = () =>
-    h.page.evaluate(() => {
-      const svg = document.querySelector("#app .mdm-score code.language-abc svg");
-      const heads = Array.from(svg.querySelectorAll(".abcjs-notehead")).map((el) => {
-        const r = el.getBoundingClientRect();
-        return (r.left + r.right) / 2;
-      });
-      return Array.from(svg.querySelectorAll(".abcjs-lyric"))
-        .map((el) => {
-          const r = el.getBoundingClientRect();
-          const x = (r.left + r.right) / 2;
-          let near = 0;
-          heads.forEach((hx, i) => {
-            if (Math.abs(hx - x) < Math.abs(heads[near] - x)) near = i;
-          });
-          return { text: el.textContent.trim(), head: near };
-        })
-        // A `*` is drawn as a text of nothing.
-        .filter((s) => s.text !== "")
-        .sort((a, b) => a.head - b.head);
-    });
+  const drawn = () => syllablesDrawn(h.page);
   const was = await drawn();
   assert.deepEqual(was.map((s) => s.text), ["I", "II", "III", "IV", "V", "VI", "VII", "I"]);
   // On the c, the III.

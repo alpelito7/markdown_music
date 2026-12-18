@@ -21,7 +21,48 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const MEDIA = path.join(__dirname, "..", "vscode-mdm", "media");
-const MDM_BARS = require(path.join(MEDIA, "mdm-bars.js"));
+const ENGINE = require(path.join(MEDIA, "mdm-bars.js"));
+
+// The keys write raw since 2026-12-17 (the owner's "sin pasar la mano", and
+// "sí, haz raw también esas teclas"): each writes its own change and
+// refuses nothing for what that does to the rest of the music. The engine
+// still writes the way they wrote until then when asked (`keep`, which the
+// editor passes as SCORE_KEEPS_MUSIC), kept for the mode that will look
+// after the music. Every engine call here is made as the editor makes it,
+// raw, but in a test of the old way (`kept`) or with `keep` given; the
+// tests that hold either way are run both ways (`eitherWay`).
+let keepMusic = false;
+const keeping = (fn, arity) =>
+  function () {
+    const args = Array.from(arguments);
+    while (args.length < arity) args.push(undefined);
+    if (args[arity - 1] === undefined) args[arity - 1] = keepMusic;
+    return fn.apply(null, args);
+  };
+const MDM_BARS = Object.assign({}, ENGINE, {
+  writeNote: keeping(ENGINE.writeNote, 5),
+  dotNote: keeping(ENGINE.dotNote, 4),
+  takeOut: keeping(ENGINE.takeOut, 6),
+  insertPlace: keeping(ENGINE.insertPlace, 6),
+  insertBar: keeping(ENGINE.insertBar, 5),
+  pasteMusic: keeping(ENGINE.pasteMusic, 4),
+  restMusic: keeping(ENGINE.restMusic, 4),
+  cutTakes: keeping(ENGINE.cutTakes, 5),
+});
+const kept = (fn) => () => {
+  const was = keepMusic;
+  keepMusic = true;
+  try {
+    fn();
+  } finally {
+    keepMusic = was;
+  }
+};
+const eitherWay = (name, fn) => {
+  test(name, fn);
+  test("kept, " + name, kept(fn));
+};
+const keptTest = (name, fn) => test("kept, " + name, kept(fn));
 
 // The bundle the webview loads as a plain script, given its CommonJS pair here
 // (the same way audio-export.test.js reads it).
@@ -41,8 +82,10 @@ function move(source, needle, direction, nth) {
 
 // The music of a score as a reader of the page meets it, voice by voice: the
 // notes and rests with their pitches, lengths and verses, and the barlines.
-// Written apart from the module's own check on purpose.
-function music(source) {
+// Written apart from the module's own check on purpose. With `sung` false,
+// without the verses: what a key written raw leaves as it was, the
+// syllables moving along with what it puts in or takes out.
+function music(source, sung) {
   const tune = ABCJS.parseOnly(source)[0];
   const voices = {};
   tune.lines.forEach((line) => {
@@ -59,7 +102,7 @@ function music(source) {
           if (el.el_type === "bar") list.push("bar " + el.type + (el.startEnding ? " ending " + el.startEnding : ""));
           if (el.el_type !== "note") return;
           const pitches = (el.pitches || []).map((p) => p.pitch + (p.accidental || "")).join(",");
-          const words = (el.lyric || []).map((l) => l.syllable + (l.syllable ? l.divider : ""));
+          const words = sung === false ? [] : (el.lyric || []).map((l) => l.syllable + (l.syllable ? l.divider : ""));
           while (words.length && !words[words.length - 1]) words.pop();
           list.push([el.rest ? "rest " + el.rest.type : pitches, el.duration, words.join("|")].join(" "));
         });
@@ -819,7 +862,7 @@ test("with a list for `own`, a bar goes into the voice asked and into the voices
 // en la duración que se le quitó (sin agregar silencios)". The editor names
 // the ends of a voice's stretch that stay and the length each is left with
 // (stretchCutOf in main.js); this is what the text is made to say.
-test("a stretch that takes a part of a place of another voice leaves the place, shorter: what goes is what stands between the places that stay, and each is then written the length it is left", () => {
+eitherWay("a stretch that takes a part of a place of another voice leaves the place, shorter: what goes is what stands between the places that stay, and each is then written the length it is left", () => {
   const trio = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "c d e f | g a b c' |", "V:2", "E F G A | B c d e |", "V:3 clef=bass", "C,4 | G,2 C,2 |"].join("\n");
   const over = (src, a, b) => ({ from: src.indexOf(a), to: src.indexOf(b || a) + (b || a).length });
   const lines = (made) => (made.refused ? made.refused : made.source.split("\n").filter((l) => /\|/.test(l)));
@@ -877,10 +920,13 @@ test("a stretch that takes a part of a place of another voice leaves the place, 
   assert.equal(cut(trio, [{ at: C4, length: 0.625 }]), "noteLength");
   assert.equal(cut(trio, [{ at: C4, length: 1 / 3 }]), "noteLength");
   assertShortReason("noteLength");
-  // A note tied to the next is not shortened, and no place is one to
-  // shorten where no note stands.
+  // A note tied to the next is shortened with its tie on it, the keys raw
+  // (2026-12-17); with the music kept it is not. No place is one to shorten
+  // where no note stands.
   const tied = trio.replace("C,4 | G,2", "C,4- | C,2");
-  assert.equal(cut(tied, [{ over: [over(tied, "C,4")], text: null, keep: both }, { at: tied.indexOf("C,4"), length: 0.75 }]), "noteTie");
+  const shortened = cut(tied, [{ over: [over(tied, "C,4")], text: null, keep: both }, { at: tied.indexOf("C,4"), length: 0.75 }]);
+  if (keepMusic) assert.equal(shortened, "noteTie");
+  else assert.equal(shortened[2], "C,3- | C,2 C,2 |");
   assert.equal(cut(trio, [{ at: trio.indexOf("V:3"), length: 0.5 }]), "notePlace");
   // What Delete would take, for the drawing: of a place that stays,
   // nothing, where the whole note going would take its bar and barline; and
@@ -1352,27 +1398,42 @@ test("a rest is written over a note as over a rest, of the length asked for or t
   assert.equal(lastLine(write(COMMON + '"Am"c2 (3efg z4 |', "fg", { rest: true })), '"Am"c2 (3ezg z4 |');
 });
 
-test("a tie on the place, a verse that would shift under it and voices laid over each other are refused, each for its reason", () => {
+eitherWay("a head put on a tied place and voices laid over each other are refused, each for its reason; raw, a tied note takes a new length and 0 and the verses stay as written, and with the music kept those are refused and no syllable moves", () => {
   const tied = COMMON + "c4- c4 |";
+  // A head put on a tied place is refused either way: abcjs would draw the
+  // tie on from the new head to the end of the staff (`[CE]2- C2`).
   assert.equal(write(tied, "c4", { step: 2 }).refused, "noteTie");
   assert.equal(write(tied, "c4", { step: 2, duration: HALF }, 1).refused, "noteTie");
   // Taken out, a note takes its tie with it (2026-11-22, below).
   assert.equal(MDM_BARS.takeOut(ABCJS, tied, tied.indexOf("c4"), 7).source, COMMON + "c4 |");
-  assert.equal(write(tied, "c4", { rest: true }).refused, "noteTie");
+  // Raw, a note made a rest takes its ties with it, and a new length keeps
+  // them (2026-12-17); with the music kept, both are refused.
+  if (keepMusic) {
+    assert.equal(write(tied, "c4", { rest: true }).refused, "noteTie");
+    assert.equal(write(tied, "c4", { step: 7, duration: WHOLE }).refused, "noteTie");
+  } else {
+    assert.equal(lastLine(write(tied, "c4", { rest: true })), "z4 c4 |");
+    assert.equal(lastLine(write(tied, "c4", { rest: true }, 1)), "c4 z4 |");
+    assert.equal(lastLine(write(tied, "c4", { step: 7, duration: WHOLE })), "c8- c4 |");
+  }
   // A syllable goes to every note and to no rest: a head more or less on a
-  // note keeps every one where it was, and a rest made a note is given a
-  // `*`, which keeps the ones after it where they were (the owner's call of
-  // 2026-11-22; the test of what the verses give what is put in). A note
-  // made a rest gives its syllable up, his call of 2026-10-15 (the test of
-  // what 0 takes from the verses).
+  // note keeps every one where it was. Raw, the verses stay as they are
+  // written, so a rest made a note takes the next syllable, and a note made
+  // a rest or taken out gives its own on to the next note (the owner's call
+  // of 2026-12-17). With the music kept, a rest made a note is given a `*`,
+  // which keeps the ones after it where they were (the owner's call of
+  // 2026-11-22; the test of what the verses give what is put in), and a
+  // note made a rest or taken out gives its syllable up, his call of
+  // 2026-10-15 (the test of what 0 takes from the verses), none moving.
   const sung = COMMON + "C2 z2 E2 F2 |\nw: do mi fa";
   assert.equal(write(sung, "C2", { step: 4 }).source, COMMON + "[CG]2 z2 E2 F2 |\nw: do mi fa");
-  assert.equal(write(sung, "z2", { step: 4, duration: QUARTER }).source, COMMON + "C2 G2 E2 F2 |\nw: do * mi fa");
-  assert.equal(write(sung, "E2", { rest: true }).source, COMMON + "C2 z2 z2 F2 |\nw: do fa");
-  // A note taken out takes its syllable with it, and none moves (the test
-  // of what the verses give up, below).
-  assert.equal(MDM_BARS.takeOut(ABCJS, sung, sung.indexOf("E2"), 2).source, COMMON + "C2 z2 F2 |\nw: do fa");
-  assert.equal(write(COMMON + "C2 z2 E2 F2 |\ns: !f! * !p!", "z2", { step: 4, duration: QUARTER }).refused, "noteLyrics");
+  assert.equal(write(sung, "z2", { step: 4, duration: QUARTER }).source, COMMON + "C2 G2 E2 F2 |\nw: do " + (keepMusic ? "* " : "") + "mi fa");
+  assert.equal(write(sung, "E2", { rest: true }).source, COMMON + "C2 z2 z2 F2 |\nw: do " + (keepMusic ? "" : "mi ") + "fa");
+  assert.equal(MDM_BARS.takeOut(ABCJS, sung, sung.indexOf("E2"), 2).source, COMMON + "C2 z2 F2 |\nw: do " + (keepMusic ? "" : "mi ") + "fa");
+  const symbols = COMMON + "C2 z2 E2 F2 |\ns: !f! * !p!";
+  const marked = write(symbols, "z2", { step: 4, duration: QUARTER });
+  if (keepMusic) assert.equal(marked.refused, "noteLyrics");
+  else assert.equal(marked.source, symbols.replace("z2", "G2"));
   assert.equal(write(COMMON + "C2 D2 E2 F2 & c8 |", "D2", { step: 4 }).refused, "noteUnsafe");
   // Nothing to write on at a barline.
   assert.equal(write(COMMON + "C8 |", "|", { step: 4, duration: QUARTER }).refused, "notePlace");
@@ -1416,17 +1477,34 @@ test("a barline put in goes just before the place or just after it, in that voic
   assert.equal(barline(sung, "c2", "before").source, COMMON + "A2 B2 | c2 d2\nw: one two three four");
 });
 
-test("no barline goes in before the first note of a line that begins a voice, inside a tuplet or a broken rhythm, where an accidental would stop carrying, or where a verse counts bars, each for its reason", () => {
+eitherWay("no barline goes in after the barline that ends the tune or across a tie, each for its reason; raw, one goes in inside a tuplet or a broken rhythm, where an accidental would stop carrying and where a verse counts bars, and with the music kept those are refused", () => {
   const refused = (source, needle, side, nth) => barline(source, needle, side, nth).refused;
   // The closing barline that ends the tune is no place for a bar after it.
   const ended = COMMON + "A2 B2 |]";
   assert.equal(MDM_BARS.insertBar(ABCJS, ended, ended.lastIndexOf("|"), "after").refused, "barThere");
-  assert.equal(refused(COMMON + "d2 (3ABc d2", "B", "before"), "barTuplet");
-  assert.equal(refused(COMMON + "d2 (3ABc d2", "A", "after"), "barTuplet");
-  assert.equal(refused(COMMON + "c2 A>B c2", "B", "before"), "barRhythm");
-  assert.equal(refused(COMMON + "c2 A>B c2", "A", "after"), "barRhythm");
-  assert.equal(refused(COMMON + "^F2 F2 G2", "F2", "before", 1), "barAccidental");
-  assert.equal(refused(COMMON + "A2 B2 c2 d2\nw: one two | three four", "c2", "before"), "noteLyrics");
+  // Raw, the barline goes in wherever the cursor is (the owner's call of
+  // 2026-12-17): abcjs reads the tuplet and the broken rhythm as they were,
+  // the F after it reads no sharp, and the verse's `|` goes to the barline
+  // it then meets.
+  const tuplet = COMMON + "d2 (3ABc d2";
+  const rhythm = COMMON + "c2 A>B c2";
+  const sharp = COMMON + "^F2 F2 G2";
+  const sung = COMMON + "A2 B2 c2 d2\nw: one two | three four";
+  if (keepMusic) {
+    assert.equal(refused(tuplet, "B", "before"), "barTuplet");
+    assert.equal(refused(tuplet, "A", "after"), "barTuplet");
+    assert.equal(refused(rhythm, "B", "before"), "barRhythm");
+    assert.equal(refused(rhythm, "A", "after"), "barRhythm");
+    assert.equal(refused(sharp, "F2", "before", 1), "barAccidental");
+    assert.equal(refused(sung, "c2", "before"), "noteLyrics");
+  } else {
+    assert.equal(lastLine(barline(tuplet, "B", "before")), "d2 (3A | Bc d2");
+    assert.equal(lastLine(barline(tuplet, "A", "after")), "d2 (3A | Bc d2");
+    assert.equal(lastLine(barline(rhythm, "B", "before")), "c2 A> | B c2");
+    assert.equal(lastLine(barline(rhythm, "A", "after")), "c2 A> | B c2");
+    assert.equal(lastLine(barline(sharp, "F2", "before", 1)), "^F2 | F2 G2");
+    assert.equal(barline(sung, "c2", "before").source, sung.replace("B2 c2", "B2 | c2"));
+  }
   // A tie across the barline there is would be cut by the bar added beside it.
   assert.equal(refused(COMMON + "A2 B2- | B2 c2", "B2", "after"), "addTie");
   for (const reason of ["barThere", "barTuplet", "barRhythm", "barAccidental"]) {
@@ -1861,7 +1939,7 @@ test("a note put in goes after the place or before it at the step asked, of the 
   assert.equal(lastLine(insert(COMMON + "CD z6 |", "D z6", QUARTER, "before", 4)), "C G2 D z6 |");
 });
 
-test("a rest put in goes after the place or before it, in the same bar, set apart from both, and the bar is that much longer", () => {
+eitherWay("a rest put in goes after the place or before it, in the same bar, set apart from both, and the bar is that much longer", () => {
   const four = COMMON + "C2 D2 E2 F2 |";
   const after = insert(four, "C2", QUARTER, "after");
   assert.equal(lastLine(after), "C2 z2 D2 E2 F2 |");
@@ -1885,25 +1963,36 @@ test("a rest put in goes after the place or before it, in the same bar, set apar
   assert.equal(insert(marked, "C D", QUARTER, "before").source, marked.replace("[V:1] C", "[V:1] z C"));
   assert.equal(lastLine(insert("X:1\nM:4/4\nL:1/4\nK:C\nC D E F |", "C D", HALF, "after")), "C z2 D E F |");
   // A rest takes no syllable, and a verse stays on its notes; but a `*`
-  // takes a rest as a note, and the one before the C would have given the C
-  // the b: the rest has a `*` of its own (2026-11-22).
+  // takes a rest as a note, and the one before the C gives the C the b:
+  // raw, the verse stays as it is written (2026-12-17), and with the music
+  // kept the rest has a `*` of its own (2026-11-22).
   assert.equal(insert(COMMON + "C2 D2 |\nw: a b", "C2", QUARTER, "after").source, COMMON + "C2 z2 D2 |\nw: a b");
-  assert.equal(insert(COMMON + "C2 D2 |\nw: * b", "C2", QUARTER, "before").source, COMMON + "z2 C2 D2 |\nw: * * b");
+  assert.equal(insert(COMMON + "C2 D2 |\nw: * b", "C2", QUARTER, "before").source, COMMON + "z2 C2 D2 |\nw: " + (keepMusic ? "* * b" : "* b"));
 });
 
-test("a place that would cut a tie, go into a tuplet, pair with a broken rhythm, or go into one of two voices laid over each other, is not put in; under a verse it is, with nothing under it", () => {
-  assert.equal(insert(COMMON + "c4- c4 |", "c4-", QUARTER, "after").refused, "noteTie");
-  assert.equal(insert(COMMON + "c4- c4 |", "c4 |", QUARTER, "before", 4).refused, "noteTie");
+eitherWay("a place that would go into a tuplet, pair with a broken rhythm, or go into one of two voices laid over each other, is not put in; raw, one between two tied notes goes in, and under a verse it takes the next syllable; with the music kept it would cut a tie and is refused, and under a verse it is given nothing", () => {
+  // Raw, between two tied notes, the tie written on the first going on to
+  // a note, and taken off for a rest, on which abcjs can end no tie (the
+  // owner's call of 2026-12-17, and the tie mine: the test of music put in
+  // between two tied notes); with the music kept, refused.
+  if (keepMusic) {
+    assert.equal(insert(COMMON + "c4- c4 |", "c4-", QUARTER, "after").refused, "noteTie");
+    assert.equal(insert(COMMON + "c4- c4 |", "c4 |", QUARTER, "before", 4).refused, "noteTie");
+  } else {
+    assert.equal(lastLine(insert(COMMON + "c4- c4 |", "c4-", QUARTER, "after")), "c4 z2 c4 |");
+    assert.equal(lastLine(insert(COMMON + "c4- c4 |", "c4 |", QUARTER, "before", 4)), "c4- G2 c4 |");
+  }
   // On the side the tie is not, it goes in.
   assert.equal(lastLine(insert(COMMON + "c4- c4 |", "c4-", QUARTER, "before")), "z2 c4- c4 |");
   assert.equal(insert(COMMON + "(3CDE z6 |", "DE", EIGHTH, "after").refused, "noteUnsafe");
   assert.equal(insert(COMMON + "(3CDE z6 |", "E z6", EIGHTH, "before", 4).refused, "noteUnsafe");
   assert.equal(insert(COMMON + "C>D z6 |", "C>", EIGHTH, "after", 4).refused, "noteUnsafe");
   assert.equal(insert(COMMON + "C>D z6 |", "D z6", EIGHTH, "before").refused, "noteUnsafe");
-  // A syllable goes to every note: one more would have taken the next
-  // one's, and was refused until the owner's call of 2026-11-22; it is
-  // given a `*` (the test of what the verses give what is put in).
-  assert.equal(insert(COMMON + "C2 D2 |\nw: a b", "C2", QUARTER, "after", 4).source, COMMON + "C2 G2 D2 |\nw: a * b");
+  // A syllable goes to every note: one more takes the next one's raw, the
+  // verse staying as it is written (2026-12-17). With the music kept it
+  // was refused until the owner's call of 2026-11-22, and is given a `*`
+  // since (the test of what the verses give what is put in).
+  assert.equal(insert(COMMON + "C2 D2 |\nw: a b", "C2", QUARTER, "after", 4).source, COMMON + "C2 G2 D2 |\nw: a " + (keepMusic ? "* b" : "b"));
   assert.equal(insert(COMMON + "C2 D2 & c4 |", "C2", QUARTER, "after").refused, "noteUnsafe");
   assert.equal(insert(COMMON + "C8 | D8 |", "|", QUARTER, "after", 4).refused, "notePlace");
 });
@@ -1912,7 +2001,7 @@ test("a place that would cut a tie, go into a tuplet, pair with a broken rhythm,
 // and at one on it, of several lengths, after it and before it: refused for
 // a reason of the engine's, or the voice as it was with that place beside
 // it, every other voice as it was, and every line with the bars it had.
-test("a sweep of every place, a rest or a note after it and before it: refused, or that place there and nothing else, with nothing under it where a verse is", () => {
+eitherWay("a sweep of every place, a rest or a note after it and before it: refused, or that place there and nothing else; raw, the verses as they were written, and with the music kept nothing under it where a verse is", () => {
   const reasons = new Set(["noteTie", "noteLyrics", "noteUnsafe"]);
   let rests = 0;
   let notes = 0;
@@ -1921,7 +2010,7 @@ test("a sweep of every place, a rest or a note after it and before it: refused, 
   Object.keys(NOTE_FIXTURES).forEach((name) => {
     const [source] = NOTE_FIXTURES[name];
     const voices = places(source);
-    const was = music(source);
+    const was = music(source, keepMusic);
     Object.keys(voices).forEach((key) => {
       voices[key].forEach((el, index) => {
         if (el.rest && !/^(?:rest|whole|multimeasure)$/.test(el.rest.type)) return;
@@ -1937,7 +2026,7 @@ test("a sweep of every place, a rest or a note after it and before it: refused, 
                 refused++;
                 continue;
               }
-              const now = music(result.source);
+              const now = music(result.source, keepMusic);
               Object.keys(was).forEach((other) => {
                 if (other !== key) assert.deepEqual(now[other], was[other], label + ": voice " + other + " changed");
               });
@@ -1955,10 +2044,14 @@ test("a sweep of every place, a rest or a note after it and before it: refused, 
                 assert.deepEqual([!!put.rest, put.pitches.map((p) => p.verticalPos)], [false, [step]], label);
                 notes++;
               }
-              // Under a verse, nothing (the owner's call of 2026-11-22), the
-              // verse written for it where a syllable would have moved.
-              assert.ok((put.lyric || []).every((l) => !l.syllable), label + ": the place put in has a syllable");
-              if (wordLines(result.source) !== wordLines(source)) given++;
+              // Raw, the verses stay as they are written, and a note put in
+              // takes the next syllable (2026-12-17). With the music kept,
+              // nothing under it (the owner's call of 2026-11-22), the verse
+              // written for it where a syllable would have moved.
+              if (keepMusic) {
+                assert.ok((put.lyric || []).every((l) => !l.syllable), label + ": the place put in has a syllable");
+                if (wordLines(result.source) !== wordLines(source)) given++;
+              } else assert.equal(wordLines(result.source), wordLines(source), label + ": a verse written");
             }
           }
         }
@@ -1967,11 +2060,12 @@ test("a sweep of every place, a rest or a note after it and before it: refused, 
   });
   assert.ok(rests > 1000, "the sweep put in only " + rests + " rests");
   assert.ok(notes > 2000, "the sweep put in only " + notes + " notes");
-  // Fewer since 2026-11-22, when a place put in under a verse stopped being
-  // refused (286 that day: ties, tuplets, broken rhythms, voices laid over
-  // each other).
-  assert.ok(refused > 250, "the sweep met only " + refused + " refusals");
-  assert.ok(given > 300, "the sweep wrote a verse for only " + given + " places put in");
+  // Fewer with the music kept since 2026-11-22, when a place put in under a
+  // verse stopped being refused (286 that day: ties, tuplets, broken
+  // rhythms, voices laid over each other); raw, a place between two tied
+  // notes goes in as well (264 on 2026-12-17).
+  assert.ok(refused > (keepMusic ? 250 : 230), "the sweep met only " + refused + " refusals");
+  if (keepMusic) assert.ok(given > 300, "the sweep wrote a verse for only " + given + " places put in");
 });
 
 // The check every place put in passes, on its own.
@@ -2070,13 +2164,15 @@ test("music pasted on a rest goes in before it as before a note, and the rest st
   assert.equal(lastLine(paste("X:1\nL:1/4\nK:C\nC z4 D", "z4", "e")), "C e z4 D");
 });
 
-test("music that would change what it is pasted beside is not pasted, nor a text that is no music, each for its reason", () => {
+eitherWay("music that would change what it is pasted beside is not pasted, nor a text that is no music, each for its reason; raw, a tie it writes or cuts and a verse or a line of symbols under it are no reason, and with the music kept they are", () => {
   const bar = COMMON + "C2 D2 E2 F2 |";
   // A broken rhythm left open pairs with the note after it, a tuplet short
-  // of its notes takes it in, a tie ties into it.
+  // of its notes takes it in, either way; a tie ties into it, which the
+  // music pasted writes itself, and raw is written (2026-12-17).
   assert.equal(paste(bar, "E2", "c>").refused, "noteUnsafe");
   assert.equal(paste(bar, "E2", "(3cd").refused, "noteUnsafe");
-  assert.equal(paste(bar, "E2", "E2-").refused, "noteUnsafe");
+  if (keepMusic) assert.equal(paste(bar, "E2", "E2-").refused, "noteUnsafe");
+  else assert.equal(lastLine(paste(bar, "E2", "E2-")), "C2 D2 E2- E2 F2 |");
   // A key written inside it would be the key of everything after.
   assert.equal(paste(bar, "E2", "[K:D]c").refused, "noteUnsafe");
   // A slur it opens and does not close, or closes and did not open; one it
@@ -2085,15 +2181,27 @@ test("music that would change what it is pasted beside is not pasted, nor a text
   assert.equal(paste(bar, "E2", "c d)").refused, "noteSlur");
   assert.equal(lastLine(paste(COMMON + "C2 (D2 E2) F2 |", "C2", "(c d)")), "(c d) C2 (D2 E2) F2 |");
   assert.equal(lastLine(paste(COMMON + "(C2 D2) (E2 F2) |", "E2", "(c d)", "on", 0)), "(C2 D2) (c d) (E2 F2) |");
-  // A tie that reaches the place from the note before it would be cut.
-  assert.equal(paste(COMMON + "C2 D2- D2 F2 |", "D2 F2", "c").refused, "noteTie");
-  assert.equal(paste(COMMON + "C2 D2- D2 F2 |", "D2-", "c", "after").refused, "noteTie");
-  // The syllables of a verse would move along: the music is given a `*`
-  // for each of its notes instead (the owner's call of 2026-11-22), and
-  // where the verse is one the engine cannot read as abcjs does, it is
-  // refused as it was.
-  assert.equal(paste(bar + "\nw: la la la la", "E2", "c").source, COMMON + "C2 D2 c E2 F2 |\nw: la la * la la");
-  assert.equal(paste(bar + "\ns: !f! !p! !f! !p!", "E2", "c").refused, "noteLyrics");
+  // A tie that reaches the place from the note before it would be cut:
+  // raw, the music goes in after the tied note with the tie left on it
+  // (2026-12-17), and with the music kept it is refused.
+  const tied = COMMON + "C2 D2- D2 F2 |";
+  if (keepMusic) {
+    assert.equal(paste(tied, "D2 F2", "c").refused, "noteTie");
+    assert.equal(paste(tied, "D2-", "c", "after").refused, "noteTie");
+  } else {
+    assert.equal(lastLine(paste(tied, "D2 F2", "c")), "C2 D2- c D2 F2 |");
+    assert.equal(lastLine(paste(tied, "D2-", "c", "after")), "C2 D2- c D2 F2 |");
+  }
+  // The syllables of a verse move along raw, the verse staying as it is
+  // written, and so do the symbols of an `s:` line (2026-12-17). With the
+  // music kept, the music is given a `*` for each of its notes instead
+  // (the owner's call of 2026-11-22), and where the verse is one the
+  // engine cannot read as abcjs does, it is refused as it was.
+  const sung = bar + "\nw: la la la la";
+  const marked = bar + "\ns: !f! !p! !f! !p!";
+  assert.equal(paste(sung, "E2", "c").source, keepMusic ? COMMON + "C2 D2 c E2 F2 |\nw: la la * la la" : sung.replace("E2", "c E2"));
+  if (keepMusic) assert.equal(paste(marked, "E2", "c").refused, "noteLyrics");
+  else assert.equal(paste(marked, "E2", "c").source, marked.replace("E2", "c E2"));
   // Voices laid over each other share the bar's time, which is not counted.
   assert.equal(paste(COMMON + "C2 D2 & E2 F2 |", "D2", "c").refused, "noteUnsafe");
   // Text that is no music: abcjs warns of it, or reads no note in it.
@@ -2178,7 +2286,7 @@ test("the unit a place's lengths are counted in is read at the head of its line:
 // refused for a reason of the engine's, or the voice as it was with the
 // music put in at the place and nothing gone, every other voice as it was.
 // Read apart from the module's own check, as the sweeps above are.
-test("a sweep of every place, music pasted on it and after it: refused, or the music there and everything else where it was, with nothing under it where a verse is", () => {
+eitherWay("a sweep of every place, music pasted on it and after it: refused, or the music there and everything else where it was; raw, the verses as they were written, and with the music kept nothing under it where a verse is", () => {
   const reasons = new Set(["noteTie", "noteLyrics", "noteUnsafe", "noteSlur"]);
   let given = 0;
   const pieces = ["c", "c2 d2", "c4 | d4", "z", "(3cde", '"G"c8', "(c d)", "x2 c"];
@@ -2190,7 +2298,7 @@ test("a sweep of every place, music pasted on it and after it: refused, or the m
   Object.keys(NOTE_FIXTURES).forEach((name) => {
     const [source] = NOTE_FIXTURES[name];
     const voices = places(source);
-    const was = music(source);
+    const was = music(source, keepMusic);
     Object.keys(voices).forEach((key) => {
       const entries = was[key].map((e, i) => i).filter((i) => !/^bar /.test(was[key][i]));
       voices[key].forEach((el, index) => {
@@ -2203,7 +2311,7 @@ test("a sweep of every place, music pasted on it and after it: refused, or the m
               refused++;
               continue;
             }
-            const now = music(result.source);
+            const now = music(result.source, keepMusic);
             Object.keys(was).forEach((other) => {
               if (other !== key) assert.deepEqual(now[other], was[other], label + ": voice " + other + " changed");
             });
@@ -2215,12 +2323,16 @@ test("a sweep of every place, music pasted on it and after it: refused, or the m
             const k = counts[piece];
             assert.deepEqual(now[key].slice(0, y), was[key].slice(0, y), label + ": before the place");
             assert.deepEqual(now[key].slice(y + k), was[key].slice(y), label + ": after the music");
-            // Under a verse, nothing (the owner's call of 2026-11-22): an
-            // entry of music() ends in the syllables under it.
-            now[key].slice(y, y + k).forEach((entry) => {
-              if (!/^bar /.test(entry)) assert.ok(/ $/.test(entry), label + ": the music pasted has a syllable: " + entry);
-            });
-            if (wordLines(result.source) !== wordLines(source)) given++;
+            // Raw, the verses stay as they are written (2026-12-17). With
+            // the music kept, nothing under it (the owner's call of
+            // 2026-11-22): an entry of music() ends in the syllables under
+            // it.
+            if (keepMusic) {
+              now[key].slice(y, y + k).forEach((entry) => {
+                if (!/^bar /.test(entry)) assert.ok(/ $/.test(entry), label + ": the music pasted has a syllable: " + entry);
+              });
+              if (wordLines(result.source) !== wordLines(source)) given++;
+            } else assert.equal(wordLines(result.source), wordLines(source), label + ": a verse written");
             if (el.rest && where === "on") rests++;
             made++;
           }
@@ -2230,10 +2342,12 @@ test("a sweep of every place, music pasted on it and after it: refused, or the m
   });
   assert.ok(made > 2800, "the sweep pasted only " + made + " times");
   assert.ok(rests > 200, "the sweep pasted before only " + rests + " rests");
-  // Fewer since 2026-11-22, when music pasted under a verse stopped being
-  // refused (112 that day: ties, slurs, tuplets, broken rhythms).
-  assert.ok(refused > 90, "the sweep met only " + refused + " refusals");
-  assert.ok(given > 300, "the sweep wrote a verse for music pasted only " + given + " times");
+  // Fewer with the music kept since 2026-11-22, when music pasted under a
+  // verse stopped being refused (112 that day: ties, slurs, tuplets, broken
+  // rhythms); raw, music pasted between two tied notes goes in as well (96
+  // on 2026-12-17).
+  assert.ok(refused > (keepMusic ? 90 : 80), "the sweep met only " + refused + " refusals");
+  if (keepMusic) assert.ok(given > 300, "the sweep wrote a verse for music pasted only " + given + " times");
 });
 
 // The check every paste passes, on its own: what it is handed is the plan
@@ -2642,7 +2756,7 @@ function besides(source, key, ats, notes) {
 // voice had lost its first bar, the bars after it a bar early over the other
 // four: "esto no debería suceder, al borrar se tiene que quedar vacío el
 // compás, sin silencio ni nada más". Their score, cut to two voices.
-test("what is deleted in one voice beside the others leaves its bars where they are, with nothing in them: at the head of a line, in the middle, at its end, the whole line, and across a barline", () => {
+eitherWay("what is deleted in one voice beside the others leaves its bars where they are, with nothing in them: at the head of a line, in the middle, at its end, the whole line, and across a barline", () => {
   const choir = ["X:1", "M:3/4", "L:1/16", "K:A", "%%score (D L)", "V:D", "V:L", "[V:D] A3A | G2 G2 G8 | B12 | c12 |", "[V:L] C2CC C4 | E2E4z2 z4 | B,12 | C12 |", "[V:D] x12 | d12 |]", "[V:L] F12 | E12 |]"].join("\n");
   const cut = (a, b) => {
     const from = choir.indexOf(a, choir.indexOf("[V:D]"));
@@ -2688,10 +2802,11 @@ test("what is deleted in one voice beside the others leaves its bars where they 
   // All a voice has, while another goes on: its bars are places still.
   const all = ["X:1", "M:4/4", "L:1/8", "K:C", "V:1", "c8 | d8 |]", "V:2 clef=bass", "C,8 | D,8 |]"].join("\n");
   assert.equal(over(all, [["c8", "d8"]]).source, all.replace("c8 | d8 |]", "| | |]"));
-  // The syllables of what goes go with it, and the others stay where they
-  // were.
+  // Raw, the verse stays as it is written, its syllables moving on to the
+  // notes left (2026-12-17). With the music kept, the syllables of what
+  // goes go with it, and the others stay where they were.
   const sung = all.replace("c8 | d8 |]", "c4 e4 | d8 | f8 |]\nw: one two three four").replace("C,8 | D,8 |]", "C,8 | D,8 | F,8 |]");
-  assert.equal(over(sung, [["d8", "d8"]]).source, sung.replace("| d8 |", "| |").replace("three four", "four"));
+  assert.equal(over(sung, [["d8", "d8"]]).source, keepMusic ? sung.replace("| d8 |", "| |").replace("three four", "four") : sung.replace("| d8 |", "| |"));
 });
 
 // The barline an empty bar at the head of a line is written with, which the
@@ -2848,7 +2963,7 @@ test("bars are moved in the voices named and in no other, which keep their lines
   assert.equal(under.source, last.replace("c4 | [K:G] d4 |]", "c4 |\n[K:G] d4 |]"));
 });
 
-test("half a slur, half a tie, part of a tuplet or of a broken rhythm, what is written under the line and is no verse, is not taken out, each for its reason", () => {
+eitherWay("half a slur, part of a tuplet or of a broken rhythm, what is written under a whole line and is no verse, is not taken out, each for its reason; raw, half a tie goes with its tie and a line of symbols stays as written, and with the music kept those are refused", () => {
   const slurred = COMMON + "C2 (D2 E2) F2 |";
   assert.equal(over(slurred, [["(D2", "(D2"]]).refused, "noteSlur");
   assert.equal(over(slurred, [["E2)", "E2)"]]).refused, "noteSlur");
@@ -2856,18 +2971,39 @@ test("half a slur, half a tie, part of a tuplet or of a broken rhythm, what is w
   // One slur closed and another opened inside it are two halves, not one
   // slur whole.
   assert.equal(over(COMMON + "(C2 D2) (E2 F2) |", [["D2)", "(E2"]]).refused, "noteSlur");
+  // Half a tie: raw, the tie goes with the half taken out, off the note
+  // that stays (2026-12-17); with the music kept, refused.
   const tied = COMMON + "C2 D2- D2 F2 |";
-  assert.equal(over(tied, [["D2-", "D2-"]]).refused, "noteTie");
-  assert.equal(over(tied, [["D2 F", "D2"]]).refused, "noteTie");
-  assert.equal(over(tied, [["C2", "D2-"]]).refused, "noteTie");
+  if (keepMusic) {
+    assert.equal(over(tied, [["D2-", "D2-"]]).refused, "noteTie");
+    assert.equal(over(tied, [["D2 F", "D2"]]).refused, "noteTie");
+    assert.equal(over(tied, [["C2", "D2-"]]).refused, "noteTie");
+  } else {
+    assert.equal(body(over(tied, [["D2-", "D2-"]])), "C2 D2 F2 |");
+    assert.equal(body(over(tied, [["D2 F", "D2"]])), "C2 D2 F2 |");
+    assert.equal(body(over(tied, [["C2", "D2-"]])), "D2 F2 |");
+    assert.equal(body(over(COMMON + "C2 [DF]2- [DF]2 F2 |", [["[DF]2-", "[DF]2-"]])), "C2 [DF]2 F2 |");
+    // The first of three tied: the two left are still tied.
+    assert.equal(body(over(COMMON + "C2 D2- D2- D2 |", [["D2-", "D2-"]])), "C2 D2- D2 |");
+  }
   assert.equal(over(COMMON + "(3CDE F2 z4 |", [["D", "D"]]).refused, "noteUnsafe");
   assert.equal(over(COMMON + "C>D E2 z4 |", [["C>", "C>"]]).refused, "noteUnsafe");
-  // A line of symbols, and a verse carried on to a line of its own, are
-  // read against the notes as a verse is and are not read here: what they
-  // hold for the notes after the stretch would move. (A verse gives up what
-  // it had for the stretch, and is no reason: the test of that, below.)
-  assert.equal(over(COMMON + "C2 D2 E2 F2 |\ns: !f! * !p! *", [["D2", "E2"]]).refused, "noteLyrics");
-  assert.equal(over(COMMON + "C2 D2 E2 F2 |\nw: do re\n+: mi fa", [["D2", "E2"]]).refused, "noteLyrics");
+  // A line of symbols, and a verse carried on to a line of its own: raw,
+  // they stay as written (2026-12-17). With the music kept they are read
+  // against the notes as a verse is and are not read here: what they hold
+  // for the notes after the stretch would move. (A verse gives up what it
+  // had for the stretch, and is no reason: the test of that, below.) A
+  // whole line takes the lines under it with it either way, and one of
+  // symbols is not read.
+  const marked = COMMON + "C2 D2 E2 F2 |\ns: !f! * !p! *";
+  const carried = COMMON + "C2 D2 E2 F2 |\nw: do re\n+: mi fa";
+  if (keepMusic) {
+    assert.equal(over(marked, [["D2", "E2"]]).refused, "noteLyrics");
+    assert.equal(over(carried, [["D2", "E2"]]).refused, "noteLyrics");
+  } else {
+    assert.equal(over(marked, [["D2", "E2"]]).source, marked.replace("D2 E2 ", ""));
+    assert.equal(over(carried, [["D2", "E2"]]).source, carried.replace("D2 E2 ", ""));
+  }
   assert.equal(over(COMMON + "C8 |\nD8 |\ns: !f!\nE8 |", [["D8", "D8"]]).refused, "noteLyrics");
   assert.equal(over(COMMON + "C2 D2 E2 F2 & c8 |", [["D2", "E2"]]).refused, "noteUnsafe");
   // A key written inside it would be gone for everything after it.
@@ -2894,7 +3030,7 @@ test("half a slur, half a tie, part of a tuplet or of a broken rhythm, what is w
 
 // "Al copiar sobre una selección reemplaza la selección por lo copiado y el
 // compás queda como quede" (the owner, 2026-10-04).
-test("music pasted over a stretch takes its place: the stretch goes, the music goes in where it began, and the bars are what comes out", () => {
+eitherWay("music pasted over a stretch takes its place: the stretch goes, the music goes in where it began, and the bars are what comes out", () => {
   const bar = COMMON + "C2 D2 E2 F2 |";
   const one = over(bar, [["D2", "D2"]], "g a");
   assert.equal(body(one), "C2 g a E2 F2 |");
@@ -2920,13 +3056,24 @@ test("music pasted over a stretch takes its place: the stretch goes, the music g
   // The lines of a copy are one run of music.
   assert.equal(body(over(bar, [["D2", "E2"]], "g a |\n  b")), "C2 g a | b F2 |");
   // What it is put beside is not changed by it: half a slur in the text, a
-  // tie cut by the stretch, a verse under the line, a text that is no music.
+  // text that is no music; and with the music kept, a tie cut by the
+  // stretch and a verse under the line. Raw, the tie goes with the half
+  // taken out and the verse stays as written (2026-12-17).
   assert.equal(over(bar, [["D2", "D2"]], "(g a").refused, "noteSlur");
-  assert.equal(over(COMMON + "C2 D2- D2 F2 |", [["D2 F", "D2"]], "g").refused, "noteTie");
-  assert.equal(over(bar + "\nw: do re mi fa", [["D2", "D2"]], "g a").refused, "noteLyrics");
-  // A rest put in as well: the verse gives up a syllable for what is taken
-  // out and nothing is put in for, and here a place is.
-  assert.equal(over(bar + "\nw: do re mi fa", [["D2", "D2"]], "z2").refused, "noteLyrics");
+  const tied = COMMON + "C2 D2- D2 F2 |";
+  const sung = bar + "\nw: do re mi fa";
+  if (keepMusic) {
+    assert.equal(over(tied, [["D2 F", "D2"]], "g").refused, "noteTie");
+    assert.equal(over(sung, [["D2", "D2"]], "g a").refused, "noteLyrics");
+    // A rest put in as well: the verse gives up a syllable for what is
+    // taken out and nothing is put in for, and here a place is.
+    assert.equal(over(sung, [["D2", "D2"]], "z2").refused, "noteLyrics");
+  } else {
+    assert.equal(body(over(tied, [["D2 F", "D2"]], "g")), "C2 D2 g F2 |");
+    assert.equal(body(over(tied, [["D2-", "D2-"]], "g")), "C2 g D2 F2 |");
+    assert.equal(over(sung, [["D2", "D2"]], "g a").source, sung.replace("D2", "g a"));
+    assert.equal(over(sung, [["D2", "D2"]], "z2").source, sung.replace("D2", "z2"));
+  }
   assert.equal(over(bar, [["D2", "D2"]], "hello world").refused, "pasteText");
   assert.equal(over(bar, [["D2", "D2"]], "|").refused, "pasteText");
 });
@@ -2971,7 +3118,7 @@ test("several voices at once: a stretch out of each, music over one and before a
 // stood beside it where bars or a line went whole, with the music where it
 // began, and every other voice as it was. Read apart from the module's own
 // check, as the sweeps above are.
-test("a sweep of every stretch, taken out and pasted over: refused, or the stretch gone, the music in its place, and nothing else", () => {
+eitherWay("a sweep of every stretch, taken out and pasted over: refused, or the stretch gone, the music in its place, and nothing else", () => {
   const reasons = new Set(["noteTie", "noteLyrics", "noteUnsafe", "noteSlur", "cutAll"]);
   const pieces = [null, "c2 d2", "c4 | d4"];
   const isBar = (entry) => /^bar /.test(entry);
@@ -2994,7 +3141,9 @@ test("a sweep of every stretch, taken out and pasted over: refused, or the stret
   Object.keys(NOTE_FIXTURES).forEach((name) => {
     const [source] = NOTE_FIXTURES[name];
     const voices = places(source);
-    const was = music(source);
+    // Raw, the syllables move on along the verse (2026-12-17): the music
+    // without them.
+    const was = music(source, keepMusic);
     const had = barsBy(source);
     const lineOf = (el) => source.slice(0, el.startChar).split("\n").length;
     Object.keys(voices).forEach((key) => {
@@ -3036,7 +3185,7 @@ test("a sweep of every stretch, taken out and pasted over: refused, or the stret
               refused++;
               return;
             }
-            const now = music(result.source);
+            const now = music(result.source, keepMusic);
             const has = barsBy(result.source);
             // Beside something to see in another voice every bar stays where
             // it is, and the ones emptied with nothing in them.
@@ -3113,11 +3262,17 @@ test("a sweep of every stretch, taken out and pasted over: refused, or the stret
   assert.ok(put > 900, "the sweep pasted over only " + put + " stretches");
   assert.ok(beside > 70, "the sweep took a barline with only " + beside + " stretches");
   assert.ok(stayed > 60, "the sweep left the bars where they were for only " + stayed + " stretches");
-  assert.ok(refused > 160, "the sweep met only " + refused + " refusals");
+  // Raw, half a tie and a verse are no reason: 86 on 2026-12-17, where the
+  // music kept meets 185.
+  assert.ok(refused > (keepMusic ? 160 : 70), "the sweep met only " + refused + " refusals");
+  if (!keepMusic) assert.ok(refused < 130, "the sweep met " + refused + " refusals, as many as with the music kept");
   // The lines left short are the ones nothing could come up to: a line no
-  // barline ends (the fixture `open`, twice).
+  // barline ends (the fixture `open`, twice). Raw, also a line whose verse
+  // the stretch left longer than its notes, which moveBars does not carry
+  // bars under ("lyrics"): the first line of SONG, eight times on
+  // 2026-12-17, an open difference in tests/README.md.
   assert.ok(raised > 30, "only " + raised + " lines took their bars again from the line below");
-  assert.ok(short < 6, short + " lines were left short above a line with bars to give");
+  assert.ok(short < (keepMusic ? 6 : 12), short + " lines were left short above a line with bars to give");
 });
 
 // ---------- A stretch made rests ----------
@@ -3170,24 +3325,49 @@ test("the notes of a stretch are made rests as long as they were, the rests amon
   assert.equal(body(rests(COMMON + "C2 D2 E2 F2 |", ["D2", "D2"])), "C2 z2 E2 F2 |");
 });
 
-test("half a slur, half a tie, a verse abcjs reads otherwise than its lines say or voices laid over each other, and the notes stay as they are", () => {
+eitherWay("half a slur or voices laid over each other, and the notes stay as they are; raw, a tie goes with the note made a rest and the lines under the music stay as written, and with the music kept half a tie and a verse abcjs reads otherwise than its lines say are refused", () => {
   const slurred = COMMON + "C2 (D2 E2) F2 |";
   assert.equal(rests(slurred, ["(D2"]).refused, "noteSlur");
   assert.equal(rests(slurred, ["E2)", "F2"]).refused, "noteSlur");
+  // Half a tie: raw, a rest holds no tie, and the one of the note made a
+  // rest goes, off the note before it as well (2026-12-17). With the music
+  // kept it is refused.
   const tied = COMMON + "C2 D2-|D2 F2 z4 |";
-  assert.equal(rests(tied, ["D2-"]).refused, "noteTie");
-  assert.equal(rests(tied, [["D2", 1], "F2"]).refused, "noteTie");
-  // The notes named need not be a run: a tie is the two notes it joins,
-  // whatever else is named around them.
-  assert.equal(rests(tied, ["D2-", "F2"]).refused, "noteTie");
-  assert.equal(rests(tied, ["C2", ["D2", 1]]).refused, "noteTie");
-  // A chord tied by one of its heads is tied.
-  assert.equal(rests(COMMON + "[C-E]2 C2 F4 |", ["[C-E]2"]).refused, "noteTie");
+  const chord = COMMON + "[C-E]2 C2 F4 |";
+  const three = COMMON + "C2 D2- D2- D2 |";
+  if (keepMusic) {
+    assert.equal(rests(tied, ["D2-"]).refused, "noteTie");
+    assert.equal(rests(tied, [["D2", 1], "F2"]).refused, "noteTie");
+    // The notes named need not be a run: a tie is the two notes it joins,
+    // whatever else is named around them.
+    assert.equal(rests(tied, ["D2-", "F2"]).refused, "noteTie");
+    assert.equal(rests(tied, ["C2", ["D2", 1]]).refused, "noteTie");
+    // A chord tied by one of its heads is tied.
+    assert.equal(rests(chord, ["[C-E]2"]).refused, "noteTie");
+  } else {
+    assert.equal(lastLine(rests(tied, ["D2-"])), "C2 z2|D2 F2 z4 |");
+    assert.equal(lastLine(rests(tied, [["D2", 1], "F2"])), "C2 D2|z2 z2 z4 |");
+    assert.equal(lastLine(rests(tied, ["D2-", "F2"])), "C2 z2|D2 z2 z4 |");
+    assert.equal(lastLine(rests(tied, ["C2", ["D2", 1]])), "z2 D2|z2 F2 z4 |");
+    assert.equal(lastLine(rests(chord, ["[C-E]2"])), "z2 C2 F4 |");
+    // The middle of three: the two ties it was in go, and the notes on
+    // either side are left untied.
+    assert.equal(lastLine(rests(three, [["D2", 1]])), "C2 D2 z2 D2 |");
+    assert.equal(lastLine(rests(three, ["D2-", ["D2", 1]])), "C2 z2 z2 D2 |");
+  }
   // A verse carried on to the next line, which abcjs reads as one verse
-  // with it, and a line of symbols. (What a verse gives up is the test of
-  // 2026-10-15, below.)
-  assert.equal(rests(COMMON + "C2 D2 E2 F2 |\nw: do re \\\nw: mi fa", ["D2"]).refused, "noteLyrics");
-  assert.equal(rests(COMMON + "C2 D2 E2 F2 |\ns: !f! * !p! *", ["D2"]).refused, "noteLyrics");
+  // with it, and a line of symbols: raw, they stay as written; with the
+  // music kept, refused. (What a verse gives up is the test of 2026-10-15,
+  // below.)
+  const carried = COMMON + "C2 D2 E2 F2 |\nw: do re \\\nw: mi fa";
+  const marked = COMMON + "C2 D2 E2 F2 |\ns: !f! * !p! *";
+  if (keepMusic) {
+    assert.equal(rests(carried, ["D2"]).refused, "noteLyrics");
+    assert.equal(rests(marked, ["D2"]).refused, "noteLyrics");
+  } else {
+    assert.equal(rests(carried, ["D2"]).source, carried.replace("D2", "z2"));
+    assert.equal(rests(marked, ["D2"]).source, marked.replace("D2", "z2"));
+  }
   assert.equal(rests(COMMON + "C2 D2 E2 F2 & c8 |", ["D2"]).refused, "noteUnsafe");
   // No place there.
   assert.equal(MDM_BARS.restMusic(ABCJS, COMMON + "C2 D2 |", [2]).refused, "notePlace");
@@ -3246,7 +3426,7 @@ test("the check a stretch made rests passes lets those notes through as rests as
 // for a reason of the engine's, the same where it holds no note, or each
 // of its notes a rest as long and everything else of the score where it
 // was. Read apart from the module's own check, as the sweeps above are.
-test("a sweep of every stretch made rests: refused, or its notes rests as long, and nothing else", () => {
+eitherWay("a sweep of every stretch made rests: refused, or its notes rests as long, and nothing else; raw, the verses as they were written", () => {
   const reasons = new Set(["noteTie", "noteLyrics", "noteUnsafe", "noteSlur"]);
   let made = 0;
   let turned = 0;
@@ -3258,7 +3438,9 @@ test("a sweep of every stretch made rests: refused, or its notes rests as long, 
   Object.keys(NOTE_FIXTURES).forEach((name) => {
     const [source] = NOTE_FIXTURES[name];
     const voices = places(source);
-    const was = music(source);
+    // Raw, the syllables move on along the verse (2026-12-17): the music
+    // without them, and the verses as they were written.
+    const was = music(source, keepMusic);
     Object.keys(voices).forEach((key) => {
       const entries = was[key].map((e, i) => i).filter((i) => !/^bar /.test(was[key][i]));
       voices[key].forEach((first, index) => {
@@ -3279,10 +3461,11 @@ test("a sweep of every stretch made rests: refused, or its notes rests as long, 
             same++;
             return;
           }
-          const now = music(result.source);
+          const now = music(result.source, keepMusic);
           Object.keys(was).forEach((other) => {
             if (other !== key) assert.deepEqual(now[other], was[other], label + ": voice " + other + " changed");
           });
+          if (!keepMusic) assert.equal(wordLines(result.source), wordLines(source), label + ": a verse written");
           assert.equal(now[key].length, was[key].length, label + ": an entry more or less");
           was[key].forEach((entry, i) => {
             const at = entries.indexOf(i);
@@ -3307,8 +3490,9 @@ test("a sweep of every stretch made rests: refused, or its notes rests as long, 
   assert.ok(made > 400, "the sweep made rests of only " + made + " stretches");
   assert.ok(turned > 800, "the sweep made only " + turned + " notes rests");
   assert.ok(same > 30, "the sweep met only " + same + " stretches with no note");
-  assert.ok(refused > 8, "the sweep met only " + refused + " refusals");
-  assert.ok(sung > 120, "the sweep made rests of only " + sung + " notes with a syllable");
+  // Raw, only half a slur and voices laid over each other (5 on 2026-12-17).
+  assert.ok(refused > (keepMusic ? 8 : 3), "the sweep met only " + refused + " refusals");
+  if (keepMusic) assert.ok(sung > 120, "the sweep made rests of only " + sung + " notes with a syllable");
 });
 
 // ---------- The syllables of notes made rests ----------
@@ -3341,7 +3525,7 @@ function sungUnder(source) {
 // rests, the syllables they had go with them, and every other note keeps
 // the one it had: what Delete takes from the verses (the test of what is
 // taken out, further down), with the places left standing.
-test("a note made a rest takes the syllables the verses gave it, and every other note keeps its own: a syllable of a word, a hold, a skip, a barline in the verse, several verses, a chord, a note no verse reaches, a verse left with no syllable, verses past a comment, a field or a line of spaces; what the engine cannot read as abcjs does is refused, under Delete as well: a line of symbols, +:, a verse carried on with a backslash or holding a \\% (2026-10-15)", () => {
+keptTest("a note made a rest takes the syllables the verses gave it, and every other note keeps its own: a syllable of a word, a hold, a skip, a barline in the verse, several verses, a chord, a note no verse reaches, a verse left with no syllable, verses past a comment, a field or a line of spaces; what the engine cannot read as abcjs does is refused, under Delete as well: a line of symbols, +:, a verse carried on with a backslash or holding a \\% (2026-10-15)", () => {
   const H = "X:1\nM:4/4\nL:1/4\nK:C\n";
   const at = (body, needle, nth) => {
     let i = -1;
@@ -3563,6 +3747,53 @@ test("a note made a rest takes the syllables the verses gave it, and every other
   assert.equal(note("C D z2 |]\nw: a b", "z2"), "C D G |]\nw: a b");
 });
 
+// The owner's call of 2026-12-17, "sí, haz raw también esas teclas", taking
+// with it that the lyrics shift when a note is put in or taken out: the keys
+// leave every verse as it is written. A note made a rest is given no
+// syllable by abcjs, nor is one taken out, so the syllables move on to the
+// notes left; a rest made a note takes the next. And since nothing is
+// written into the verses, nothing written under the music is a reason to
+// refuse: a line of symbols, `+:`, a verse carried on with a backslash.
+// A line taken out whole still takes the verses under it (wordsCut, which
+// tests/README.md lists among what still looks after the music).
+test("raw, a note made a rest, taken out or put in leaves every verse as it is written, the syllables moving on to the notes left, and nothing written under the music is a reason to refuse", () => {
+  const H = "X:1\nM:4/4\nL:1/4\nK:C\n";
+  const at = (body, needle) => H.length + body.indexOf(needle);
+  const left = (result, label) => {
+    assert.equal(result.refused, undefined, label + ": refused: " + result.refused);
+    return result.source.slice(H.length);
+  };
+  const zero = (body, needle) => left(MDM_BARS.writeNote(ABCJS, H + body, at(body, needle), { rest: true }), body + " at " + needle);
+  const zeros = (body, needles) => left(MDM_BARS.restMusic(ABCJS, H + body, needles.map((n) => at(body, n))), body + " at " + needles);
+  const out = (body, needle, step) => left(MDM_BARS.takeOut(ABCJS, H + body, at(body, needle), step), "Delete " + needle);
+  const cut = (body, from, to) => left(MDM_BARS.pasteMusic(ABCJS, H + body, [{ over: [{ from: at(body, from), to: at(body, to) + to.length }], text: null }]), "Delete " + from + " to " + to);
+  const under = (body) => sungUnder(H + body);
+  // The owner's case of 2026-10-15, raw: the verse as it is written.
+  const owner = "C D E F | G A B c |]\nw: 1 2 3 4 5 6 7 8";
+  assert.equal(zero(owner, "E"), "C D z F | G A B c |]\nw: 1 2 3 4 5 6 7 8");
+  assert.equal(under(zero(owner, "E")), "C=1 D=2 z F=3 G=4 A=5 B=6 c=7");
+  assert.equal(zeros(owner, ["D", "E", "F"]), "C z z z | G A B c |]\nw: 1 2 3 4 5 6 7 8");
+  assert.equal(under(zeros(owner, ["D", "E", "F"])), "C=1 z z z G=2 A=3 B=4 c=5");
+  assert.equal(out(owner, "E", 2), "C D F | G A B c |]\nw: 1 2 3 4 5 6 7 8");
+  assert.equal(under(out(owner, "E", 2)), "C=1 D=2 F=3 G=4 A=5 B=6 c=7");
+  assert.equal(cut(owner, "D", "E"), "C F | G A B c |]\nw: 1 2 3 4 5 6 7 8");
+  // Every note made a rest: the verse stays, drawn under none of them.
+  assert.equal(zeros("C D E F |]\nw: a b c d", ["C", "D", "E", "F"]), "z z z z |]\nw: a b c d");
+  // A rest made a note takes the next syllable.
+  const made = left(MDM_BARS.writeNote(ABCJS, H + "C z E F |]\nw: a b c", at("C z E F", "z"), { step: 4, duration: QUARTER }), "G on z");
+  assert.equal(made, "C G E F |]\nw: a b c");
+  assert.equal(under(made), "C=a G=b E=c F");
+  // Nothing under the music is a reason.
+  assert.equal(zero("C D E F |]\ns: !f! * !p!", "E"), "C D z F |]\ns: !f! * !p!");
+  assert.equal(zero("C D E F |]\nw: a b c d\n+: e f", "E"), "C D z F |]\nw: a b c d\n+: e f");
+  assert.equal(zero("C D E F |]\nw: a b \\\nw: c d", "E"), "C D z F |]\nw: a b \\\nw: c d");
+  assert.equal(zero("C D E F |]\nw: a b c\\%d e", "E"), "C D z F |]\nw: a b c\\%d e");
+  assert.equal(out("C D E F |]\nw: a b c d \\\nw: e f", "C", 0), "D E F |]\nw: a b c d \\\nw: e f");
+  assert.equal(zero("[V:1] C D E F | [V:2] c d e f |\nw: a b c d", "D"), "[V:1] C z E F | [V:2] c d e f |\nw: a b c d");
+  // A line taken out whole takes its verses with it.
+  assert.equal(cut("C D E F |\nw: a b c d\nG A B c |]\nw: e f g h", "C", "F"), "G A B c |]\nw: e f g h");
+});
+
 // Verses written with everything a verse read here is written with, under
 // every kind of place (no verse carried on with a backslash, nothing between
 // the verses: those are refused, above), and every place and stretch of them
@@ -3578,7 +3809,7 @@ const SUNG_FIXTURES = {
   duet: "X:1\nM:4/4\nL:1/4\nK:C\nV:1\nC D E F | G A B c |\nw: a b c d e f g h\nV:2 clef=bass\nC, D, E, F, | G, A, B, C |\nw: one two * four | five six\nV:1\nd e f g |]\nw: i j k\nV:2\nD E F G |]\nw: sev-en eight_",
 };
 
-test("a sweep of every place and every stretch of verses made rests: nothing refused, every note that stays drawn with the syllables it had, every note made a rest with none (2026-10-15)", () => {
+keptTest("a sweep of every place and every stretch of verses made rests: nothing refused, every note that stays drawn with the syllables it had, every note made a rest with none (2026-10-15)", () => {
   let made = 0;
   let sung = 0;
   // The notes and rests of each voice, the places a cursor stands on.
@@ -3657,7 +3888,7 @@ test("a sweep of every place and every stretch of verses made rests: nothing ref
 // código abc para ponérsela". A note put in, a rest made a note and music
 // pasted are given nothing (wordsGiven), and every note that was there
 // keeps its syllable.
-test("what is put in under a verse is given nothing and every note keeps its syllable: a star for each of its notes and rests, the rests a syllable passed over given theirs, a hold or a hyphen of their own kind after one written against its syllable, a | for a barline where the verse skips one, a verse longer than its line, two verses; what the engine cannot read as abcjs does is refused as it was (2026-11-22)", () => {
+keptTest("what is put in under a verse is given nothing and every note keeps its syllable: a star for each of its notes and rests, the rests a syllable passed over given theirs, a hold or a hyphen of their own kind after one written against its syllable, a | for a barline where the verse skips one, a verse longer than its line, two verses; what the engine cannot read as abcjs does is refused as it was (2026-11-22)", () => {
   const H = "X:1\nM:4/4\nL:1/8\nK:C\n";
   const at = (body, needle) => {
     const i = body.indexOf(needle);
@@ -3725,12 +3956,42 @@ test("what is put in under a verse is given nothing and every note keeps its syl
   assert.equal(MDM_BARS.insertPlace(ABCJS, H + "C2 D2 |\ns: !f! !p!", at("C2 D2 |\ns: !f! !p!", "C2"), { step: 4, duration: QUARTER }, "after").refused, "noteLyrics");
 });
 
+// Raw, since the owner's call of 2026-12-17: a note or a rest put in, a rest
+// made a note and music pasted leave every verse as it is written, the notes
+// put in taking the syllables after them, and a line of symbols is no
+// reason to refuse.
+test("raw, what is put in under a verse leaves the verse as it is written, the notes put in taking the syllables after them, and nothing written under the music is a reason to refuse", () => {
+  const H = "X:1\nM:4/4\nL:1/8\nK:C\n";
+  const at = (body, needle) => H.length + body.indexOf(needle);
+  const left = (result, label) => {
+    assert.equal(result.refused, undefined, label + ": refused: " + result.refused);
+    return result.source.slice(H.length);
+  };
+  const before = (body, needle) => left(MDM_BARS.insertPlace(ABCJS, H + body, at(body, needle), { step: 4, duration: QUARTER }, "before"), body + " before " + needle);
+  const after = (body, needle, rest) => left(MDM_BARS.insertPlace(ABCJS, H + body, at(body, needle), rest ? { rest: true, duration: QUARTER } : { step: 4, duration: QUARTER }, "after"), body + " after " + needle);
+  const paste = (body, needle, text, where) => left(MDM_BARS.pasteMusic(ABCJS, H + body, [{ at: at(body, needle), text: text, where: where }]), body + " " + where + " " + needle);
+  const under = (body) => sungUnder(H + body);
+  const degrees = "A2 B2 :|1 c2 d2 | e2 f2 | ^g2 a2\nw: I II III IV V VI VII I";
+  assert.equal(before(degrees, "c2"), "A2 B2 :|1 G2 c2 d2 | e2 f2 | ^g2 a2\nw: I II III IV V VI VII I");
+  assert.equal(under(before(degrees, "c2")), "A2=I B2=II G2=III c2=IV d2=V e2=VI f2=VII ^g2=I a2");
+  assert.equal(after(degrees, "c2"), "A2 B2 :|1 c2 G2 d2 | e2 f2 | ^g2 a2\nw: I II III IV V VI VII I");
+  assert.equal(after("C2 D2 E2 |\nw: do * mi", "C2", true), "C2 z2 D2 E2 |\nw: do * mi");
+  assert.equal(paste("C2 D2 E2 F2 |\nw: la la | la", "D2", "c | d", "after"), "C2 D2 c | d E2 F2 |\nw: la la | la");
+  const duet = "V:1\nC2 D2 E2 F2 |\nw: do re mi fa\nV:2\nC,2 D,2 E,2 F,2 |\nw: one two three four";
+  const both = MDM_BARS.pasteMusic(ABCJS, H + duet, [
+    { at: at(duet, "E2"), text: "c", where: "on" },
+    { at: at(duet, "E,2"), text: "C,", where: "on" },
+  ]);
+  assert.equal(left(both, "two voices"), "V:1\nC2 D2 c E2 F2 |\nw: do re mi fa\nV:2\nC,2 D,2 C, E,2 F,2 |\nw: one two three four");
+  assert.equal(after("C2 D2 |\ns: !f! !p!", "C2"), "C2 G2 D2 |\ns: !f! !p!");
+});
+
 // Every place of the fixtures of verses, a note and a rest put in on either
 // side of it, a rest made a note, and three pieces of music pasted on it and
 // after it: nothing refused, every note that was there drawn with the
 // syllables it had, and nothing under what was put in. Read apart from the
 // module's own check, as the sweeps above are.
-test("a sweep of every place of verses, a note or a rest put in beside it, a rest made a note, music pasted on it and after it: nothing refused, every note that was there drawn as it was, nothing under what was put in (2026-11-22)", () => {
+keptTest("a sweep of every place of verses, a note or a rest put in beside it, a rest made a note, music pasted on it and after it: nothing refused, every note that was there drawn as it was, nothing under what was put in (2026-11-22)", () => {
   let made = 0;
   let given = 0;
   const rows = (source) => {
@@ -3938,7 +4199,7 @@ test("a place that is all its bar takes the bar with it, and one of its barlines
   assert.equal(out(uneven, "z4", 6).refused, "voices");
 });
 
-test("the score's only bar, a tie or a slur on the place, a place over a line of symbols, or what the reading back finds changed, is not taken out", () => {
+eitherWay("the score's only bar, a slur on the place, a bar a line of symbols is under, or what the reading back finds changed, is not taken out; with the music kept, a place over a line of symbols neither", () => {
   assert.equal(out(COMMON + "z8 |", "z8", 6).refused, "barOnly");
   assert.equal(out(COMMON + "C8 |", "C8", 0).refused, "barOnly");
   assert.equal(out(COMMON + "z8 |]", "z8", 6).refused, "barOnly");
@@ -3959,10 +4220,15 @@ test("the score's only bar, a tie or a slur on the place, a place over a line of
   assert.equal(out(COMMON + "(C2 z2) z4 |", "z2)", 6).refused, "noteSlur");
   assert.equal(write(COMMON + "(C2 D2) z4 |", "(C2", { rest: true }).refused, "noteSlur");
   assert.equal(MDM_BARS.reasonText("noteSlur"), "A slur starts or ends here");
-  // A line of symbols under the place, or under a line its bar is all of:
-  // read against the notes as a verse is, and not read here. (A verse gives
-  // up what it had for the place: the test of that, below.)
-  assert.equal(out(COMMON + "C2 D2 E2 F2 |\ns: !f! * !p! *", "D2", 1).refused, "noteLyrics");
+  // A line of symbols under the place: raw, it stays as written, its
+  // symbols moving on to the notes left (2026-12-17); with the music kept,
+  // read against the notes as a verse is, and not read here. Under a line
+  // its bar is all of, either way: a line taken out whole takes the lines
+  // under it. (A verse gives up what it had for the place: the test of
+  // that, below.)
+  const marked = COMMON + "C2 D2 E2 F2 |\ns: !f! * !p! *";
+  if (keepMusic) assert.equal(out(marked, "D2", 1).refused, "noteLyrics");
+  else assert.equal(out(marked, "D2", 1).source, marked.replace("D2 ", ""));
   assert.equal(out(COMMON + "C8 |\nz8 |\ns: !f!\nD8 |", "z8", 6).refused, "noteLyrics");
   assert.equal(lastLine(out(COMMON + "C2 z2 E2 z2 |\nw: do mi", "z2", 6)), "w: do mi");
   // A rest or a note of a tuplet, whose count it is part of, and the long
@@ -3982,8 +4248,9 @@ test("the score's only bar, a tie or a slur on the place, a place over a line of
 // it was, and every line with the bars it had; or a bar gone with the place
 // that was all of it, from every voice of the line; or that bar left with
 // nothing in it, where another voice has something in it that stays.
-test("a sweep of every place: refused, or nothing, a head gone, or a note, a rest or its bar gone, or its bar left empty, and nothing else", () => {
-  // None for a verse under the place, which gives up what it had for it.
+eitherWay("a sweep of every place: refused, or nothing, a head gone, or a note, a rest or its bar gone, or its bar left empty, and nothing else; raw, a note or a rest gone leaves the verses as they were written", () => {
+  // None for a verse under the place: with the music kept it gives up what
+  // it had for it, and raw it stays as written (2026-12-17).
   const reasons = new Set(["noteUnsafe", "noteTie", "noteSlur", "barOnly", "voices"]);
   let heads = 0;
   let notes = 0;
@@ -3994,7 +4261,7 @@ test("a sweep of every place: refused, or nothing, a head gone, or a note, a res
   Object.keys(NOTE_FIXTURES).forEach((name) => {
     const [source] = NOTE_FIXTURES[name];
     const voices = places(source);
-    const was = music(source);
+    const was = music(source, keepMusic);
     Object.keys(voices).forEach((key) => {
       voices[key].forEach((el, index) => {
         if (el.rest && !/^(?:rest|whole|multimeasure)$/.test(el.rest.type)) return;
@@ -4012,7 +4279,7 @@ test("a sweep of every place: refused, or nothing, a head gone, or a note, a res
             assert.ok(reasons.has(result.refused), label + ": " + result.refused);
             return;
           }
-          const now = music(result.source);
+          const now = music(result.source, keepMusic);
           assert.deepEqual(Object.keys(now).sort(), Object.keys(was).sort(), label);
           const entry = was[key].map((e, i) => i).filter((i) => !/^bar /.test(was[key][i]))[index];
           const others = () =>
@@ -4055,6 +4322,7 @@ test("a sweep of every place: refused, or nothing, a head gone, or a note, a res
             others();
             assert.deepEqual(now[key], was[key].slice(0, entry).concat(was[key].slice(entry + 1)), label);
             assert.deepEqual(layout(result.source), layout(source), label);
+            if (!keepMusic) assert.equal(wordLines(result.source), wordLines(source), label + ": a verse written");
             return;
           }
           // A bar: the place and a barline gone from its own voice, and from
@@ -4243,7 +4511,7 @@ test("two meters named at the heads of two voices are not told from bars ill fil
 // en latón todo lo que de apretar Delete será borrado". The drawing asks at
 // every step of the cursor, so cutTakes reads nothing back, and says what
 // the cut reaches for where the cut itself is then refused.
-test("what a cut would take is named as the cut takes it: what is written from the first place to the last, the barline that goes with whole bars, a line that goes whole, the syllables in the verses under them; in every voice at once, on the source as it is; and also where the cut is then refused for what it would leave", () => {
+eitherWay("what a cut would take is named as the cut takes it: what is written from the first place to the last, the barline that goes with whole bars, a line that goes whole and its verses; with the music kept the syllables in the verses under them, and raw a tie it takes off a note that stays; in every voice at once, on the source as it is; and also where the cut is then refused for what it would leave", () => {
   const H = "X:1\nM:4/4\nL:1/4\nK:C\n";
   // A stretch on one line: from where `first` is written to the end of the
   // next `last` after it.
@@ -4301,17 +4569,24 @@ test("what a cut would take is named as the cut takes it: what is written from t
   const parts = [[over(duet, "d e", "e")], [over(duet, "D E", "E")]];
   assert.deepEqual(named(duet, parts), ["d e ", "D E "]);
   same(duet, parts);
-  // The syllables of the notes that go, each run in the verse it is
-  // written in; a verse left with nothing, its line; and under a line that
-  // goes whole, every verse.
+  // With the music kept, the syllables of the notes that go, each run in
+  // the verse it is written in; a verse left with nothing, its line. Raw,
+  // none (2026-12-17). Under a line that goes whole, every verse, either
+  // way.
   const verse = H + "C D E F | G A B c |]\nw: a b c\nw: one two three four five six sev-en";
-  assert.deepEqual(named(verse, [[over(verse, "D E", "E")]]), ["D E ", " b c", "two three "]);
+  assert.deepEqual(named(verse, [[over(verse, "D E", "E")]]), keepMusic ? ["D E ", " b c", "two three "] : ["D E "]);
   same(verse, [[over(verse, "D E", "E")]]);
-  assert.deepEqual(named(verse, [[over(verse, "C D", "F")]]), ["C D E F | ", "w: a b c\n", "one two three four "]);
+  assert.deepEqual(named(verse, [[over(verse, "C D", "F")]]), keepMusic ? ["C D E F | ", "w: a b c\n", "one two three four "] : ["C D E F | "]);
   same(verse, [[over(verse, "C D", "F")]]);
   // A star left at the head of a verse is no part of the run before it.
   const starred = H + "C D E F |]\nw: la * fa so";
-  assert.deepEqual(named(starred, [[over(starred, "C D", "C")]]), ["C ", "la "]);
+  assert.deepEqual(named(starred, [[over(starred, "C D", "C")]]), keepMusic ? ["C ", "la "] : ["C "]);
+  // Raw, a tie into the stretch goes off the note before it, which stays:
+  // its `-` is named. With the music kept the cut is refused, and the note
+  // alone is named.
+  const tied = H + "C D- D F |]";
+  assert.deepEqual(named(tied, [[over(tied, "D F", "D")]]), keepMusic ? ["D "] : ["D ", "-"]);
+  if (!keepMusic) same(tied, [[over(tied, "D F", "D")]]);
   const sung = H + "C D E F |\nw: one two three four\nw: a b\nG A B c |]";
   assert.deepEqual(named(sung, [[over(sung, "C D", "F")]]), ["C D E F |\n", "w: one two three four\nw: a b\n"]);
   same(sung, [[over(sung, "C D", "F")]]);
@@ -4324,16 +4599,21 @@ test("what a cut would take is named as the cut takes it: what is written from t
   assert.equal(cut(keyed, [[over(keyed, "D [", "E")]]).refused, "noteUnsafe");
   assert.deepEqual(named(keyed, [[over(keyed, "D [", "E")]]), ["D [K:G] E "]);
   // And what is no cut at all has no run to name: a stretch that is not
-  // found, whole bars with a field written in them, a line of symbols
-  // under the stretch, no engine to read with. One voice refused, and
-  // nothing is named of the others.
+  // found, whole bars with a field written in them, with the music kept a
+  // line of symbols under the stretch (raw it stays as written), no engine
+  // to read with. One voice refused, and nothing is named of the others.
   assert.deepEqual(takes(three, [[{ from: 2, to: 4 }]]), { refused: "notePlace" });
   assert.deepEqual(takes(three, [[]]), { refused: "notePlace" });
   assert.deepEqual(takes(keyed, [[over(keyed, "C D", "F")]]), { refused: "noteUnsafe" });
   const signed = H + "C D E F |\ns: !f! * !p! *\nG A B c |]";
-  assert.deepEqual(takes(signed, [[over(signed, "D E", "E")]]), { refused: "noteLyrics" });
   const both = H + "C D E F |\nw: a b c d\ns: !f! * !p! *\nG A B c |]";
-  assert.deepEqual(takes(both, [[over(both, "D E", "E")]]), { refused: "noteLyrics" });
+  if (keepMusic) {
+    assert.deepEqual(takes(signed, [[over(signed, "D E", "E")]]), { refused: "noteLyrics" });
+    assert.deepEqual(takes(both, [[over(both, "D E", "E")]]), { refused: "noteLyrics" });
+  } else {
+    assert.deepEqual(named(signed, [[over(signed, "D E", "E")]]), ["D E "]);
+    assert.deepEqual(named(both, [[over(both, "D E", "E")]]), ["D E "]);
+  }
   assert.deepEqual(takes(duet, [[over(duet, "d e", "e")], [{ from: 2, to: 4 }]]), { refused: "notePlace" });
   assert.deepEqual(MDM_BARS.cutTakes(null, three, [[over(three, "e f", "a")]]), { refused: "engine" });
   assert.deepEqual(takes(three, []), { taken: [] });
@@ -4345,7 +4625,7 @@ test("what a cut would take is named as the cut takes it: what is written from t
 // place taken out from over a verse was refused ("Lyrics can't make room"),
 // but for the last place of a line, which went and left its syllable
 // written under nothing.
-test("what is taken out takes what the verses under it gave it: a syllable with its note, a star or a hold with the place that took it, a | with its barline, the verses of a line that goes whole; and every note that stays keeps what it had", () => {
+keptTest("what is taken out takes what the verses under it gave it: a syllable with its note, a star or a hold with the place that took it, a | with its barline, the verses of a line that goes whole; and every note that stays keeps what it had", () => {
   const H = "X:1\nM:4/4\nL:1/4\nK:C\n";
   const slicesOn = (source, pairs) =>
     pairs.map(([first, last]) => {
@@ -4655,8 +4935,61 @@ test("a dot makes a place half as long again, and gives a dotted one back its fi
   assert.equal(lastLine(dot(COMMON + "C D E F G A B c |]", "D")), "CD3/2 E F G A B c |]");
 });
 
-test("a dot is refused where a figure's key is, on a tie, a tuplet and the dot of a broken rhythm, and on a length that is no figure, in words of its own", () => {
-  assert.equal(dot(COMMON + "C2- C2 E2 F2 |]", "C2-").refused, "noteTie");
+eitherWay("music put in between two tied notes: raw, the tie of the note before goes on to it where abcjs can end it there and comes off where it cannot, a rest above all, and a pasted text whose own tie cannot end where it lands is refused; with the music kept, all of it refused", () => {
+  // abcjs draws a tie that finds no head to end on on to the end of the
+  // staff: into a rest, from a chord into a note of fewer heads (openTies
+  // in mdm-bars.js). Raw, the key does not leave one: the tie of the note
+  // before comes off, as 0 and Delete take a tie (untieBroken); the pasted
+  // text's own is not rewritten, and the paste is refused. Mine, for the
+  // owner to confirm (2026-12-17).
+  const put = (body, at, what, side) => {
+    const source = COMMON + body;
+    const out = MDM_BARS.insertPlace(ABCJS, source, source.indexOf(at, COMMON.length), what, side);
+    return out.refused || out.source.slice(COMMON.length);
+  };
+  const paste = (body, at, text, where) => {
+    const source = COMMON + body;
+    const out = MDM_BARS.pasteMusic(ABCJS, source, [{ at: source.indexOf(at, COMMON.length), text: text, where: where }]);
+    return out.refused || out.source.slice(COMMON.length);
+  };
+  const over = (body, run, text) => {
+    const source = COMMON + body;
+    const from = source.indexOf(run, COMMON.length);
+    const out = MDM_BARS.pasteMusic(ABCJS, source, [{ over: [{ from: from, to: from + run.length }], text: text }]);
+    return out.refused || out.source.slice(COMMON.length);
+  };
+  const raw = (made, refused) => (keepMusic ? refused || "noteTie" : made);
+  // A rest, after the note tied and before the one tied to: the tie off.
+  assert.equal(put("c4- c4 | d8 |]", "c4-", { rest: true, duration: EIGHTH }, "after"), raw("c4 z c4 | d8 |]"));
+  assert.equal(put("c4- c4 | d8 |]", "c4 |", { rest: true, duration: EIGHTH }, "before"), raw("c4 z c4 | d8 |]"));
+  // A note after a chord tied whole: its C would find no C.
+  assert.equal(put("[CE]2- [CE]2 E4 |]", "[CE]2-", { step: 2, duration: QUARTER }, "after"), raw("[CE]2 E2 [CE]2 E4 |]"));
+  // A single note into a single note, of the same pitch or another, and
+  // across a barline: the tie goes on to it.
+  assert.equal(put("F2- F2 F4 | F8 |]", "F2-", { step: 3, duration: QUARTER }, "after"), raw("F2- F2 F2 F4 | F8 |]"));
+  assert.equal(put("c4- | c4 d4 |]", "c4 d4", { step: 5, duration: QUARTER }, "before"), raw("c4- | A2 c4 d4 |]"));
+  // Pasted between two tied notes, as a key puts one in, and a chord after
+  // a single note, which ends its tie.
+  assert.equal(paste("c4- c4 | d8 |]", "c4-", "z2", "after"), raw("c4 z2 c4 | d8 |]"));
+  assert.equal(paste("[CE]2- [CE]2 E4 |]", "[CE]2-", "E2", "after"), raw("[CE]2 E2 [CE]2 E4 |]"));
+  assert.equal(paste("F2- F2 F4 |]", "F2-", "[GB]2", "after"), raw("F2- [GB]2 F2 F4 |]"));
+  // A pasted text ending on a tie: into a note it goes on, and it is
+  // refused into a rest, into a note of fewer heads, into nothing, and over
+  // a stretch the same. With the music kept, refused as a tie with one end
+  // in what comes in.
+  assert.equal(paste("c4 d4 | d8 |]", "c4", "F2-", "after"), raw("c4 F2- d4 | d8 |]", "noteUnsafe"));
+  assert.equal(paste("c4 z4 | d8 |]", "z4", "F2-", "before"), keepMusic ? "noteUnsafe" : "noteTie");
+  assert.equal(paste("c4 E4 | d8 |]", "E4", "[CE]2-", "before"), keepMusic ? "noteUnsafe" : "noteTie");
+  assert.equal(paste("c4 d4 |]", "d4", "F2-", "after"), "noteTie");
+  assert.equal(over("c4 d2 e2 |]", "d2", "F2-"), raw("c4 F2- e2 |]", "noteUnsafe"));
+  assert.equal(over("c4 d2 z2 |]", "d2", "F2-"), keepMusic ? "noteUnsafe" : "noteTie");
+});
+
+eitherWay("a dot is refused where a figure's key is, on a tuplet and the dot of a broken rhythm, and on a length that is no figure, in words of its own; raw, a tied note takes it, its tie kept, and with the music kept it is refused", () => {
+  // Raw, the dot goes on and the tie stays (the owner's call of
+  // 2026-12-17); with the music kept, refused.
+  if (keepMusic) assert.equal(dot(COMMON + "C2- C2 E2 F2 |]", "C2-").refused, "noteTie");
+  else assert.equal(lastLine(dot(COMMON + "C2- C2 E2 F2 |]", "C2-")), "C3- C2 E2 F2 |]");
   assert.equal(dot(COMMON + "(3CDE F2 G2 z2 |]", "D").refused, "noteUnsafe");
   // `C>D` reads C as a dotted eighth: the dot is the rhythm's, and taking
   // it off is refused. The sixteenth after it takes one, written as abcjs
@@ -4942,22 +5275,7 @@ const TUNE = COMMON.replace("K:C", "K:G");
 // whole every head the two have; the same key again takes it off
 // (MDM_BARS.writeTie). The keys write the tie and no sign since 2026-12-17;
 // until then they kept every note sounding as it did, which the engine still
-// does when asked (`keep`): Delete asks it on a tied note, and the mode that
-// will look after the music is to. The tests of that are `kept`, the ones
-// that hold either way are run both ways (`eitherWay`).
-let keepTies = false;
-const kept = (fn) => () => {
-  keepTies = true;
-  try {
-    fn();
-  } finally {
-    keepTies = false;
-  }
-};
-const eitherWay = (name, fn) => {
-  test(name, fn);
-  test("kept, " + name, kept(fn));
-};
+// does when asked (`keep`, `kept` above).
 
 // The tie of the note `needle` begins (the `nth` of them) with its
 // neighbour on `side`: the body written, or what refused it. The step is
@@ -4981,7 +5299,7 @@ function tieAt(body, needle, side, opts) {
       )
     );
   }
-  const out = MDM_BARS.writeTie(ABCJS, source, at, step, side, !!opts.whole, false, null, keepTies);
+  const out = MDM_BARS.writeTie(ABCJS, source, at, step, side, !!opts.whole, false, null, keepMusic);
   return out.refused ? { refused: out.refused } : { body: out.source.slice(head.length), at: out.at, source: out.source };
 }
 
@@ -5465,7 +5783,7 @@ test("kept, the second reading's cases of a tie: a head of a chord tied only int
 // A note taken out with its tie (the owner's ask of 2026-11-22, "si doy fn
 // delete quiero que borre la nota y la ligadura"): the tie taken off as
 // its key takes it off, then the note.
-test("a note taken out takes its tie with it, the one into it and the one out of it, a sign the tie carried kept on the note it tied, a tie between two notes that are not the same too, and a tie that cannot be taken off refused as before", () => {
+eitherWay("a note taken out takes its tie with it, the one into it and the one out of it, a tie between two notes that are not the same too, and a tie that cannot be taken off refused as before; raw, the note it tied left as it is written, and with the music kept, a sign the tie carried kept on it", () => {
   const out = (head, body, needle) => {
     const source = head + body;
     const at = source.indexOf(needle, head.length - 1);
@@ -5494,18 +5812,21 @@ test("a note taken out takes its tie with it, the one into it and the one out of
   assert.equal(out(TUNE, "G2B2 d4 | A6 d2- |]", "d2-"), "G2B2 d4 | A6 |]");
   // A head of a chord into a note made a chord of one.
   assert.equal(out(TUNE, "[G-Bd]4 [G]4 | A8 |]", "[G]4"), "[GBd]4 | A8 |]");
-  // The F the sharp was carried to keeps it, written; the F tied to, taken
-  // out as if the tie were not there, leaves the F after it as it was,
-  // natural and written so (the owner's "como si el dibujito de la
-  // ligadura no existiera").
-  assert.equal(out(COMMON, "c4 ^F4- | F4 G4 |]", "^F4"), "c4 | ^F4 G4 |]");
+  // The F the sharp was carried to: raw, it is left as it is written,
+  // natural (the owner's call of 2026-12-17, "sí, haz raw también esas
+  // teclas"); with the music kept it keeps the sharp, written. The F tied to, taken out as
+  // if the tie were not there, leaves the F after it as it was, natural and
+  // written so (the owner's "como si el dibujito de la ligadura no
+  // existiera").
+  assert.equal(out(COMMON, "c4 ^F4- | F4 G4 |]", "^F4"), keepMusic ? "c4 | ^F4 G4 |]" : "c4 | F4 G4 |]");
   assert.equal(out(COMMON, "c4 ^F4- | F2 F2 G4 |]", "F2 F2"), "c4 ^F4 | F2 G4 |]");
   assert.equal(out(COMMON, "c4 ^F4- | F2 ^F2 G4 |]", "F2 ^F2"), "c4 ^F4 | ^F2 G4 |]");
-  // The middle of a chain that carries a sharp: the tie out of it taken off
+  // The middle of a chain that carries a sharp: raw, the last F is left as
+  // it is written. With the music kept, the tie out of it is taken off
   // first, while the head still sounds it, so the last F keeps it (found by
   // the second reading of 2026-11-24; the other way round it was left
   // natural).
-  assert.equal(out(COMMON, "^F8- | F8- | F8 |]", "F8- | F8 |"), "^F8 | ^F8 |]");
+  assert.equal(out(COMMON, "^F8- | F8- | F8 |]", "F8- | F8 |"), keepMusic ? "^F8 | ^F8 |]" : "^F8 | F8 |]");
   assert.equal(out(COMMON, "^F8- | F8- | ^F8 |]", "F8- | ^F8"), "^F8 | ^F8 |]");
   // The ties the keys write since 2026-12-17, refused until then: across a
   // repeat's barline, between two pitches, between two signs, and one after

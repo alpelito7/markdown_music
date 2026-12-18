@@ -1939,10 +1939,26 @@
   // accidental with it; the heads of a chord are written from the lowest up.
   // Where the length stays the one it had, a head can be put on or taken
   // off a note inside a tuplet or a broken rhythm; a new length there is
-  // refused, and so is a place with a tie on it, which would be left tying
-  // what is no longer the same note. Under a verse a note made a rest takes
-  // its syllables with it (wordsRested), and a rest made a note is given
-  // none, every other note keeping its own (wordsGiven).
+  // refused. A note tied to another takes a new length, the tie staying on
+  // it, and a note made a rest takes its ties with it, the one into it from
+  // the note before taken off as its key takes it off (writeTie) and its
+  // own going with its text, as Delete takes them (takeOut): abcjs holds no
+  // tie on a rest (`C2- z2 C2` leaves the C's tie open, measured). A head
+  // put on or taken off a tied place is refused: the tie would hold the new
+  // head too, and abcjs draws a tie that finds no head of its pitch in the
+  // next note on to the end of the staff (`[CE]2- C2`, measured). Under a
+  // verse the verses are left as they are written, so the syllables after a
+  // note made a rest move on by one, and those after a rest made a note
+  // move back by one. The owner's call of 2026-12-17, the keys raw ("sí,
+  // haz raw también esas teclas", after their "sin pasar la mano" for the
+  // signs).
+  //
+  // With `keep`, as the keys wrote until that day, kept for the mode that
+  // will look after the music (SCORE_KEEPS_MUSIC in main.js): a place with
+  // a tie on it is refused, as what would be left tying what is no longer
+  // the same note; and under a verse a note made a rest takes its syllables
+  // with it (wordsRested), and a rest made a note is given none, every
+  // other note keeping its own (wordsGiven).
   //
   // A note shorter than a quarter, written on a rest or given a new length,
   // is written against the one beside it, with no space between, when both
@@ -1967,7 +1983,7 @@
   // already read so and nothing was written, or { refused }.
   const EPS = 1e-9;
 
-  function writeNote(A, src, at, note) {
+  function writeNote(A, src, at, note, keep) {
     if (!A || typeof A.parseOnly !== "function") return refuse("engine");
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
@@ -2021,11 +2037,16 @@
     const rest = heads.length === 0;
     const kept = rest ? !!el.rest : !el.rest && heads.length === had.length;
     if (same && kept) return { source: src, at: el.startChar, duration: length, rest: rest, same: true };
-    if (
-      (el.pitches || []).some(function (pitch) {
-        return !!pitch.startTie || !!pitch.endTie;
-      })
-    ) {
+    const tied = (el.pitches || []).some(function (pitch) {
+      return !!pitch.startTie || !!pitch.endTie;
+    });
+    if (tied && !keep && rest) {
+      // The ties into it first, each written and read back on its own
+      // (untieInto); its own go with its text, below.
+      const loose = untieInto(A, src, at);
+      if (loose.refused) return loose;
+      if (loose.source !== src) return writeNote(A, loose.source, loose.at, note, keep);
+    } else if (tied && (keep || !kept)) {
       return refuse("noteTie");
     }
     // A note made a rest would leave a slur on it with one end: abcjs opens
@@ -2045,14 +2066,15 @@
     // The voices laid over each other with `&` share the bar's time between
     // them, which is not counted here.
     if (/&/.test(musicText(src, elems, music))) return refuse("noteUnsafe");
-    // A verse gives a syllable to every note and none to a rest. A note made
-    // a rest gives up the syllables the verses gave it and every other note
-    // keeps its own, the owner's call of 2026-10-15 for 0 (wordsRested);
-    // until then it was refused. A rest made a note is given nothing, and
-    // every other note keeps its own as well, his call of 2026-11-22
-    // (wordsGiven); until then it was refused, also where no syllable after
-    // it would have moved.
-    const sung = !el.rest !== !rest && wordsBelow(src, elems, music);
+    // A verse gives a syllable to every note and none to a rest. With `keep`,
+    // a note made a rest gives up the syllables the verses gave it and every
+    // other note keeps its own, the owner's call of 2026-10-15 for 0
+    // (wordsRested); until then it was refused. A rest made a note is given
+    // nothing, and every other note keeps its own as well, his call of
+    // 2026-11-22 (wordsGiven); until then it was refused, also where no
+    // syllable after it would have moved. Without `keep` the verses stay as
+    // they are written (above).
+    const sung = !!keep && !el.rest !== !rest && wordsBelow(src, elems, music);
     let words = { edits: [] };
     if (sung && !rest) words = wordsGiven(src, elems, music, first, 1, [{ el_type: "note", pitches: [] }]);
     else if (sung) words = wordsRested(src, elems, music, [first]);
@@ -2063,7 +2085,9 @@
     // accidental and nothing else: a fingering or a length written inside
     // its brackets would be lost, or misread.
     const chord = src.charAt(parts.from) === "[";
-    if (chord && /[^=^_A-Ga-g,'0-9/\s]/.test(src.slice(parts.from + 1, parts.body - 1))) return refuse("noteUnsafe");
+    // A head's own tie inside the brackets goes with a chord made a rest.
+    const inner = src.slice(parts.from + 1, parts.body - 1);
+    if (chord && /[^=^_A-Ga-g,'0-9/\s]/.test(tied && rest ? inner.replace(/\.?-/g, "") : inner)) return refuse("noteUnsafe");
 
     // The text: the place's own, with the heads and the length written
     // anew, and nothing of what stands beside it.
@@ -2071,7 +2095,9 @@
     const from = el.startChar;
     const to = el.endChar;
     const own = src.slice(parts.body, parts.length);
-    const tail = src.slice(parts.length, trimEnd(src, el.endChar, parts.length));
+    // A rest holds no tie: a tie of the note's own goes with it (above).
+    let tail = src.slice(parts.length, trimEnd(src, el.endChar, parts.length));
+    if (tied && rest) tail = tail.replace(/\.?-/g, "");
     const space = src.slice(trimEnd(src, to, parts.length), to);
     // With `verses`, the edits of the verses under the line made with it.
     function draft(body, size, join, verses) {
@@ -2118,10 +2144,10 @@
     const fresh = heads.some(function (head) {
       return head.name === null;
     });
-    const keep = same && !chord && !whole;
+    const asWritten = same && !chord && !whole;
     let unit = null;
     let offset = 0;
-    if (fresh || !keep) {
+    if (fresh || !asWritten) {
       const probe = parsed(A, draft(fresh ? pitchText(note.step) : "z", "", null));
       const seen = probe ? elementAt(probe, s, key, first) : null;
       if (!seen || seen.el_type !== "note") return refuse("noteUnsafe");
@@ -2135,11 +2161,11 @@
       return head.name === null ? pitchText(head.step - offset) : head.name;
     });
     const body = rest ? "z" : names.length === 1 ? names[0] : "[" + names.join("") + "]";
-    const size = keep ? own : restLength(length, unit);
+    const size = asWritten ? own : restLength(length, unit);
     if (size === null) return refuse("noteUnsafe");
     const out = draft(body, size, join, words.edits);
     if (out === null) return refuse("noteUnsafe");
-    const plan = { key: key, s: s, first: first, heads: heads, length: length };
+    const plan = { key: key, s: s, first: first, heads: heads, length: length, free: !keep, loose: tied && rest };
     const check = verifyNote(A, src, out, plan);
     // Under a verse what the reading back finds is said as it was before the
     // syllables went with a rest.
@@ -2184,11 +2210,17 @@
   // set apart by a space on either side. A note shorter than a quarter is
   // written against the note beside it instead, when both stand in the same
   // beat and nothing is written between them, as a note written on a rest
-  // is (writeNote): eighths put in one after the other come out beamed. A
-  // tie it would cut is refused; a tuplet that would take it in, or a
-  // broken rhythm that would pair with it (`C>` before `D` is a dotted C
-  // and a short D), the reading back finds, and refuses. Under a verse it
-  // is given nothing, and every other note keeps its syllable (wordsGiven).
+  // is (writeNote): eighths put in one after the other come out beamed.
+  // Between two tied notes it goes in, and the tie written on the first
+  // ties it to the new place, which is what the text then says (`C2- E2
+  // C2`); under a verse the verses stay as they are written, so it takes
+  // the syllable the note after it had, and the syllables after it move on
+  // by one. The owner's call of 2026-12-17, the keys raw. A tuplet that
+  // would take it in, or a broken rhythm that would pair with it (`C>`
+  // before `D` is a dotted C and a short D), the reading back finds, and
+  // refuses. With `keep`, as until then (SCORE_KEEPS_MUSIC in main.js): a
+  // tie it would cut is refused, and under a verse it is given nothing,
+  // every other note keeping its syllable (wordsGiven).
   // How its length is written, and at which step a pitch is drawn, are read
   // off the place put there with no length, as for a note written.
   //
@@ -2199,7 +2231,7 @@
   // the owner's call of 2026-11-08 (endStop in main.js): the place is the
   // first of a new bar, and is beamed to nothing. Returns { source, at },
   // with where the new place begins in the new source, or { refused }.
-  function insertPlace(A, src, at, what, side) {
+  function insertPlace(A, src, at, what, side, keep) {
     if (!A || typeof A.parseOnly !== "function") return refuse("engine");
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
@@ -2224,13 +2256,11 @@
     if (/&/.test(musicText(src, elems, music))) return refuse("noteUnsafe");
     const after = side !== "before";
     const rest = !!what.rest;
-    if (
-      (el.rest ? [] : el.pitches || []).some(function (pitch) {
-        return after ? !!pitch.startTie : !!pitch.endTie;
-      })
-    ) {
-      return refuse("noteTie");
-    }
+    // Between two tied notes.
+    const parted = (el.rest ? [] : el.pitches || []).some(function (pitch) {
+      return after ? !!pitch.startTie : !!pitch.endTie;
+    });
+    if (keep && parted) return refuse("noteTie");
     const from = trimStart(src, el.startChar, el.endChar);
     const pos = after ? trimEnd(src, el.endChar, from) : from;
 
@@ -2274,7 +2304,7 @@
     // with them as they are, and the reading back says whether any syllable
     // moved.
     const index = after ? first + 1 : first;
-    const words = wordsGiven(src, elems, music, index, 0, [rest ? { el_type: "note", rest: { type: "rest" } } : { el_type: "note", pitches: [] }]);
+    const words = keep ? wordsGiven(src, elems, music, index, 0, [rest ? { el_type: "note", rest: { type: "rest" } } : { el_type: "note", pitches: [] }]) : { edits: [] };
     const verses = words.failed ? [] : words.edits;
     const draft = function (text) {
       if (verses.length) return apply(src, [{ from: a, to: b, insert: lead + text + tail }].concat(verses.map(function (e) {
@@ -2286,6 +2316,16 @@
     const probe = parsed(A, draft(rest ? "z" : pitchText(what.step)));
     const seen = probe ? elementAt(probe, s, key, index) : null;
     if (!seen || seen.el_type !== "note" || !!seen.rest !== rest) return refuse("noteUnsafe");
+    // Raw, between two tied notes: the tie of the note before comes off
+    // where it cannot end on the new place (untieBroken), with the edits
+    // the place goes in with.
+    if (!keep && parted) {
+      const off = untieBroken(src, after ? el : tieNeighbour(systems, key, s, first, "before").el, seen);
+      if (!off) return refuse("noteTie");
+      off.forEach(function (e) {
+        verses.push(e);
+      });
+    }
     let offset = 0;
     if (!rest) {
       if (!seen.pitches || seen.pitches.length !== 1) return refuse("noteUnsafe");
@@ -2294,9 +2334,10 @@
     const size = restLength(length, seen.duration);
     if (size === null) return refuse("noteUnsafe");
     const out = draft((rest ? "z" : pitchText(what.step - offset)) + size);
-    const plan = { key: key, s: s, first: first, side: after ? "after" : "before", length: length, step: rest ? null : what.step, opens: barline };
+    if (!keep && openTies(A, out, key) > openTies(A, src, key)) return refuse("noteTie");
+    const plan = { key: key, s: s, first: first, side: after ? "after" : "before", length: length, step: rest ? null : what.step, opens: barline, free: !keep, loose: parted };
     const check = verifyInsert(A, src, out, plan);
-    if (check) return refuse(wordsBelow(src, elems, music) ? "noteLyrics" : check);
+    if (check) return refuse(keep && wordsBelow(src, elems, music) ? "noteLyrics" : check);
     const made = parsed(A, out);
     const put = made ? elementAt(made, s, key, index) : null;
     if (!put) return refuse("noteUnsafe");
@@ -2320,11 +2361,19 @@
   // written on the place, or after everything written on it, set apart by
   // a space on either side, which ends a beam across it as well. Read back,
   // the voice has every element it had, each as it was, and one plain
-  // barline more just there, and every other voice reads as it did: a
-  // tuplet or a broken rhythm it would cut reads otherwise, and is refused.
-  // And the synth plays the notes it played: a barline between an
-  // accidental and a later note of its bar that it carries to would make
-  // that note another ("barAccidental"; `^F2 F2` would become F sharp and F).
+  // barline more just there, and every other voice reads as it did. Inside
+  // a tuplet or a broken rhythm it goes in all the same (`(3A | Bc` and
+  // `A> | B` read and sound as they did without it, measured on abcjs
+  // 6.7.0), and so it does between an accidental and a later note of its
+  // bar that read it, which reads it no longer (`^F2 | F2`): the owner's
+  // call of 2026-12-17, the keys raw. Under a verse the verses stay as they
+  // are written.
+  //
+  // With `keep`, as until then (SCORE_KEEPS_MUSIC in main.js): a tuplet or
+  // a broken rhythm it would cut is refused ("barTuplet", "barRhythm"), and
+  // so is a barline that makes the synth play another note, between an
+  // accidental and a later note of its bar that it carries to
+  // ("barAccidental"; `^F2 F2` would become F sharp and F).
   //
   // Where a barline stands there already, with nothing between it and the
   // place but what is no note, the cursor is at the edge of its bar and the
@@ -2348,7 +2397,7 @@
   // cursor goes to: the one the cursor stood after with Ctrl, the new one
   // with Alt. `side` is "after" or "before". Returns { source }, or with a
   // bar added { source, bar } (addBar's), or { refused }.
-  function insertBar(A, src, at, side) {
+  function insertBar(A, src, at, side, keep) {
     if (!A || typeof A.parseOnly !== "function") return refuse("engine");
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
@@ -2371,7 +2420,7 @@
       const from = trimStart(src, el.startChar, el.endChar);
       const pos = trimEnd(src, el.endChar, from);
       const out = src.slice(0, pos) + " |" + src.slice(pos);
-      const check = verifyBar(A, src, out, { key: key, s: s, first: first, side: "after" });
+      const check = verifyBar(A, src, out, { key: key, s: s, first: first, side: "after", free: !keep });
       if (check) return refuse(check);
       // The bar the cursor goes to: the one after the barline it stood
       // after with Ctrl, which is still that barline's, and with Alt the
@@ -2385,19 +2434,19 @@
     // At the edge of its bar, or before the first note of the voice: a bar
     // of nothing is added beside the cursor's, in its voice.
     if (next === "bar" || (!next && !after)) return addBar(A, src, at, after ? "after" : "before", true);
-    // A tuplet it would cut, and a broken rhythm it would stand inside,
-    // abcjs reads as they were (`(3A | Bc`, `A> | B`, both read back the
-    // same): music no engraver sets, and the export's ABC goes to more
-    // readers than abcjs.
-    if (cutsTuplet(elems, first, after)) return refuse("barTuplet");
+    // With `keep`, a tuplet it would cut and a broken rhythm it would stand
+    // inside are refused, though abcjs reads them as they were (`(3A | Bc`,
+    // `A> | B`, both read back the same): music no engraver sets, and the
+    // export's ABC goes to more readers than abcjs.
+    if (keep && cutsTuplet(elems, first, after)) return refuse("barTuplet");
     const from = trimStart(src, el.startChar, el.endChar);
     const pos = after ? trimEnd(src, el.endChar, from) : from;
-    if (/[<>]$/.test(src.slice(lineStart(src, pos), pos).replace(/\s+$/, ""))) return refuse("barRhythm");
+    if (keep && /[<>]$/.test(src.slice(lineStart(src, pos), pos).replace(/\s+$/, ""))) return refuse("barRhythm");
     const lead = pos > 0 && !/\s/.test(src.charAt(pos - 1)) ? " " : "";
     const tail = pos < src.length && !/\s/.test(src.charAt(pos)) ? " " : "";
     const out = src.slice(0, pos) + lead + "|" + tail + src.slice(pos);
-    const check = verifyBar(A, src, out, { key: key, s: s, first: first, side: after ? "after" : "before" });
-    if (check) return refuse(check === "noteUnsafe" && wordsBelow(src, elems, music) ? "noteLyrics" : check);
+    const check = verifyBar(A, src, out, { key: key, s: s, first: first, side: after ? "after" : "before", free: !keep });
+    if (check) return refuse(keep && check === "noteUnsafe" && wordsBelow(src, elems, music) ? "noteLyrics" : check);
     return { source: out };
   }
 
@@ -3712,8 +3761,20 @@
   // after the first where that one stays. The length each is left with is
   // asked for by itself ({ at, length }), and is written as a figure's key
   // writes one (writeNote), the place keeping everything else it had. A
-  // length no one note has (five eighths) is refused, and so is a note tied
-  // to another, whose two halves would no longer be the note they were.
+  // length no one note has (five eighths) is refused, and with
+  // `keepMusic` (below) so is a note tied to another, whose two halves
+  // would no longer be the note they were.
+  //
+  // What is said above of the verses and the ties is with `keepMusic`, as
+  // until 2026-12-17. Without it, the keys raw since that day (the owner's
+  // "sí, haz raw también esas teclas"): the verses under a line stay as they
+  // are written, so the syllables move along with what goes in or out,
+  // but for a line that goes whole, which takes its verses with it or they
+  // would be read against the line above; a tie with one end in what goes
+  // goes with it, its mark taken off the note before the stretch where it
+  // is that note's; one with one end in what comes in is what the text then
+  // says; and music goes in between two tied notes, the tie going on to
+  // it. A slur is refused either way.
   //
   // `pastes` is a list of { at, text, where }, { over, text, keep } or
   // { at, length }, each of the first two for one voice. They are made one
@@ -3722,7 +3783,7 @@
   // and took out. Returns { source, after }, `after` naming for each where
   // the element after what it put in, or took out, begins in the new source
   // (-1 for none), which is where the cursor goes; or { refused }.
-  function pasteMusic(A, src, pastes) {
+  function pasteMusic(A, src, pastes, keepMusic) {
     if (!A || typeof A.parseOnly !== "function") return refuse("engine");
     if (!pastes || !pastes.length) return refuse("pasteNothing");
     // The place a length is asked of, named by its first character written:
@@ -3776,7 +3837,7 @@
     const wants = [];
     for (let i = 0; i < todo.length; i++) {
       const paste = todo[i];
-      const one = paste.gap !== undefined ? gapOut(A, out, paste.gap) : paste.over ? cutOne(A, out, paste.over, paste.text, paste.keep, stay) : paste.length > 0 ? lengthOne(A, out, paste.at, paste.length) : pasteOne(A, out, paste.at, paste.text, paste.where);
+      const one = paste.gap !== undefined ? gapOut(A, out, paste.gap) : paste.over ? cutOne(A, out, paste.over, paste.text, paste.keep, stay, false, keepMusic) : paste.length > 0 ? lengthOne(A, out, paste.at, paste.length, keepMusic) : pasteOne(A, out, paste.at, paste.text, paste.where, keepMusic);
       if (one.refused) return one;
       const on = function (pos) {
         return movedBy(pos, one.edits);
@@ -3940,7 +4001,7 @@
 
   // Music put in before a place, or after an element, and nothing taken
   // out.
-  function pasteOne(A, src, at, text, where) {
+  function pasteOne(A, src, at, text, where, keepMusic) {
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
     const music = clipText(text);
@@ -3955,21 +4016,19 @@
     const onLine = voiceOn(src, elems);
     if (/&/.test(musicText(src, elems, onLine))) return refuse("noteUnsafe");
     const after = where === "after";
-    if (
-      (el.rest ? [] : el.pitches || []).some(function (pitch) {
-        return after ? !!pitch.startTie : !!pitch.endTie;
-      })
-    ) {
-      return refuse("noteTie");
-    }
+    // Between two tied notes.
+    const parted = (el.rest ? [] : el.pitches || []).some(function (pitch) {
+      return after ? !!pitch.startTie : !!pitch.endTie;
+    });
+    if (keepMusic && parted) return refuse("noteTie");
     const from = trimStart(src, el.startChar, el.endChar);
     const pos = after ? trimEnd(src, el.endChar, from) : from;
     const insert = (after || glued(src, pos - 1) ? " " : "") + music + (!after || glued(src, pos) ? " " : "");
     const edits = [{ from: pos, to: pos, insert: insert }];
     let out = src.slice(0, pos) + insert + src.slice(pos);
-    // Under a verse, what the music is given there, nothing, written with
-    // it (wordsGiven): its elements are read where it went in, and the
-    // reading back says whether anything else moved.
+    // Under a verse, with `keepMusic`, what the music is given there,
+    // nothing, written with it (wordsGiven): its elements are read where it
+    // went in, and the reading back says whether anything else moved.
     const pasted = parsed(A, out);
     const line = pasted
       ? pasted.lines.filter(function (one) {
@@ -3977,7 +4036,32 @@
         })[found.system]
       : null;
     const now = line ? voiceIn(line, found.voice.key) : null;
-    if (now && now.elems.length > elems.length) {
+    // Raw, between two tied notes: the tie of the note before comes off
+    // where it cannot end on the first note pasted (untieBroken). A tie the
+    // pasted text ends on that cannot end where it lands is its own, and
+    // the paste is refused (openTies, below), the text not rewritten.
+    if (!keepMusic && parted && now && now.elems.length > elems.length) {
+      const index = after ? found.index + 1 : found.index;
+      let next = null;
+      for (let i = index; i < index + now.elems.length - elems.length && !next; i++) {
+        if (now.elems[i].el_type === "note") next = now.elems[i];
+      }
+      const off = next ? untieBroken(src, after ? el : tieNeighbour(systems, found.voice.key, found.system, found.index, "before").el, next) : [];
+      if (!off) return refuse("noteTie");
+      if (off.length) {
+        off.forEach(function (e) {
+          edits.push(e);
+        });
+        out = apply(
+          src,
+          edits.map(function (e) {
+            return { from: e.from, to: e.to, insert: e.insert };
+          })
+        );
+        if (out === null) return refuse("noteUnsafe");
+      }
+    }
+    if (keepMusic && now && now.elems.length > elems.length) {
       const index = after ? found.index + 1 : found.index;
       const words = wordsGiven(src, elems, onLine, index, 0, now.elems.slice(index, index + now.elems.length - elems.length));
       if (!words.failed && words.edits.length) {
@@ -3993,9 +4077,10 @@
         if (out === null) return refuse("noteUnsafe");
       }
     }
-    const plan = { key: found.voice.key, s: found.system, first: found.index, side: after ? "after" : "before", gone: [], music: true };
+    if (!keepMusic && openTies(A, out, found.voice.key) > openTies(A, src, found.voice.key)) return refuse("noteTie");
+    const plan = { key: found.voice.key, s: found.system, first: found.index, side: after ? "after" : "before", gone: [], music: true, free: !keepMusic };
     const check = verifyPaste(A, src, out, plan);
-    if (check.refused) return OWN_REASONS.test(check.refused) ? check : refuse(wordsBelow(src, elems, onLine) ? "noteLyrics" : check.refused);
+    if (check.refused) return OWN_REASONS.test(check.refused) ? check : refuse(keepMusic && wordsBelow(src, elems, onLine) ? "noteLyrics" : check.refused);
     return { source: out, after: check.after, edits: edits, key: found.voice.key };
   }
 
@@ -4017,8 +4102,9 @@
   // A place left another length, and everything else of it as it was: what
   // a stretch leaves of a note it took a part of (pasteMusic). Written as a
   // figure's key writes a length over a note (writeNote), which reads it
-  // back, and refuses a note tied to another and one of a tuplet.
-  function lengthOne(A, src, at, length) {
+  // back, and refuses a note of a tuplet, and with `keepMusic` one tied to
+  // another.
+  function lengthOne(A, src, at, length, keepMusic) {
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
     const found = placeOf(
@@ -4031,7 +4117,7 @@
     const el = found.voice.elems[found.index];
     if (el.rest && !/^(?:rest|whole)$/.test(el.rest.type)) return refuse("notePlace");
     if (!oneFigure(length)) return refuse("noteLength");
-    const made = writeNote(A, src, at, el.rest ? { rest: true, duration: length } : { step: el.pitches[0].verticalPos, duration: length });
+    const made = writeNote(A, src, at, el.rest ? { rest: true, duration: length } : { step: el.pitches[0].verticalPos, duration: length }, keepMusic);
     if (made.refused) return made;
     const now = made.source;
     // The one run of the text that changed: the place's own.
@@ -4052,15 +4138,15 @@
   // (writeNote), so the place changes itself and nothing beside it, and its
   // bar is that much longer or shorter, which is the reader's to settle (the
   // owner's call of 2026-10-04); and refused where a figure's key is: on a
-  // note tied to another, on a note of a tuplet, and on one of a broken
-  // rhythm, whose dot is the rhythm's (`c>d` reads c as a dotted eighth,
-  // and a length written on it reads otherwise, which the reading back
-  // finds). A length that is no figure, with dots or without (five eighths,
+  // note of a tuplet, on one of a broken rhythm, whose dot is the rhythm's
+  // (`c>d` reads c as a dotted eighth, and a length written on it reads
+  // otherwise, which the reading back finds), and with `keep` on a note
+  // tied to another. A length that is no figure, with dots or without (five eighths,
   // a half tied to an eighth written as one note), has no dot to put on or
   // take off.
   //
   // Returns what writeNote returns, or { refused }.
-  function dotNote(A, src, at) {
+  function dotNote(A, src, at, keep) {
     if (!A || typeof A.parseOnly !== "function") return refuse("engine");
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
@@ -4079,7 +4165,7 @@
     const length = dotLength(el.duration);
     if (length === null) return refuse("noteDot");
     // A head the place has already, which keeps every head as it is.
-    return writeNote(A, src, at, el.rest ? { rest: true, duration: length } : { step: el.pitches[0].verticalPos, duration: length });
+    return writeNote(A, src, at, el.rest ? { rest: true, duration: length } : { step: el.pitches[0].verticalPos, duration: length }, keep);
   }
 
   // The length a dot gives a place, or takes from it: a figure made half as
@@ -4565,8 +4651,10 @@
   // between them. What cutOne makes and then checks, and what cutTakes
   // tells the drawing of.
   // With `stay` the bars stay where they are (barsStay): what goes is what
-  // stands in each, and not a barline.
-  function cutPlan(tune, src, slices, music, keep, stay) {
+  // stands in each, and not a barline. Without `keepMusic`, the keys raw
+  // (pasteMusic), the verses stay but a line's that goes whole, and the tie
+  // into the stretch from the note before it goes too (tieInto).
+  function cutPlan(tune, src, slices, music, keep, stay, keepMusic) {
     const systems = tune.lines.filter(function (line) {
       return line.staff;
     });
@@ -4648,8 +4736,10 @@
       });
       // With nothing put in, the verses under the line give up what they
       // had for what goes. Music put in has no syllable of its own to take
-      // their place, and the reading back refuses it for the verse.
-      if (under && !music) {
+      // their place, and the reading back refuses it for the verse. That is
+      // with `keepMusic`; without, only a line that goes whole takes its
+      // verses with it.
+      if (under && !music && (keepMusic || piece.whole)) {
         const sung = wordsCut(src, cut.elems, onLine, piece.removed, piece.whole);
         if (sung.failed) return refuse(sung.failed);
         sung.edits.forEach(function (e) {
@@ -4660,7 +4750,109 @@
         });
       }
     }
+    if (!keepMusic) {
+      const off = tieInto(systems, src, key, cuts[0]);
+      if (!off) return refuse("noteTie");
+      off.forEach(function (e) {
+        edits.push(e);
+      });
+    }
     return { systems: systems, key: key, cuts: cuts, edits: edits, gone: gone, eased: eased, words: words, lead: lead, opens: opens, emptied: emptied };
+  }
+
+  // The marks of the tie into the first note a stretch takes, on the note
+  // before it, as edits that take them off (tieOff): what goes with the
+  // stretch where Delete is raw, as a single note takes its ties with it
+  // (takeOut). Every tie that note has goes, abcjs ending each on the next
+  // note. [] where the first note is tied into from no note before it, and
+  // null where the ties of that note are not written plainly enough to
+  // read (tieMarks).
+  function tieInto(systems, src, key, cut) {
+    for (let i = cut.first; i <= cut.last; i++) {
+      const el = cut.elems[i];
+      if (el.el_type !== "note") continue;
+      const into = (el.rest ? [] : el.pitches || []).some(function (pitch) {
+        return !!pitch.endTie;
+      });
+      if (!into) return [];
+      const near = tieNeighbour(systems, key, cut.s, i, "before").el;
+      const from = !!near && (near.rest ? [] : near.pitches || []).some(function (pitch) {
+        return !!pitch.startTie;
+      });
+      return from ? tieOff(src, near) : [];
+    }
+    return [];
+  }
+
+  // The marks of every tie written on a note, as edits that take them off,
+  // each with the space a tie written apart had after it (tieMarks); null
+  // for a note whose ties are not read here.
+  function tieOff(src, el) {
+    const marks = tieMarks(src, el);
+    if (!marks) return null;
+    const edits = [];
+    const cut = function (tie) {
+      if (tie) edits.push({ from: tie.from, to: tie.to + tie.tail, insert: "" });
+    };
+    if (!marks.single) cut(marks.chord);
+    marks.heads.forEach(function (head) {
+      cut(head.tie);
+    });
+    return edits;
+  }
+
+  // How many heads of a note abcjs reads a tie as beginning on, or ending
+  // on (`startTie`, `endTie`).
+  function tiedHeads(el, key) {
+    return el && el.el_type === "note" && !el.rest
+      ? (el.pitches || []).filter(function (pitch) {
+          return !!pitch[key];
+        }).length
+      : 0;
+  }
+
+  // Whether the ties a note begins all end on the note after it. abcjs
+  // marks the heads of that note it ends a tie on, and draws a tie that
+  // finds none on to the end of the staff: into a rest or into nothing
+  // (`c4- z c4`, `F2- |]`), from a chord into a note of fewer heads
+  // (`[CE]2- E2`, the C's), from a head's own tie into a single note
+  // (`[C-E]2 C2`), each read with fewer heads ended than begun; into a note
+  // of another pitch, or of more heads, it ends them all (`F2- G2`,
+  // `F2- [GB]2`, `[CE]2- [EG]2`). Drawn and read on 6.7.0, 2026-12-17
+  // (tests/tmp/raw-keys/draw.js).
+  function tieEnds(el, next) {
+    return tiedHeads(next, "endTie") >= tiedHeads(el, "startTie");
+  }
+
+  // How many notes of the voice `key` begin a tie that does not end
+  // (tieEnds), -1 where the source is not read: what a key written raw is
+  // not to leave more of than it found (insertPlace, pasteOne, cutOne).
+  function openTies(A, src, key) {
+    const tune = parsed(A, src);
+    if (!tune) return -1;
+    const systems = tune.lines.filter(function (line) {
+      return line.staff;
+    });
+    let count = 0;
+    systems.forEach(function (line, s) {
+      const voice = voiceIn(line, key);
+      (voice ? voice.elems : []).forEach(function (el, i) {
+        if (tiedHeads(el, "startTie") && !tieEnds(el, tieNeighbour(systems, key, s, i, "after").el)) count++;
+      });
+    });
+    return count;
+  }
+
+  // Raw, music put in between two tied notes: the ties of the note before
+  // it, as edits that take them off, where they cannot end on the note put
+  // in first (tieEnds), a rest above all. They come off as a note made a
+  // rest takes its ties (writeNote) and as Delete takes those into what it
+  // takes (tieInto); a tie that can end goes on to the new note, which is
+  // what the text then says. [] where nothing comes off, null where the
+  // ties are not written plainly enough to read (tieMarks). Mine, for the
+  // owner to confirm (2026-12-17): the other way was to refuse the key.
+  function untieBroken(src, near, next) {
+    return !near || tieEnds(near, next) ? [] : tieOff(src, near);
   }
 
   // What Delete would take of each stretch named, `overs` holding for each
@@ -4692,14 +4884,14 @@
   // elements on its own lines, which another voice's cut moves along in
   // the text and does not change. { refused } where a stretch is not found
   // in the source or is not one a cut is made of.
-  function cutTakes(A, src, overs, keeps) {
+  function cutTakes(A, src, overs, keeps, keepMusic) {
     if (!A || typeof A.parseOnly !== "function") return refuse("engine");
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
     const taken = [];
     const stay = barsStay(tune, src, overs || []);
     for (let i = 0; i < (overs || []).length; i++) {
-      const made = cutPlan(tune, src, overs[i], "", keeps ? keeps[i] : null, stay);
+      const made = cutPlan(tune, src, overs[i], "", keeps ? keeps[i] : null, stay, keepMusic);
       if (made.refused) return made;
       made.edits.forEach(function (e) {
         if (e.to > e.from) taken.push({ from: e.from, to: e.to });
@@ -4708,7 +4900,7 @@
     // And the barlines of the voices there is nothing to see in, which lose
     // the same bars (unseenCuts).
     (stay ? [] : unseenCuts(tune, src, overs || [])).forEach(function (cut) {
-      const made = cut.over ? cutPlan(tune, src, cut.over, "", null, false) : { edits: [{ from: cut.gap, to: cut.to }] };
+      const made = cut.over ? cutPlan(tune, src, cut.over, "", null, false, keepMusic) : { edits: [{ from: cut.gap, to: cut.to }] };
       (made.edits || []).forEach(function (e) {
         if (e.to > e.from) taken.push({ from: e.from, to: e.to });
       });
@@ -4719,12 +4911,13 @@
   // A stretch of a voice taken out, and music put in where it began, or
   // none. `slices` names it line by line, `keep` which of its ends stays,
   // and `stay` says its bars do (cutPlan). With `loose` a tie on what goes
-  // is let go with it (takeOut, which has taken off every tie to a note).
-  function cutOne(A, src, slices, text, keep, stay, loose) {
+  // is let go with it (takeOut, which has taken off every tie to a note),
+  // as it is without `keepMusic`, where the verses stay as well (cutPlan).
+  function cutOne(A, src, slices, text, keep, stay, loose, keepMusic) {
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
     const music = clipText(text);
-    const made = cutPlan(tune, src, slices, music, keep, stay);
+    const made = cutPlan(tune, src, slices, music, keep, stay, keepMusic);
     if (made.refused) return made;
     // Nothing between the places that stay, and nothing to put in.
     if (!made.edits.length) return { source: src, after: -1, edits: [], key: made.key };
@@ -4758,9 +4951,12 @@
       })
     );
     if (out === null) return refuse("noteUnsafe");
-    const plan = { key: key, s: cuts[0].s, first: made.lead.first, side: made.lead.side, gone: gone, eased: made.eased, music: !!music, opens: made.opens, loose: !!loose };
+    // Raw, no tie left that abcjs cannot end (openTies): a pasted text's
+    // own last one, where it lands.
+    if (!keepMusic && openTies(A, out, key) > openTies(A, src, key)) return refuse("noteTie");
+    const plan = { key: key, s: cuts[0].s, first: made.lead.first, side: made.lead.side, gone: gone, eased: made.eased, music: !!music, opens: made.opens, loose: !!loose || !keepMusic, free: !keepMusic };
     const check = verifyPaste(A, src, out, plan);
-    if (check.refused) return OWN_REASONS.test(check.refused) ? check : refuse(words ? "noteLyrics" : check.refused);
+    if (check.refused) return OWN_REASONS.test(check.refused) ? check : refuse(words && keepMusic ? "noteLyrics" : check.refused);
     const result = { source: out, after: check.after, edits: edits, key: key };
     // With nothing put in, what each line of the voice that stays is to
     // have again (fillLines), which pasteMusic sees to once every voice is
@@ -5067,15 +5263,21 @@
   // decoration, grace notes.
   //
   // A slur or a tie between two of the notes goes with them, a rest having
-  // neither. One with its other end on a note that stays is refused, as it
-  // is for a single note. A verse under a line gives its rests no syllable:
-  // the ones it gave the notes made rests go with them, and every other note
-  // keeps its own (wordsRested, the owner's call of 2026-10-15; until then
-  // a verse under the line was refused).
+  // neither. A tie with its other end on a note that stays goes as well,
+  // its mark taken off that note where it is the note before (tieOff), as
+  // 0 takes the ties of a single note (writeNote); a slur so is refused.
+  // The verses under a line stay as they are written, so the syllable a
+  // note made a rest had goes on to the next note. Both the owner's call of
+  // 2026-12-17, the keys raw. With `keep`, as until then: a tie with its
+  // other end on a note that stays is refused, as it was for a single note,
+  // and a verse under a line gives its rests no syllable, the ones it gave
+  // the notes made rests going with them and every other note keeping its
+  // own (wordsRested, the owner's call of 2026-10-15; until then a verse
+  // under the line was refused).
   //
   // `ats` is a character of each place, of any voice. Returns { source },
   // with `same` where they hold no note; or { refused }.
-  function restMusic(A, src, ats) {
+  function restMusic(A, src, ats, keep) {
     if (!A || typeof A.parseOnly !== "function") return refuse("engine");
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
@@ -5112,6 +5314,8 @@
     }
     if (!picked.length) return { source: src, same: true };
     const keys = Object.keys(order);
+    // The notes that stay whose tie into a note made a rest goes (raw).
+    const untie = [];
     for (let v = 0; v < keys.length; v++) {
       const list = order[keys[v]];
       for (let i = 0; i < list.length; i++) {
@@ -5122,16 +5326,24 @@
             return !!pitch[end];
           });
         };
-        if ((tied("startTie") && !chosen(list[i + 1])) || (tied("endTie") && !chosen(list[i - 1]))) return refuse("noteTie");
+        if (keep && ((tied("startTie") && !chosen(list[i + 1])) || (tied("endTie") && !chosen(list[i - 1])))) return refuse("noteTie");
+        if (!keep && tied("endTie") && list[i - 1] && !chosen(list[i - 1]) && !list[i - 1].el.rest) untie.push(list[i - 1].el);
       }
       const half = heldWhole(
         list.filter(chosen).map(function (item) {
           return item.el;
         })
       );
-      if (half) return refuse(half);
+      if (half && (keep || half !== "noteTie")) return refuse(half);
     }
     const edits = [];
+    for (let n = 0; n < untie.length; n++) {
+      const off = tieOff(src, untie[n]);
+      if (!off) return refuse("noteTie");
+      off.forEach(function (e) {
+        edits.push(e);
+      });
+    }
     for (let n = 0; n < picked.length; n++) {
       const p = picked[n];
       const el = p.el;
@@ -5169,7 +5381,7 @@
     let sung = false;
     for (let l = 0; l < lines.length; l++) {
       const onLine = voiceOn(src, lines[l].elems);
-      if (!wordsBelow(src, lines[l].elems, onLine)) continue;
+      if (!keep || !wordsBelow(src, lines[l].elems, onLine)) continue;
       sung = true;
       const words = wordsRested(src, lines[l].elems, onLine, lines[l].turned);
       if (words.failed) return refuse(words.failed);
@@ -5185,7 +5397,8 @@
       out,
       picked.map(function (p) {
         return { key: p.key, s: p.s, e: p.e };
-      })
+      }),
+      !keep
     );
     // Under a verse what the reading back finds is said as it was before the
     // syllables went with the rests.
@@ -5235,8 +5448,10 @@
   //
   // What goes of a place is the place as written, with whatever stands on
   // it (a chord symbol over it, a decoration), and the space after it, or
-  // the space before it at the end of a line; and what the verses under
-  // the line gave it (wordsCut). A slur that opens or closes on it is
+  // the space before it at the end of a line. The verses under the line
+  // stay as they are written, so the syllables after it move back by one:
+  // the owner's call of 2026-12-17, the keys raw. With `keep`, as until
+  // then, what the verses gave it goes with it (wordsCut). A slur that opens or closes on it is
   // refused; anything else it held together with the music around it (a
   // note of a tuplet, of a broken rhythm) the reading back finds changed,
   // and refuses.
@@ -5245,9 +5460,10 @@
   // 2026-11-22 ("si doy fn delete quiero que borre la nota y la
   // ligadura", and "borran la nota como si el dibujito de la ligadura no
   // existiera, por lo que sobrevivirá la otra nota"): the tie out of it
-  // taken off as its key takes it off (writeTie, which writes on the note
-  // it tied the sign the tie carried to it, so that the note left sounds
-  // as it did), the tie into it with nothing written on the head, which
+  // taken off as its key takes it off (writeTie; with `keep` it writes on
+  // the note it tied the sign the tie carried to it, so that the note left
+  // sounds as it did, and since 2026-12-17 nothing is written without),
+  // the tie into it with nothing written on the head, which
   // goes (`bare`: no courtesy natural left after it), and then the head
   // taken out of what that leaves, the changes checked each on its own and
   // handed back as one.
@@ -5268,7 +5484,7 @@
   // that took the index of the one that went begins (-1 for none), or the
   // place's own for a head, `same` with it where there was no head to
   // take, and `emptied` where the bar was left empty; or { refused }.
-  function takeOut(A, src, at, step, untied) {
+  function takeOut(A, src, at, step, untied, keep) {
     if (!A || typeof A.parseOnly !== "function") return refuse("engine");
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
@@ -5289,16 +5505,16 @@
         return pitch.verticalPos === step;
       })[0];
       if (head && (head.startTie || head.endTie) && !untied) {
-        const loose = untieHead(A, src, systems, found, head, step);
+        const loose = untieHead(A, src, systems, found, head, step, keep);
         if (loose.refused) return loose;
-        return takeOut(A, loose.source, loose.at, step, true);
+        return takeOut(A, loose.source, loose.at, step, true, keep);
       }
       // No head at the step, which writeNote says as `same`, or a chord,
       // which keeps the heads it has left.
       const there = heads.some(function (pitch) {
         return pitch.verticalPos === step;
       });
-      if (!there || heads.length > 1) return writeNote(A, src, at, { step: step, off: true });
+      if (!there || heads.length > 1) return writeNote(A, src, at, { step: step, off: true }, keep);
       // A tie would be left tying what is no longer the same note: but the
       // ties taken off above (`untied`), where what is left is one to
       // nothing, which goes with the place's own text.
@@ -5332,7 +5548,7 @@
     const others = bars[b].filter(function (i) {
       return i !== first && elems[i].el_type === "note";
     });
-    if (!others.length) return takeBarOut(A, src, systems, found, b, untied);
+    if (!others.length) return takeBarOut(A, src, systems, found, b, untied, keep);
     // The place and the space after it; but where it was written against
     // what comes before it, the space stays, or the notes on either side
     // would be written together (`Cz D` is `C D`, not `CD`); and at the end
@@ -5345,12 +5561,12 @@
       to = close;
       from = trimEnd(src, from, lineStart(src, from));
     }
-    const words = wordsCut(src, elems, music, [first], false);
+    const words = keep ? wordsCut(src, elems, music, [first], false) : { edits: [], eased: [] };
     if (words.failed) return refuse(words.failed);
     const out = apply(src, [{ from: from, to: to, insert: "" }].concat(words.edits));
     if (out === null) return refuse("noteUnsafe");
-    const check = verifyOut(A, src, out, { s: s, key: key, voices: [{ key: key, removed: [first], eased: words.eased }], bars: 0 });
-    if (check) return refuse(wordsBelow(src, elems, music) ? "noteLyrics" : check);
+    const check = verifyOut(A, src, out, { s: s, key: key, voices: [{ key: key, removed: [first], eased: words.eased }], bars: 0, free: !keep });
+    if (check) return refuse(keep && wordsBelow(src, elems, music) ? "noteLyrics" : check);
     return { source: out, at: placeAfter(A, out, systems, key, s, first) };
   }
 
@@ -5377,7 +5593,12 @@
   // and the owner's rule for Delete on either note is that it goes "como si
   // el dibujito de la ligadura no existiera" (2026-11-22). Until then a
   // note tied so, which only typing could write, was refused.
-  function untieHead(A, src, systems, found, head, step) {
+  //
+  // All that is with `keep`. Without it, the keys raw since 2026-12-17,
+  // each tie comes off alone as its key takes it off, the one into the
+  // head first, and nothing is written on the note left (`^F4- | F4` with
+  // the F sharp taken out leaves `F4`, an F natural).
+  function untieHead(A, src, systems, found, head, step, keep) {
     const key = found.voice.key;
     let now = src;
     let at = found.voice.elems[found.index].startChar;
@@ -5402,6 +5623,16 @@
     // there: gone with the place's text alone, the note after it would read
     // otherwise and the check refuse it.
     const after = tieNeighbour(systems, key, found.system, found.index, "after").el;
+    if (!keep) {
+      const ways = (head.endTie ? ["before"] : []).concat(head.startTie && !!after && !!after.pitches && after.pitches.length > 0 ? ["after"] : []);
+      for (let i = 0; i < ways.length; i++) {
+        const off = writeTie(A, now, at, step, ways[i], false);
+        if (off.refused) return refuse("noteTie");
+        now = off.source;
+        at = off.at;
+      }
+      return { source: now, at: at };
+    }
     const onto = !!head.startTie && !outOf && found.voice.elems[found.index].pitches.length === 1 && !!after && !!after.pitches && after.pitches.length > 0;
     // Into a note with a sign of its own the tie comes off alone as well:
     // that sign is what the note says once the tie is gone, and the one the
@@ -5423,6 +5654,47 @@
       at = off.at;
     }
     return { source: now, at: at };
+  }
+
+  // The ties into a place from the note before it taken off, each as its key
+  // takes it off (writeTie, raw) and read back on its own: what 0 does
+  // before it makes a tied note a rest (writeNote). Refused where abcjs
+  // marks the end of a tie on the place that the note before does not
+  // begin (the first note of a second ending, held into from the note
+  // before the first), and where a tie does not come off. Returns
+  // { source, at }, `at` where the place begins in it.
+  function untieInto(A, src, at) {
+    let now = src;
+    let here = at;
+    for (let turn = 0; turn < 8; turn++) {
+      const tune = parsed(A, now);
+      if (!tune) return refuse("parse");
+      const systems = tune.lines.filter(function (line) {
+        return line.staff;
+      });
+      const found = placeOf(systems, here);
+      if (!found) return refuse("notePlace");
+      const el = found.voice.elems[found.index];
+      const head = (el.pitches || []).filter(function (pitch) {
+        return !!pitch.endTie;
+      })[0];
+      if (!head) return { source: now, at: el.startChar };
+      const near = tieNeighbour(systems, found.voice.key, found.system, found.index, "before").el;
+      const tied = (near && !near.rest ? near.pitches || [] : []).filter(function (pitch) {
+        return !!pitch.startTie;
+      });
+      const into =
+        tied.some(function (pitch) {
+          return pitch.pitch === head.pitch;
+        }) ||
+        (tied.length === 1 && near.pitches.length === 1);
+      if (!into) return refuse("noteTie");
+      const off = writeTie(A, now, el.startChar, head.verticalPos, "before", false);
+      if (off.refused) return refuse("noteTie");
+      now = off.source;
+      here = off.at;
+    }
+    return refuse("noteTie");
   }
 
   // The bar that the place `found` is all of, in the bar `b` of its line,
@@ -5451,7 +5723,7 @@
   // beside music was refused ("Another voice plays here"), and from then on
   // the bar went from the place's own voice alone, a bar short of the others
   // from there to its end.
-  function takeBarOut(A, src, systems, found, b, untied) {
+  function takeBarOut(A, src, systems, found, b, untied, keep) {
     const s = found.system;
     const key = found.voice.key;
     const across = barsAcross(src, systems[s]);
@@ -5466,7 +5738,7 @@
       );
     });
     if (stays) {
-      const left = cutOne(A, src, [{ from: el.startChar, to: el.endChar }], "", null, true, untied);
+      const left = cutOne(A, src, [{ from: el.startChar, to: el.endChar }], "", null, true, untied, keep);
       return left.refused ? left : { source: left.source, at: left.after, emptied: true };
     }
     const counts = systemBars(src, A, key);
@@ -5487,7 +5759,10 @@
       }
       const cut = barCut(src, elems, music, bars, b);
       if (!cut) return { failed: "noteUnsafe" };
-      const words = wordsCut(src, elems, music, cut.removed, cut.whole);
+      // A line that goes whole takes its verses with it, or they would be
+      // read against the line above; with `keep` the bar takes what they
+      // gave it as well.
+      const words = keep || cut.whole ? wordsCut(src, elems, music, cut.removed, cut.whole) : { edits: [], eased: [] };
       if (words.failed) return { failed: words.failed };
       // The bars its lines are to have again once the bar is out (fillLines).
       const had = barsHad(src, systems, voice.key, cut.whole ? [s] : []);
@@ -5518,8 +5793,8 @@
     const voices = cuts.map(function (cut) {
       return { key: cut.key, removed: cut.removed, eased: cut.eased };
     });
-    const check = verifyOut(A, src, out, { s: s, key: key, voices: voices, bars: 1 });
-    if (check) return refuse(wordsBelow(src, found.voice.elems, voiceOn(src, found.voice.elems)) ? "noteLyrics" : check);
+    const check = verifyOut(A, src, out, { s: s, key: key, voices: voices, bars: 1, free: !keep });
+    if (check) return refuse(keep && wordsBelow(src, found.voice.elems, voiceOn(src, found.voice.elems)) ? "noteLyrics" : check);
     // The line takes a bar again from the one after it, in each voice the
     // bar went from.
     const filled = fillLines(
@@ -5991,7 +6266,9 @@
   // With `where`, what each item was read from as well, voice by voice: the
   // system (counted among the lines with staves) and the element's index in
   // its voice there, which is how verifyAdd finds the place a bar went in.
-  function reading(A, src, where) {
+  // With `free`, a note's verses are left out: a key written raw leaves the
+  // syllables to move along with what it puts in or takes out (writeNote).
+  function reading(A, src, where, free) {
     let tune = null;
     try {
       tune = (A.parseOnly(src) || [])[0];
@@ -6038,7 +6315,7 @@
             return;
           }
           if (el.el_type === "note") {
-            item.verses = verses(el);
+            if (!free) item.verses = verses(el);
             item.under = [state.clef, state.key, state.meter].join(" ");
           }
           list.push(item);
@@ -6216,6 +6493,35 @@
     return null;
   }
 
+  // The notes nearest the items `from` to `to` of a voice's reading, one on
+  // either side, barlines passed over, by their index: the ones a tie into
+  // what changed, or out of it, was held by.
+  function beside(items, from, to) {
+    const out = {};
+    const note = function (j) {
+      return JSON.parse(items[j]).el_type === "note";
+    };
+    for (let j = from - 1; j >= 0; j--) {
+      if (note(j)) {
+        out[j] = true;
+        break;
+      }
+    }
+    for (let j = to + 1; j < items.length; j++) {
+      if (note(j)) {
+        out[j] = true;
+        break;
+      }
+    }
+    return out;
+  }
+
+  // Whether two items of a reading are the same, with `loose` their ties
+  // apart (untied): a note beside a tie a raw key took off or carried on.
+  function alike(p, q, loose) {
+    return p === q || (!!loose && untied(p) === untied(q));
+  }
+
   // A rest abcjs draws, as verifyAdd reads one: of either name it gives it.
   function drawnRest(item) {
     return item.el_type === "note" && !!item.rest && /^(?:rest|whole)$/.test(item.rest.type) && !item.pitches;
@@ -6227,10 +6533,13 @@
   // plan's heads (by their steps, and each head kept by how it was written
   // too), or a rest of that length where it has none; every other voice
   // reads as it did, and every line has the bars it had. What the synth
-  // plays is not compared: a note written is a note more to play.
+  // plays is not compared: a note written is a note more to play. With
+  // `free` (a key written raw) the verses are not read, and with `loose`
+  // the notes beside the place may differ by a tie (a tied note made a
+  // rest).
   function verifyNote(A, before, after, plan) {
-    const was = reading(A, before, true);
-    const now = reading(A, after);
+    const was = reading(A, before, true, plan.free);
+    const now = reading(A, after, false, plan.free);
     if (!was || !now) return "parse";
     const keys = Object.keys(was.voices).sort();
     if (keys.join() !== Object.keys(now.voices).sort().join()) return "noteUnsafe";
@@ -6241,7 +6550,8 @@
     const b = now.voices[plan.key];
     const x = placeIndex(was.at[plan.key], plan);
     if (x < 0 || b.length !== a.length) return "noteUnsafe";
-    for (let j = 0; j < a.length; j++) if (j !== x && a[j] !== b[j]) return "noteUnsafe";
+    const loose = plan.loose ? beside(a, x, x) : {};
+    for (let j = 0; j < a.length; j++) if (j !== x && !alike(a[j], b[j], loose[j])) return "noteUnsafe";
     const note = JSON.parse(b[x]);
     if (note.el_type !== "note" || Math.abs(note.duration - plan.length) > 1e-6) return "noteUnsafe";
     if (!plan.heads.length) {
@@ -6276,10 +6586,12 @@
   // head at the plan's `step` or a rest where it names none, just after the
   // element `first` of the system `s` or, with `side` "before", just before
   // it; every other voice reads as it did, and every line has the bars it
-  // had.
+  // had. With `free` (a key written raw) the verses are not read, and with
+  // `loose` the notes on either side may differ by a tie (one put in
+  // between two tied notes).
   function verifyInsert(A, before, after, plan) {
-    const was = reading(A, before, true);
-    const now = reading(A, after);
+    const was = reading(A, before, true, plan.free);
+    const now = reading(A, after, false, plan.free);
     if (!was || !now) return "parse";
     const keys = Object.keys(was.voices).sort();
     if (keys.join() !== Object.keys(now.voices).sort().join()) return "noteUnsafe";
@@ -6291,7 +6603,8 @@
     const x = placeIndex(was.at[plan.key], plan);
     if (x < 0 || b.length !== a.length + 1) return "noteUnsafe";
     const y = plan.side === "before" ? x : x + 1;
-    for (let j = 0; j < a.length; j++) if (a[j] !== b[j < y ? j : j + 1]) return "noteUnsafe";
+    const loose = plan.loose ? beside(a, y, y - 1) : {};
+    for (let j = 0; j < a.length; j++) if (!alike(a[j], b[j < y ? j : j + 1], loose[j])) return "noteUnsafe";
     const put = JSON.parse(b[y]);
     if (put.el_type !== "note" || Math.abs(put.duration - plan.length) > 1e-6) return "noteUnsafe";
     if (typeof plan.step !== "number") {
@@ -6314,10 +6627,11 @@
   // `first` of the system `s` or, with `side` "before", just before it;
   // every other voice reads as it did; and the synth plays the notes it
   // played, which a barline between an accidental and a note it carried to
-  // would change (insertBar).
+  // would change (insertBar). With `free` (a barline written raw) neither
+  // the verses nor what the synth plays are asked.
   function verifyBar(A, before, after, plan) {
-    const was = reading(A, before, true);
-    const now = reading(A, after);
+    const was = reading(A, before, true, plan.free);
+    const now = reading(A, after, false, plan.free);
     if (!was || !now) return "parse";
     const keys = Object.keys(was.voices).sort();
     if (keys.join() !== Object.keys(now.voices).sort().join()) return "noteUnsafe";
@@ -6332,7 +6646,7 @@
     for (let j = 0; j < a.length; j++) if (a[j] !== b[j < y ? j : j + 1]) return "noteUnsafe";
     const put = JSON.parse(b[y]);
     if (put.el_type !== "bar" || put.type !== "bar_thin") return "noteUnsafe";
-    if (was.notes !== now.notes) return "barAccidental";
+    if (!plan.free && was.notes !== now.notes) return "barAccidental";
     return null;
   }
 
@@ -6442,12 +6756,14 @@
   // slurs and ties (heldWhole); the music put in has a note or a rest in
   // it, and brings no warning of abcjs's the score did not have. The items
   // the plan names as `eased` may read with a syllable divided from the
-  // next otherwise than it was (undivided). Returns
+  // next otherwise than it was (undivided). With `free` (the keys raw) the
+  // verses are not read, the notes on either side of what went or came in
+  // may differ by a tie, and what came in may hold half of one. Returns
   // { after }: where the element after what was put in, or taken out,
   // begins in the new source (-1 for none).
   function verifyPaste(A, before, after, plan) {
-    const was = reading(A, before, true);
-    const now = reading(A, after, true);
+    const was = reading(A, before, true, plan.free);
+    const now = reading(A, after, true, plan.free);
     if (!was || !now) return refuse("parse");
     const keys = Object.keys(was.voices).sort();
     if (keys.join() !== Object.keys(now.voices).sort().join()) return refuse("noteUnsafe");
@@ -6502,11 +6818,29 @@
       const j = placeIndex(places, { s: one.s, first: one.e });
       if (j >= 0) eased[j] = true;
     });
+    const near = {};
+    if (plan.free) {
+      const note = function (n) {
+        return JSON.parse(a[kept[n]]).el_type === "note";
+      };
+      for (let n = y - 1; n >= 0; n--) {
+        if (note(n)) {
+          near[n] = true;
+          break;
+        }
+      }
+      for (let n = y; n < kept.length; n++) {
+        if (note(n)) {
+          near[n] = true;
+          break;
+        }
+      }
+    }
     for (let n = 0; n < kept.length; n++) {
       const there = n < y ? n : n + k;
       const had = eased[kept[n]] ? undivided(a[kept[n]]) : a[kept[n]];
       const has = eased[kept[n]] ? undivided(b[there]) : b[there];
-      if (had !== has && unslurred(had) !== unslurred(has)) return refuse("noteUnsafe");
+      if (!alike(had, has, near[n]) && unslurred(had) !== unslurred(has)) return refuse("noteUnsafe");
     }
     // The lines, counted among the ones the voice has something on.
     const lines = function (systems) {
@@ -6532,7 +6866,7 @@
       put.push(JSON.parse(b[j]));
     }
     const half = heldWhole(put);
-    if (half) return refuse(half);
+    if (half && !(plan.free && half === "noteTie")) return refuse(half);
     if (plan.music) {
       if (
         !put.some(function (item) {
@@ -6572,10 +6906,10 @@
   // nothing else; the elements a voice names as `eased` may read with a
   // syllable divided from the next otherwise than it was (undivided). What
   // the synth plays is not compared: a note taken out is a note less to
-  // play.
+  // play. With `free` (a key written raw) the verses are not read.
   function verifyOut(A, before, after, plan) {
-    const was = reading(A, before, true);
-    const now = reading(A, after);
+    const was = reading(A, before, true, plan.free);
+    const now = reading(A, after, false, plan.free);
     if (!was || !now) return "parse";
     const keys = Object.keys(was.voices).sort();
     if (keys.join() !== Object.keys(now.voices).sort().join()) return "noteUnsafe";
@@ -6624,10 +6958,12 @@
   // The plan names them, each by its voice, its system and its index there
   // ({ key, s, e }): each reads as a rest abcjs draws, as long as the note
   // was; everything else reads as it did, the names of its slurs apart;
-  // and every line of every voice has the bars it had.
-  function verifyRests(A, before, after, plan) {
-    const was = reading(A, before, true);
-    const now = reading(A, after);
+  // and every line of every voice has the bars it had. With `free` (the key
+  // raw) the verses are not read, and the notes beside a note made a rest
+  // may differ by a tie.
+  function verifyRests(A, before, after, plan, free) {
+    const was = reading(A, before, true, free);
+    const now = reading(A, after, false, free);
     if (!was || !now) return "parse";
     const keys = Object.keys(was.voices).sort();
     if (keys.join() !== Object.keys(now.voices).sort().join()) return "noteUnsafe";
@@ -6644,9 +6980,17 @@
         if (x < 0) return "noteUnsafe";
         turned[x] = true;
       }
+      const loose = {};
+      if (free) {
+        Object.keys(turned).forEach(function (x) {
+          Object.keys(beside(a, Number(x), Number(x))).forEach(function (j) {
+            if (!turned[j]) loose[j] = true;
+          });
+        });
+      }
       for (let j = 0; j < a.length; j++) {
         if (!turned[j]) {
-          if (a[j] !== b[j] && unslurred(a[j]) !== unslurred(b[j])) return "noteUnsafe";
+          if (!alike(a[j], b[j], loose[j]) && unslurred(a[j]) !== unslurred(b[j])) return "noteUnsafe";
           continue;
         }
         const note = JSON.parse(a[j]);

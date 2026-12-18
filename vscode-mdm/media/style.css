@@ -3750,9 +3750,11 @@ body {
    señale en latón todo lo que de apretar Delete será borrado", under
    which the syllables stayed in the score's ink, Delete leaving them
    written. Then "el delete debe borrarlo todo por lo que debe marcarse
-   todo lo que se borra": Delete takes them (wordsCut in mdm-bars.js), and
-   they are marked. A hairpin and the bracket of an ending are drawn by
-   their stroke, and take the brass in it. */
+   todo lo que se borra": Delete took them (wordsCut in mdm-bars.js), and
+   they were marked. Since 2026-12-17 the keys are raw and Delete leaves
+   them again, so they keep the score's ink again (.mdm-score-left, below).
+   A hairpin and the bracket of an ending are drawn by their stroke, and
+   take the brass in it. */
 #app.mdm--score-mode:not(.mdm--score-sounding) code.language-abc svg .mdm-score-picked,
 #app.mdm--score-mode:not(.mdm--score-sounding) code.language-abc svg .mdm-score-picked * {
   fill: var(--mdm-play-accent);
@@ -3760,6 +3762,19 @@ body {
 #app.mdm--score-mode:not(.mdm--score-sounding) code.language-abc svg .mdm-score-picked[stroke="currentColor"],
 #app.mdm--score-mode:not(.mdm--score-sounding) code.language-abc svg .mdm-score-picked [stroke="currentColor"] {
   stroke: var(--mdm-play-accent);
+}
+/* The syllables under the notes chosen that Delete leaves written, since
+   the keys are raw (the owner's call of 2026-12-17; inkScoreSelection in
+   main.js names them): the score's ink, which is what a syllable inherits
+   from the drawing's root, abcjs's fill="currentColor" on the light side
+   and the repaint of the root on the dark side. */
+#app.mdm--score-mode:not(.mdm--score-sounding) code.language-abc svg .mdm-score-picked .mdm-score-left,
+#app.mdm--score-mode:not(.mdm--score-sounding) code.language-abc svg .mdm-score-picked .mdm-score-left * {
+  fill: currentColor;
+}
+#app.mdm--dark.mdm--score-mode:not(.mdm--score-sounding) code.language-abc svg .mdm-score-picked .mdm-score-left,
+#app.mdm--dark.mdm--score-mode:not(.mdm--score-sounding) code.language-abc svg .mdm-score-picked .mdm-score-left * {
+  fill: #d4d4d4;
 }
 /* One mark of where the music is at a time (scoreHearsPlayer): while the
    music sounds on the cursor's score the player's line walks and the cursor

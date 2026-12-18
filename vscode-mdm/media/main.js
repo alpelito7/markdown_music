@@ -21953,6 +21953,19 @@
         return !!pitch[key];
       });
     };
+    // Whether an arc between two notes is a tie, read off the notes. Not
+    // off abcjs's own isTie, which abcjs 6.7.0 gives a slur between two
+    // heads of one pitch with nothing between them, and every arc cut by
+    // the end of a line, slur or tie (SM84, 2026-12-17). A slur and a tie
+    // between the same two notes are both taken for the slur, which takes
+    // the ink with both its notes.
+    const isTie = function (from, to) {
+      if (!tied(from, "startTie") || !tied(to, "endTie")) return false;
+      const ends = slurs(to, "endSlur");
+      return !slurs(from, "startSlur").some(function (label) {
+        return ends.indexOf(label) >= 0;
+      });
+    };
     // The arcs left open at the end of a line, for each voice.
     const open = {};
     visual.engraver.staffgroups.forEach(function (group) {
@@ -21988,7 +22001,7 @@
           }
           if (other.type === "TripletElem") tuplets.push(notes);
           shapesIn(other).forEach(function (shape) {
-            list.push({ notes: notes, shape: shape });
+            list.push({ notes: notes, shape: shape, tie: other.type === "TieElem" && isTie(notes[0], notes[1]) });
           });
         });
         const above = (tags && open[number[1]]) || [];
@@ -22003,7 +22016,7 @@
             });
             if (!tie && !slur) continue;
             arc.shapes.concat(shapesIn(piece)).forEach(function (shape) {
-              list.push({ notes: [arc.from, to], shape: shape });
+              list.push({ notes: [arc.from, to], shape: shape, tie: isTie(arc.from, to) });
             });
             above.splice(i, 1);
             break;
@@ -22084,12 +22097,18 @@
   // a tuplet's bracket, a dynamic, a hairpin.
   //
   // The syllables under the notes are in the note's group and take the
-  // brass with it. For an hour of that afternoon they did not: Delete left
-  // them then (over a verse it was refused, or at the end of a line it
-  // left them written), so the stylesheet kept them in the score's ink.
-  // The owner's answer to that: "el delete debe borrarlo todo por lo que
-  // debe marcarse todo lo que se borra". Delete takes them since
-  // (wordsCut in mdm-bars.js), and they are marked.
+  // brass with it where Delete takes them. For an hour of that afternoon
+  // they did not: Delete left them then (over a verse it was refused, or at
+  // the end of a line it left them written), so the stylesheet kept them
+  // in the score's ink. The owner's answer to that: "el delete debe
+  // borrarlo todo por lo que debe marcarse todo lo que se borra". Delete
+  // took them from then (wordsCut in mdm-bars.js), and they were marked.
+  // Since 2026-12-17 the keys are raw (SCORE_KEEPS_MUSIC) and Delete leaves
+  // the verses written, the syllables moving on to the notes after, so the
+  // syllables under the notes chosen keep the score's ink again
+  // (.mdm-score-left): all but those of a line the cut takes whole, which
+  // takes its verses with it. The rule that set them is the same rule: in
+  // the brass, what Delete takes.
   //
   // What Delete reaches for is marked whether or not it would then be let
   // (half a slur inside the stretch, one note of a tuplet): a stretch is
@@ -22106,9 +22125,12 @@
   function inkScoreSelection(svg, parts, visual, source) {
     const picked = new Set();
     const gone = new Set();
+    const taken = [];
+    const left = new Set();
     const take = function (child) {
       if (!child || !child.abcelem) return;
       gone.add(child.abcelem);
+      taken.push(child);
       (child.elemset || []).forEach(function (el) {
         if (el && el.classList) picked.add(el);
         // Its ledger lines, which sinkLedgers moved out of the group to draw
@@ -22133,7 +22155,7 @@
       const keeps = cuts.map(function (cut) {
         return cut.keep;
       });
-      const told = typeof source === "string" && window.MDM_BARS && window.ABCJS ? window.MDM_BARS.cutTakes(window.ABCJS, source, slices, keeps) : null;
+      const told = typeof source === "string" && window.MDM_BARS && window.ABCJS ? window.MDM_BARS.cutTakes(window.ABCJS, source, slices, keeps, SCORE_KEEPS_MUSIC) : null;
       // The runs of the text that go: each line of each voice from its
       // first place chosen to its last, and what the engine says the cut
       // takes, which is that and whatever it takes besides.
@@ -22157,21 +22179,52 @@
           });
         });
       }
+      // A tie goes with either of its notes since the keys are raw: the cut
+      // takes it off the note that stays (tieInto in mdm-bars.js).
       scoreJoins(visual, svg).forEach(function (join) {
-        if (
-          join.notes.every(function (note) {
-            return gone.has(note);
-          })
-        ) {
+        const by = function (note) {
+          return gone.has(note);
+        };
+        if (join.notes.every(by) || (join.tie && !SCORE_KEEPS_MUSIC && join.notes.some(by))) {
           picked.add(join.shape);
         }
       });
+      // The syllables Delete leaves: under a note whose line keeps its
+      // verses, which is every line but one the cut takes whole, its first
+      // verse among the runs that go.
+      if (!SCORE_KEEPS_MUSIC && typeof source === "string") {
+        taken.forEach(function (child) {
+          const at = child.abcelem.startChar;
+          if (typeof at !== "number") return;
+          const below = source.indexOf("\n", at) + 1;
+          const verse = below > 0 ? source.slice(below).search(/^w:/m) : -1;
+          const sung =
+            verse >= 0 &&
+            runs.some(function (run) {
+              return below + verse >= run.from && below + verse < run.to;
+            });
+          if (sung) return;
+          (child.elemset || []).forEach(function (el) {
+            if (el && el.querySelectorAll) {
+              el.querySelectorAll(".abcjs-lyric").forEach(function (text) {
+                left.add(text);
+              });
+            }
+          });
+        });
+      }
     }
     svg.querySelectorAll(".mdm-score-picked").forEach(function (el) {
       if (!picked.has(el)) el.classList.remove("mdm-score-picked");
     });
     picked.forEach(function (el) {
       el.classList.add("mdm-score-picked");
+    });
+    svg.querySelectorAll(".mdm-score-left").forEach(function (el) {
+      if (!left.has(el)) el.classList.remove("mdm-score-left");
+    });
+    left.forEach(function (el) {
+      el.classList.add("mdm-score-left");
     });
   }
 
@@ -22644,17 +22697,24 @@
   // out before any click, and asked again by the click, so the answer is
   // kept by the source and the change.
   const SCORE_EDIT_RUNS = new Map();
-  // Whether a key that writes looks after the rest of the music as well. A
-  // sign then writes on the next note of its pitch in the bar the sign it
+  // Whether a key that writes looks after the rest of the music as well,
+  // as the keys did until 2026-12-17 (each engine call's `keep`). A sign
+  // then writes on the next note of its pitch in the bar the sign it
   // sounded with (`F2 F2` with a sharp on the first F is `^F2 =F2`), and is
-  // refused on a tied note (writeSign's `keep`); and a tie writes the signs
-  // that keep every note sounding as it did, put on and taken off, and is
-  // refused between two different notes and across a repeat (writeTie's).
-  // Off since 2026-12-17, the owner's call: for now a key writes its own
-  // sign and nothing else, "raw, sin pasar la mano", and what looks after
-  // the music is a mode of its own for later. The signs and the ties ask it
-  // so far; the other keys still keep what they kept (S28 in
-  // tests/README.md).
+  // refused on a tied note; a tie writes the signs that keep every note
+  // sounding as it did, put on and taken off, and is refused between two
+  // different notes and across a repeat; Delete on a tied note writes on
+  // the note left the sign the tie carried to it; a figure's key, the dot
+  // and 0 are refused on a tied note, and a place or music put in between
+  // two; a stretch is refused where a tie has one end in it; Ctrl+B and
+  // Alt+B are refused where the barline would cut a tuplet or a broken
+  // rhythm, or stop a sign from carrying; and under a verse what is put in
+  // is given a `*` and what is taken out or made a rest takes its syllables
+  // with it, so that no syllable moves.
+  // Off since that day, the owner's call: for now a key writes its own
+  // change and nothing else, "raw, sin pasar la mano", and what looks after
+  // the music is a mode of its own for later. What still looks after it
+  // with this off is in S28 of tests/README.md.
   const SCORE_KEEPS_MUSIC = false;
   // The voices a bar beside a stretch goes into (`own`) are part of what is
   // asked: left out, the bar asked for the stretch of one voice was handed
@@ -22672,28 +22732,28 @@
     try {
       if (action.kind === "note") {
         const note = action.rest ? { rest: true, duration: action.duration } : { step: action.step, duration: action.duration };
-        result = window.MDM_BARS.writeNote(window.ABCJS, source, action.at, note);
+        result = window.MDM_BARS.writeNote(window.ABCJS, source, action.at, note, SCORE_KEEPS_MUSIC);
       } else if (action.kind === "dot") {
-        result = window.MDM_BARS.dotNote(window.ABCJS, source, action.at);
+        result = window.MDM_BARS.dotNote(window.ABCJS, source, action.at, SCORE_KEEPS_MUSIC);
       } else if (action.kind === "sign") {
         result = window.MDM_BARS.writeSign(window.ABCJS, source, action.at, action.step, action.sign, SCORE_KEEPS_MUSIC);
       } else if (action.kind === "tie") {
         result = window.MDM_BARS.writeTie(window.ABCJS, source, action.at, action.step, action.where, !!action.whole, false, action.drop, SCORE_KEEPS_MUSIC);
       } else if (action.kind === "out") {
-        result = window.MDM_BARS.takeOut(window.ABCJS, source, action.at, action.step);
+        result = window.MDM_BARS.takeOut(window.ABCJS, source, action.at, action.step, false, SCORE_KEEPS_MUSIC);
       } else if (action.kind === "insert") {
         const what = action.rest ? { rest: true, duration: action.duration } : { step: action.step, duration: action.duration };
-        result = window.MDM_BARS.insertPlace(window.ABCJS, source, action.at, what, action.where);
+        result = window.MDM_BARS.insertPlace(window.ABCJS, source, action.at, what, action.where, SCORE_KEEPS_MUSIC);
       } else if (action.kind === "barline") {
-        result = window.MDM_BARS.insertBar(window.ABCJS, source, action.at, action.where);
+        result = window.MDM_BARS.insertBar(window.ABCJS, source, action.at, action.where, SCORE_KEEPS_MUSIC);
       } else if (action.kind === "gap") {
         result = window.MDM_BARS.takeEmptyBar(window.ABCJS, source, action.at);
       } else if (action.kind === "add") {
         result = window.MDM_BARS.addBar(window.ABCJS, source, action.at, action.where, action.own);
       } else if (action.kind === "paste") {
-        result = window.MDM_BARS.pasteMusic(window.ABCJS, source, action.pastes);
+        result = window.MDM_BARS.pasteMusic(window.ABCJS, source, action.pastes, SCORE_KEEPS_MUSIC);
       } else if (action.kind === "rests") {
-        result = window.MDM_BARS.restMusic(window.ABCJS, source, action.ats);
+        result = window.MDM_BARS.restMusic(window.ABCJS, source, action.ats, SCORE_KEEPS_MUSIC);
       } else {
         result = window.MDM_BARS.moveBars(window.ABCJS, source, action.at, action.direction);
       }
