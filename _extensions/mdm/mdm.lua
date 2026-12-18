@@ -209,6 +209,11 @@ local function read_look(meta)
     -- default `en` (measured on Quarto 1.9.37), so from here a language that
     -- was written and one that was assumed look the same.
     hyphenation = meta_word(meta, "mdm-hyphenation", { none = true, auto = true }, "none"),
+    -- Whether a line of code too long for the column goes on in the rows
+    -- under it (the editor's Wrap code, mdm.codeWrap) or keeps its line and
+    -- its block scrolls, which is what the page has always done, and so the
+    -- fallback, as the ragged right is above.
+    code_wrap = meta_word(meta, "mdm-code-wrap", { scroll = true, wrap = true }, "scroll"),
     -- Which engraver draws the PDF: the editor's own abcjs through Chrome,
     -- unless the document asks for abcm2ps (or no Chrome is found).
     engraver = meta_word(meta, "mdm-engraver", { abcjs = true, abcm2ps = true }, "abcjs"),
@@ -321,6 +326,13 @@ local function look_css(l)
   -- Spent on the paragraphs and list items (mdm-look.css), whose fallback is
   -- the ragged `left`.
   put("text-align", l.text_align)
+  -- A block of code wrapped at the column (mdm-look.css), and on paper the
+  -- rows a line goes on in set flush under its first, as the editor sets
+  -- them, where Pandoc's own print rule hangs them 5em in.
+  if l.code_wrap == "wrap" then
+    put("code-wrap", "pre-wrap")
+    put("code-hang", "0px")
+  end
   return "<style>\nhtml:root {\n" .. table.concat(lines, "\n") .. "\n}\n</style>"
 end
 

@@ -65,6 +65,7 @@ The row of favorites holds what is used on every page: the outline of the headin
   - **Hyphenation**: words stay whole until a language is chosen here. It is written into the YAML header as `lang:`, in a new, hidden header if the file had none; the hyphen is only drawn, never saved.
   - **YAML header**: a header with a title, an author or an abstract is drawn as the page's title block, and a click on the block opens its YAML, as a table opens. This row shows the YAML in place of the block, in every document, until it is unticked.
   - **Show code**: code the page does not print, such as a comment, a page break or the `:::` of a div, waits out of sight behind a sign in the right margin, or a bar beside the div, and a click shows it. This row keeps all of it in view, in every document, until it is unticked.
+  - **Wrap code**: a line of code longer than the text goes on in the rows under it, inside its block, instead of scrolling the block sideways, and so does the source of a score, an equation, a table or the YAML header while it is open. `Alt+Z` (`⌥Z` on a Mac) switches it, as it wraps the lines of VS Code's own editor. An export wraps the code as the editor does.
 - **Score**: the music.
   - **Score navigation** (above), and **Side panel**, on unless you turn it off, which keeps the mode in sight down the right edge while it is on, with both switches at its head, on one of two faces: **Buttons**, the note lengths and what the keys do as buttons, or **Keys**, the keys of the mode, to read beside the score as you write.
   - **Notes**, **Bars**, **Move and select**: what the keys of Score navigation do, each beside its key.
@@ -74,7 +75,7 @@ The row of favorites holds what is used on every page: the outline of the headin
 
 ### Export
 
-**Document** writes HTML or PDF with the editor's font, justification and hyphenation, and needs [Quarto](https://quarto.org) 1.4 or later. The PDF is the HTML page printed by Chrome, Chromium or Microsoft Edge, so it needs no TeX: its sheets are numbered, its headings are its bookmarks and it is printed on the header's `papersize` (Letter when none is named), with its notes at the end of the document. Set `mdm.pdfEngine` to `latex` to have LaTeX typeset it instead, which needs TeX. **Audio** writes every score beside the document as MIDI or WAV and needs nothing installed. The editor itself needs none of these.
+**Document** writes HTML or PDF with the editor's font, justification, hyphenation and code wrapping, and needs [Quarto](https://quarto.org) 1.4 or later. The PDF is the HTML page printed by Chrome, Chromium or Microsoft Edge, so it needs no TeX: its sheets are numbered, its headings are its bookmarks and it is printed on the header's `papersize` (Letter when none is named), with its notes at the end of the document. Set `mdm.pdfEngine` to `latex` to have LaTeX typeset it instead, which needs TeX. **Audio** writes every score beside the document as MIDI or WAV and needs nothing installed. The editor itself needs none of these.
 
 ## Documentation and licence
 

@@ -110,6 +110,13 @@
   /* How the prose meets the right edge: ragged, as a page has always been set,
      unless the editor was justifying and said so (mdm-text-align). */
   --mdm-text-align: left;
+  /* How a line of code too long for the column is set: whole, in a block
+     that scrolls, unless the editor was wrapping its code and said so
+     (mdm-code-wrap, which writes pre-wrap here). And on paper, where such a
+     line goes on in rows under it either way, how far in those rows hang:
+     Pandoc's own 5em, unless the editor wraps, which sets them flush. */
+  --mdm-code-wrap: pre;
+  --mdm-code-hang: 5em;
   --mdm-mono: var(--quarto-font-monospace, ui-monospace, SFMono-Regular, Menlo,
     Consolas, "Liberation Mono", monospace);
 }
@@ -1232,6 +1239,21 @@ body pre:not(.sourceCode):not(.mdm-src) {
   padding: 0.55em 0.9em;
   overflow-x: auto;
 }
+/* A line of code too long for the column, wrapped when the editor wraps its
+   cards (mdm.codeWrap: the Wrap code row and Alt+Z). It goes on in the rows
+   under it inside the block, by the declarations the editor's card carries
+   it on with (`#app.mdm-code--wrap` in vscode-mdm/media/style.css), so that
+   the two surfaces break a line on the same character: at a space where it
+   has one, inside a word longer than a row. Whole otherwise, which is what
+   `pre` says and the block's scroll above answers. On the code and not on
+   the pre, because Pandoc's own rule for a highlighted block sets
+   `white-space` on the code, and this one is a step heavier than it. */
+body pre > code,
+body pre > code.sourceCode {
+  white-space: var(--mdm-code-wrap);
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
 /* A display equation wider than the column scrolls sideways inside its own
    box, as it does in the editor (.mdm-math--block .katex-display in
    media/style.css), instead of standing out of the column and scrolling the
@@ -2125,7 +2147,9 @@ body .mdm-audio .abcjs-loading-svg circle {
      paper, each kind in the way that keeps it readable:
      - A line of code goes on in a second row, as a typeset page breaks it.
        It is text, so it can; the type keeps its size and the rows after the
-       first hang under it (Pandoc's own print rule for a highlighted line).
+       first hang under it (Pandoc's own print rule for a highlighted line),
+       unless the editor wraps its code: then they go on flush under the
+       first, as the editor and the page set them (below).
        A block with no language already did, by a rule of Quarto's that the
        highlighted ones outranked.
      - A table and a display equation are drawn smaller, whole, as a score
@@ -2144,6 +2168,13 @@ body .mdm-audio .abcjs-loading-svg circle {
   body pre > code.sourceCode {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  /* Pandoc's hang, at the length the look gives it: its own 5em, or none
+     where the editor wraps its cards (--mdm-code-hang, mdm-code-wrap), whose
+     rows go on at the card's edge. A step heavier than Pandoc's rule. */
+  body pre > code.sourceCode > span {
+    text-indent: calc(-1 * var(--mdm-code-hang));
+    padding-left: var(--mdm-code-hang);
   }
   body main.content {
     container-type: inline-size;

@@ -118,6 +118,7 @@ test("hostile setting values never reach the webview HTML", () => {
     "mdm.scoreAlign": "left; drop",
     "mdm.frontMatter": null,
     "mdm.code": "shown; drop",
+    "mdm.codeWrap": "wrap; drop",
     "mdm.outline": { shown: true },
     "mdm.outlineWidth": "</script>",
     "mdm.zoom": "</script>",
@@ -142,6 +143,7 @@ test("hostile setting values never reach the webview HTML", () => {
     scoreAlign: "center",
     frontMatter: "hidden",
     code: "hidden",
+    codeWrap: "scroll",
     outline: "hidden",
     favorites: "shown",
     scorePanel: "shown",
@@ -165,6 +167,7 @@ test("valid setting values pass through to the webview HTML", () => {
     "mdm.scoreAlign": "left",
     "mdm.frontMatter": "shown",
     "mdm.code": "shown",
+    "mdm.codeWrap": "wrap",
     "mdm.outline": "shown",
     "mdm.outlineWidth": 480,
     "mdm.zoom": 125,
@@ -185,6 +188,7 @@ test("valid setting values pass through to the webview HTML", () => {
     scoreAlign: "left",
     frontMatter: "shown",
     code: "shown",
+    codeWrap: "wrap",
     outline: "shown",
     favorites: "hidden",
     scorePanel: "shown",
@@ -4595,6 +4599,15 @@ test("the export carries the look the editor is showing", async () => {
     await exportWith("html", { "mdm.textAlign": "left" }, seedTheme("#e6db74"))
   );
   assert.equal(ragged["mdm-text-align"], "left");
+  // And whether code wraps (mdm.codeWrap), on every render for the same
+  // reason: scroll is the editor's default and the filter's fallback alike,
+  // and the look says what the editor shows rather than trusting the two to
+  // stay equal.
+  assert.equal(look["mdm-code-wrap"], "scroll", "the default code wrapping did not travel");
+  const wrapped = lookOf(
+    await exportWith("html", { "mdm.codeWrap": "wrap" }, seedTheme("#e6db74"))
+  );
+  assert.equal(wrapped["mdm-code-wrap"], "wrap");
   // Word division is named on every render as well, off included. Off is
   // both the editor's default and the filter's fallback, but the look says
   // what the editor shows rather than trusting the two to stay equal.

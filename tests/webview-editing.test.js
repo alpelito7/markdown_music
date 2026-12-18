@@ -7173,6 +7173,7 @@ const MENUS = {
     ],
     "mdm-front-matter",
     "mdm-code",
+    "mdm-code-wrap",
   ],
   "menu-score": [
     "mdm-score-navigation",
@@ -7345,6 +7346,8 @@ const ROWS = [
   ["mdm-hyphenation", "Hyphenation", null, null, true],
   ["mdm-front-matter", "YAML header", null, null, true],
   ["mdm-code", "Show code", null, null, true],
+  // VS Code's key for its own word wrap, which is Alt+Z on every platform.
+  ["mdm-code-wrap", "Wrap code", "Alt+Z", "\u2325Z", false],
   ["mdm-score-navigation", "Score navigation", null, null, true],
   ["mdm-score-panel", "Side panel", null, null, true],
   ["score-notes", "Notes", null, null, false],

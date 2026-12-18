@@ -1607,6 +1607,165 @@ test("a wide line of code scrolls inside its own block on both surfaces", { skip
     "the card holds back " + (editor.held - past) + " px past the end of its longest line"
   );
 });
+// Wrap code on the page. With the editor wrapping its cards (mdm.codeWrap,
+// which an export sends as mdm-code-wrap), a line of code too long for the
+// column goes on in the rows under it on the page as in the editor, and the
+// two break it on the same characters: at a space where it has one, and
+// inside a word longer than a row. Every kind of block the page prints code
+// in: highlighted, with no language, and indented. The faces are made one
+// for this: the editor draws code in VS Code's own editor font, which the
+// page cannot know and answers with a stack of its own (26 under Pending in
+// tests/README.md), so the editor is given the page's stack and what is
+// compared is the breaking and not the face. In the roman, which is where
+// this is read, it also holds the cards out of the prose's
+// `font-size-adjust`: inside it the editor drew a card's letters 3.4 %
+// narrower than the page and went on two characters later. On paper the rows go on flush
+// under the first, as the editor sets them, where Pandoc's print rule hangs
+// them 5em in; a page that does not wrap keeps that hang, and keeps its lines
+// whole on screen.
+const WRAP_BODY = [
+  "Prose before the code.",
+  "",
+  "```python",
+  "path = '/a/very/long/unbreakable/path/that/cannot/wrap/anywhere/at/all/and/goes/on/past/the/column/of/the/page.txt'",
+  "value = some_function(first_argument, second_argument, third_argument, fourth_argument, fifth_argument, sixth)",
+  "```",
+  "",
+  "```",
+  "plain text in a block with no language, long enough to go past the column of a narrow window and of a wider one",
+  "```",
+  "",
+  "    indented code whose one line goes on past the column of a narrow window and of a wider one too, and on",
+  "",
+  "Prose after the code.",
+].join("\n");
+// Every line of code under `els` (a line per element in the editor, lines
+// split at their newlines on the page) as its text and the offsets its rows
+// after the first start at, a row being new where a letter stands half its
+// size under the one before.
+const ROW_STARTS = function (els) {
+  const out = [];
+  Array.from(els).forEach((el) => {
+    const half = parseFloat(getComputedStyle(el).fontSize) / 2;
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let line = { text: "", starts: [] };
+    let top = null;
+    let n;
+    while ((n = walk.nextNode())) {
+      if (n.parentElement.closest(".mdm-chrome")) continue;
+      for (let i = 0; i < n.data.length; i++) {
+        if (n.data[i] === "\n") {
+          out.push(line);
+          line = { text: "", starts: [] };
+          top = null;
+          continue;
+        }
+        const rg = document.createRange();
+        rg.setStart(n, i);
+        rg.setEnd(n, i + 1);
+        const rect = rg.getClientRects()[0];
+        if (rect && rect.width && top !== null && rect.top > top + half) line.starts.push(line.text.length);
+        if (rect && rect.width) top = rect.top;
+        line.text += n.data[i];
+      }
+    }
+    out.push(line);
+  });
+  return out.filter((l) => l.text.trim());
+}.toString();
+async function wrapPageAt(name, width, media, read) {
+  const browser = await puppeteer.launch({
+    executablePath: CHROME,
+    args: ["--no-sandbox", "--allow-file-access-from-files"],
+    defaultViewport: { width: width, height: 1200 },
+  });
+  OPEN_BROWSERS.add(browser);
+  try {
+    const page = await browser.newPage();
+    await page.goto("file://" + path.join(DIR, name + ".html"), { waitUntil: "networkidle0" });
+    await page.evaluate(() => document.fonts.ready);
+    if (media) await page.emulateMediaType(media);
+    return await page.evaluate(read);
+  } finally {
+    OPEN_BROWSERS.delete(browser);
+    await browser.close();
+  }
+}
+test("with Wrap code a long line of code goes on in the rows under it on the page, broken on the characters the editor breaks it on, and on paper its rows go on flush as the editor sets them", { skip }, async () => {
+  sheetDoc("code-wrap", ["mdm-code-wrap: wrap", ...HTML_ALONE], WRAP_BODY);
+  sheetDoc("code-scroll", HTML_ALONE, WRAP_BODY);
+  const pageRows = new Function(
+    "const rows = (" + ROW_STARTS + ")(document.querySelectorAll('main.content pre > code'));" +
+    "const pre = Array.from(document.querySelectorAll('main.content div.sourceCode pre.sourceCode, main.content pre:not(.sourceCode):not(.mdm-src)'));" +
+    "return { rows: rows, held: pre.map((p) => p.scrollWidth - p.clientWidth), family: getComputedStyle(document.querySelector('main.content pre > code')).fontFamily," +
+    " space: getComputedStyle(document.querySelector('main.content pre > code')).whiteSpace };"
+  );
+  const { open: openEditor } = require("./webview/helpers.js");
+  const editorRows = async (width, family) => {
+    const h = await openEditor({ text: WRAP_BODY + "\n", scores: 0, seed: { settings: { codeWrap: "wrap", textFont: "roman", textAlign: "justify", hyphenation: "none", theme: "light" } }, height: 1400 });
+    try {
+      await h.page.setViewport({ width: width, height: 1400 });
+      await h.page.evaluate(async (family) => {
+        document.documentElement.style.setProperty("--vscode-editor-font-family", family);
+        await document.fonts.ready;
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        window.__mdm.view.requestMeasure();
+      }, family);
+      await h.page.mouse.click(2, 2);
+      await new Promise((r) => setTimeout(r, 400));
+      return await h.page.evaluate(
+        (read) => eval("(" + read + ")")(document.querySelectorAll("#app .cm-line.mdm-code-line:not(.mdm-fence-line)")),
+        ROW_STARTS
+      );
+    } finally {
+      await h.close();
+    }
+  };
+  for (const width of [NARROW_WIDTH, 700]) {
+    const page = await wrapPageAt("code-wrap", width, null, pageRows);
+    assert.equal(page.space, "pre-wrap", "the page does not wrap its code");
+    assert.deepEqual(page.held, page.held.map(() => 0), "a block of the wrapped page still scrolls at " + width + ": " + JSON.stringify(page.held));
+    assert.equal(page.rows.length, 4, "the page's lines of code: " + JSON.stringify(page.rows.map((l) => l.text)));
+    assert.ok(page.rows.every((l) => l.starts.length >= 1), "a line did not wrap at " + width + ", so nothing is tested: " + JSON.stringify(page.rows));
+    assert.ok(
+      page.rows.some((l) => l.starts.some((s) => l.text[s - 1] !== " ")),
+      "no line was broken inside a word at " + width + ": " + JSON.stringify(page.rows)
+    );
+    const editor = await editorRows(width, page.family);
+    assert.deepEqual(editor, page.rows, "the editor breaks its code elsewhere than the page at " + width);
+  }
+  // Not wrapping, the page keeps the lines whole and scrolls the block, as
+  // it always has.
+  const whole = await wrapPageAt("code-scroll", NARROW_WIDTH, null, pageRows);
+  assert.equal(whole.space, "pre", "a page that does not wrap wrapped its code");
+  assert.ok(whole.rows.every((l) => l.starts.length === 0), "a page that does not wrap broke a line: " + JSON.stringify(whole.rows));
+  assert.ok(whole.held.every((n) => n > 0), "a block of the page that does not wrap holds nothing back: " + JSON.stringify(whole.held));
+  // On paper, the rows after the first of a highlighted line: flush under
+  // it where the editor wraps, and Pandoc's 5em in where it does not.
+  const hang = new Function(
+    "const code = document.querySelector('main.content code.sourceCode');" +
+    "const line = code.querySelector(':scope > span');" +
+    "const size = parseFloat(getComputedStyle(code).fontSize);" +
+    "const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);" +
+    "let first = null, top = null, next = null, n;" +
+    "while ((n = walk.nextNode()) && next === null) {" +
+    "  for (let i = 0; i < n.data.length; i++) {" +
+    "    const rg = document.createRange(); rg.setStart(n, i); rg.setEnd(n, i + 1);" +
+    "    const r = rg.getClientRects()[0]; if (!r || !r.width) continue;" +
+    "    if (first === null) { first = r.left; top = r.top; }" +
+    "    else if (r.top > top + size / 2) { next = r.left; break; }" +
+    "  }" +
+    "}" +
+    "return { first: first, next: next, size: size };"
+  );
+  const flush = await wrapPageAt("code-wrap", 1200, "print", hang);
+  assert.ok(flush.next !== null, "the line did not wrap on paper, so nothing is tested");
+  assert.ok(Math.abs(flush.next - flush.first) <= 0.5, "on paper the second row of a wrapped line hangs " + (flush.next - flush.first).toFixed(2) + " px in");
+  const hung = await wrapPageAt("code-scroll", 1200, "print", hang);
+  assert.ok(hung.next !== null, "the line did not wrap on paper, so nothing is tested");
+  assert.ok(Math.abs(hung.next - hung.first - 5 * hung.size) <= 0.5, "on paper Pandoc's hang is not 5em where the editor does not wrap: " + (hung.next - hung.first).toFixed(2) + " px for " + hung.size);
+});
+
 // And the same page at two windows: the engraving is the same drawing at
 // both, and the only thing the narrow one does differently is hold part of it
 // back inside the card. This is what `max-width: none` on the drawing and the

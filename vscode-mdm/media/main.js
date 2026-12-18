@@ -596,6 +596,73 @@
     }
   }
 
+  // ---------- Wrap code ----------
+
+  // What a line of source too long for the column does: kept whole, its card
+  // scrolling sideways to the end of it (`scroll`, the default, for the
+  // reasons in the note on .mdm-code-line in style.css), or carried on in the
+  // rows under it inside its card (`wrap`), which is what VS Code's View:
+  // Toggle Word Wrap does to a file, on the same key. Every card of source
+  // alike: a block of code, and the source of a score, an equation, a table
+  // and the header while it is open. The owner's choices of 2026-12-04, with
+  // the name of the row: those cards all, and a setting kept for every
+  // document as the other switches of the Page menu are, where VS Code keeps
+  // its own wrap for the one file and until it is closed. An export from the
+  // toolbar carries it to the page (exportLook in extension.js), whose blocks
+  // of code then break their lines on the characters the editor breaks them
+  // on (html.test.js).
+  //
+  // A wrapped card has nothing to scroll, and what a card that scrolls needs
+  // stands idle rather than being taken down: every line of it is at an
+  // offset of 0, which is what syncCards and the marks read, and Home and End
+  // go back to CodeMirror, which finds the ends of a row where the card is
+  // not scrolled (cardLineBoundary).
+  let codeWrap = SETTINGS.codeWrap === "wrap" ? "wrap" : "scroll";
+
+  // The class the stylesheet wraps the cards by. The rows the cards take or
+  // give back change the height of the document over the reader, so the line
+  // at the top of the pane is held, as the Show code row holds it
+  // (zoomPlace); and the layers of the carets and the selection are drawn
+  // again over the letters where they now stand, as Justified text has them
+  // drawn again.
+  function applyCodeWrap() {
+    const root = app();
+    if (!root) return;
+    const on = codeWrap === "wrap";
+    syncRow("mdm-code-wrap");
+    if (root.classList.contains("mdm-code--wrap") === on) return;
+    const place = zoomPlace();
+    root.classList.toggle("mdm-code--wrap", on);
+    if (!view) return;
+    holdZoomPlace(place);
+    view.dispatch({ selection: view.state.selection });
+  }
+
+  // The press, of the row or of the key: the setting is the host's to store,
+  // and what it stores comes back as every setting does (askSetting).
+  function toggleCodeWrap() {
+    askSetting("codeWrap", codeWrap === "wrap" ? "scroll" : "wrap");
+  }
+
+  // Alt+Z, VS Code's own key for View: Toggle Word Wrap (Alt with the Z,
+  // bound with no condition: read in the bundle of 1.149.0), taken for the
+  // page with the focus anywhere in it, as the zoom's keys are and for the
+  // reason they are (D23 in docs/cm6-migration.md): how the page is drawn is
+  // no one layer's of the keyboard. Stopped there, since VS Code hears every
+  // key of the page and has no text of its own to wrap behind a custom
+  // editor. Read by its keyCode, as CodeMirror reads a key held with Alt, so
+  // that it is the Z on a Mac, where Option with it writes Ω. Held down it
+  // switches once. On the window in the capture phase, after the score
+  // mode's keys, which keep what they take.
+  function codeWrapKeys(e) {
+    if (e.defaultPrevented || !view || e.isComposing) return;
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.keyCode !== 90 && e.key !== "z") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) toggleCodeWrap();
+  }
+
   // ---------- Zoom ----------
 
   // The size the page is drawn at, in per cent of the size it is set at
@@ -24205,8 +24272,10 @@
   // browser answers with the character at the edge of the card's window: at a
   // 166px offset Home landed 20 characters into the line and Shift-Home
   // selected from there (measured in the harness). A line of source does not
-  // wrap, so the ends of the line are the answer, which is what CodeMirror
-  // itself does when nothing in the editor wraps at all.
+  // wrap in a card that scrolls, so the ends of the line are the answer,
+  // which is what CodeMirror itself does when nothing in the editor wraps at
+  // all. A card that wraps (Wrap code) is never scrolled, and its rows are
+  // CodeMirror's to find, as the prose's are.
   const CARD_NODES = /^(?:FencedCode|CodeBlock|BlockMath|Table|FrontMatter)$/;
   function inCard(state, pos) {
     let node = CM.syntaxTree(state).resolveInner(pos, 1);
@@ -24218,6 +24287,9 @@
   }
   function cardLineBoundary(forward, extend) {
     return function (view) {
+      // The ends of the row and not of the line, as Home and End go in
+      // VS Code with its word wrap on.
+      if (codeWrap === "wrap") return false;
       const state = view.state;
       let moved = false;
       const ranges = state.selection.ranges.map(function (r) {
@@ -24924,6 +24996,8 @@
     );
     // After the mode's keys, which keep what they take (zoomKeys).
     window.addEventListener("keydown", zoomKeys, true);
+    // And Alt+Z, for the same reason (codeWrapKeys).
+    window.addEventListener("keydown", codeWrapKeys, true);
     window.addEventListener("wheel", zoomWheel, { capture: true, passive: false });
     window.addEventListener("blur", function () {
       const el = app();
@@ -27817,6 +27891,20 @@
             askSetting("code", codeShown ? "hidden" : "shown");
           },
         },
+        // Every card of source wrapped at the column, or kept whole and
+        // scrolled (mdm.codeWrap, applyCodeWrap), on VS Code's key for its
+        // own word wrap. After Show code, the other row about code, under
+        // the name the owner gave it (2026-12-04). No glyph yet: the row's is
+        // still to be chosen with him, as the Favorites row's is.
+        {
+          name: "mdm-code-wrap",
+          tip: "Wrap code",
+          bind: { key: "Alt-z" },
+          on: function () {
+            return codeWrap === "wrap";
+          },
+          click: toggleCodeWrap,
+        },
       ]),
       // Score: the music. The switch of the mode, and of the panel that
       // keeps the mode's keys in sight at the side while it is on; what
@@ -28004,6 +28092,7 @@
     // font until something else asks for a measure.
     applyTextFont();
     applyTextAlign();
+    applyCodeWrap();
     applyHyphenation();
     // And the zoom, for the same reason: the page is measured the moment it
     // is built, and built at the size it is to be read at.
@@ -28121,6 +28210,7 @@
       following = next.followPlayhead !== "still";
       textFont = next.textFont || "roman";
       textAlign = next.textAlign || "justify";
+      codeWrap = next.codeWrap === "wrap" ? "wrap" : "scroll";
       hyphenation = next.hyphenation || "none";
       // Every code in sight or out of it, drawn again whole (codeShownField).
       // The reader's place held as a change of zoom holds it (zoomPlace):
@@ -28162,6 +28252,7 @@
       applyFollowPlayhead();
       applyTextFont();
       applyTextAlign();
+      applyCodeWrap();
       applyHyphenation();
       return;
     }

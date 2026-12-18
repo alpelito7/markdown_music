@@ -106,6 +106,16 @@
           "default": "hidden",
           "description": "Whether the editor keeps in view the code the page does not print. The Show code row of the Page menu switches between the two, and the choice is remembered for every document. It changes nothing of an export."
         },
+        "mdm.codeWrap": {
+          "type": "string",
+          "enum": ["scroll", "wrap"],
+          "enumDescriptions": [
+            "A line too long for the column stays whole, and its block scrolls sideways to the end of it.",
+            "A line too long for the column goes on in the rows under it, inside its block, broken at a space where it has one."
+          ],
+          "default": "scroll",
+          "description": "What a line of code longer than the column does: in a block of code, and in the source of a score, an equation, a table or the YAML header while it is open. The Wrap code row of the Page menu and Alt+Z (Option+Z on a Mac) switch between the two, as Alt+Z wraps the lines of VS Code's own editor, and the choice is remembered for every document. An export from the toolbar carries it to the page and to the paper."
+        },
         "mdm.outline": {
           "type": "string",
           "enum": ["hidden", "shown"],

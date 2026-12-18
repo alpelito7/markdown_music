@@ -2858,6 +2858,16 @@ body {
 #app .cm-line.mdm-fm-line {
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: 0.88em;
+  /* At its size, out of the roman's adjust, as an address is (.mdm-address):
+     the `font-size-adjust` .cm-content carries for the prose reached the
+     monospace of a card too, and drew it smaller than the page draws the
+     same block, which no adjust reaches. Measured 2026-12-04 on a Mac with
+     the page's stack in both: 5.47 px a letter in the editor against the
+     page's 5.66, at 11.40 px, in boxes of one width, so a wrapped line (Wrap
+     code, below) went on two characters later in the editor, 58 to a row
+     against 56. On Linux the face's own x-height is about the adjust's, and
+     the two had stood within half a per cent. */
+  font-size-adjust: none;
   line-height: 1.5;
   color: var(--mdm-syn-base);
   background-color: var(--mdm-syn-card);
@@ -2942,6 +2952,35 @@ body {
   display: block;
   height: 0;
   width: calc(var(--mdm-card-chars, 0) * 1ch + 1.8em);
+}
+/* Wrap code (mdm.codeWrap: the Wrap code row of the Page menu, and Alt+Z,
+   VS Code's key for its own word wrap). A line of source too long for the
+   column goes on in the rows under it inside its card, which then has
+   nothing to scroll: broken at a space where the line has one and inside a
+   word longer than a row, the space that ends a row left hanging past it.
+   Every card alike, a block of code and the source of a score, an equation,
+   a table and the header while it is open (the owner, 2026-12-04). The
+   declarations are the ones the page wraps a block of code with
+   (`body pre > code` in mdm-look.css), named here rather than left to what
+   CodeMirror's .cm-lineWrapping hands down, so that the two surfaces break a
+   line on the same character.
+   What a card that scrolls needs stands idle: the room every line is given
+   to scroll through (the ::after above) is none, since a line given the
+   card's width would scroll again by its longest line, and the rest reads
+   an offset that stays at 0 (syncCards in main.js). */
+#app.mdm-code--wrap .cm-line.mdm-code-line,
+#app.mdm-code--wrap .cm-line.mdm-math-line,
+#app.mdm-code--wrap .cm-line.mdm-table-line,
+#app.mdm-code--wrap .cm-line.mdm-fm-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+#app.mdm-code--wrap .cm-line.mdm-code-line::after,
+#app.mdm-code--wrap .cm-line.mdm-math-line::after,
+#app.mdm-code--wrap .cm-line.mdm-table-line::after,
+#app.mdm-code--wrap .cm-line.mdm-fm-line::after {
+  width: 0;
 }
 /* A fenced block with nothing in it: the card, one row tall, in the place
    of its two fence lines (EmptyCardWidget), on the measures of a card's

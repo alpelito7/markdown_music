@@ -112,6 +112,10 @@ const SETTINGS = {
   // the Show code row of the Page menu asks for all of it (the owner,
   // 2026-11-30).
   code: ["hidden", "shown"],
+  // Scroll first: a line of source too long for the column stays whole and
+  // its card scrolls, until the Wrap code row of the Page menu or Alt+Z
+  // wraps every card at the column (the owner, 2026-12-04).
+  codeWrap: ["scroll", "wrap"],
   outline: ["hidden", "shown"],
   // Shown first, the fallback as well as the default: the row of favorite
   // buttons stands under the words until the Favorites row of the Page menu
@@ -518,6 +522,12 @@ function exportLook(document, text) {
       // always had, and the editor justifies by default.
       "-M",
       "mdm-text-align:" + settings.textAlign,
+      // And whether a line of code too long for the column goes on in the
+      // rows under it or keeps its line and scrolls its block. Named on
+      // every render, scroll included, for the reason the two above give:
+      // the look says what the editor shows.
+      "-M",
+      "mdm-code-wrap:" + settings.codeWrap,
       // Word division as the editor draws it, not the setting alone
       // (exportHyphenation above).
       "-M",

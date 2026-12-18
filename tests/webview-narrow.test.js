@@ -27,7 +27,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { open, posOf, postSettings, setSelection, skip } = require("./webview/helpers.js");
+const { open, posOf, postSettings, setSelection, setSettingPosts, pressBar, barState, skip } = require("./webview/helpers.js");
 
 // One of each kind of block, and three scores: a wide one, one whose two
 // parts are a line each, and one that names its own width. All three are
@@ -1117,6 +1117,321 @@ test("text that changes above the pane moves the place with it", { skip }, async
   assert.equal(back.words, narrow.words, "the pane came back on another line");
   assert.ok(Math.abs(back.into - narrow.into) < 1, "the line moved in the pane: " + back.into);
   await h.close();
+});
+
+// ---- Wrap code (mdm.codeWrap) ----
+//
+// The other answer to a line of source the column cannot hold, asked for by
+// the owner on 2026-12-04 with VS Code's own key for it: the line goes on in
+// the rows under it inside its card, and nothing scrolls. Every card of
+// source alike (his choice that day): a block of code, and the source of the
+// header, of an equation, of a table and of a score, each with a line longer
+// than a 480 px pane's column.
+const WRAP_DOC = [
+  "---",
+  'title: "Wrap"',
+  'subtitle: "A header line long enough that a narrow column has to carry it on in the rows under it, and more"',
+  "---",
+  "",
+  "Prose above the blocks.",
+  "",
+  "```python",
+  "path = '/a/very/long/unbreakable/path/that/cannot/wrap/anywhere/at/all.txt'",
+  "x = 1",
+  "```",
+  "",
+  "$$",
+  "\\sum_{n=1}^{\\infty} \\frac{1}{n^2} = \\frac{\\pi^2}{6} \\quad\\text{and}\\quad \\int_0^1 x^2\\,dx = \\frac{1}{3}",
+  "$$",
+  "",
+  "| Column one | Column two | Column three | Column four | Column five |",
+  "| --- | --- | --- | --- | --- |",
+  "| a value here | another value | a third value | a fourth one | a fifth |",
+  "",
+  "```abc",
+  "X:1",
+  "M:4/4",
+  "L:1/8",
+  "K:C",
+  "CDEF GABc | cBAG FEDC | CDEF GABc | cBAG FEDC | CDEF GABc | cBAG FEDC |",
+  "```",
+  "",
+  "Prose below the blocks.",
+  "",
+].join("\n");
+// Each kind by a piece of its long line, with the class its lines carry. The
+// header's source is kept in view by its own setting (the owner's exception
+// for it); the drawings are opened by a caret in that line, as a reader
+// opens them, and the block of code is source with or without one.
+const WRAP_KINDS = [
+  ["header", "subtitle:", "mdm-fm-line"],
+  ["code", "unbreakable", "mdm-code-line"],
+  ["equation", "\\sum_", "mdm-math-line"],
+  ["table", "| Column one", "mdm-table-line"],
+  ["score", "CDEF GABc", "mdm-abc-line"],
+];
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The long line of a kind, with its caret in it: its rows (a row being new
+// where a letter stands half a line under the one before), what its card
+// holds back sideways, where its ink ends against the card's own right edge
+// less its padding, and what the document holds back.
+async function wrapKind(page, marker) {
+  await setSelection(page, (await posOf(page, marker)) + 3);
+  await pause(400);
+  return page.evaluate((marker) => {
+    const line = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find((l) => l.textContent.includes(marker));
+    if (!line) return null;
+    const cs = getComputedStyle(line);
+    const half = parseFloat(cs.fontSize) / 2;
+    let rows = 0;
+    let top = null;
+    let right = 0;
+    const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walk.nextNode())) {
+      if (n.parentElement.closest(".mdm-chrome")) continue;
+      for (let i = 0; i < n.data.length; i++) {
+        const rg = document.createRange();
+        rg.setStart(n, i);
+        rg.setEnd(n, i + 1);
+        const b = rg.getClientRects()[0];
+        if (!b || !b.width) continue;
+        if (top === null || b.top > top + half) rows++;
+        top = b.top;
+        if (n.data[i] !== " ") right = Math.max(right, b.right);
+      }
+    }
+    const box = line.getBoundingClientRect();
+    const scroller = document.querySelector("#app .cm-scroller");
+    return {
+      cls: line.className,
+      space: cs.whiteSpace,
+      rows: rows,
+      held: line.scrollWidth - line.clientWidth,
+      past: Math.round((right - (box.right - parseFloat(cs.paddingRight))) * 10) / 10,
+      document: scroller.scrollWidth - scroller.clientWidth,
+    };
+  }, marker);
+}
+async function wrapKinds(page) {
+  const out = {};
+  for (const [kind, marker] of WRAP_KINDS) out[kind] = await wrapKind(page, marker);
+  return out;
+}
+
+test("Wrap code carries the long line of every card on in the rows under it, the source of a header, an equation, a table and a score as a block of code, and nothing scrolls", { skip }, async () => {
+  const h = await open({ text: WRAP_DOC, scores: 1, height: 1400, seed: { settings: { frontMatter: "shown" } } });
+  try {
+    await h.page.setViewport({ width: 480, height: 1400 });
+    await pause(400);
+    // As every card has been since 2026-09-12: the line whole on one row,
+    // and the end of it held back inside the card.
+    const whole = await wrapKinds(h.page);
+    for (const [kind, , cls] of WRAP_KINDS) {
+      const k = whole[kind];
+      assert.ok(k, kind + ": its long line is not drawn");
+      assert.ok(k.cls.split(" ").includes(cls), kind + ": not a line of its card: " + k.cls);
+      assert.equal(k.rows, 1, kind + ": the line was broken while the cards scroll");
+      assert.ok(k.held > 40, kind + ": the card holds nothing back, so nothing is tested: " + k.held);
+      assert.equal(k.document, 0, kind + ": the document scrolled sideways");
+    }
+    // Wrapped, by the host's word: every kind on two rows and more, the ink
+    // inside the card, and nothing held back by the card or the document.
+    await postSettings(h.page, { codeWrap: "wrap", frontMatter: "shown" });
+    await pause(500);
+    const wrapped = await wrapKinds(h.page);
+    for (const [kind] of WRAP_KINDS) {
+      const k = wrapped[kind];
+      assert.equal(k.space, "pre-wrap", kind + ": the line is not wrapped");
+      assert.ok(k.rows >= 2, kind + ": the line is still on one row");
+      assert.equal(k.held, 0, kind + ": a wrapped card still scrolls by " + k.held);
+      assert.ok(k.past <= 0.5, kind + ": the ink runs " + k.past + " px past the card's padding");
+      assert.equal(k.document, 0, kind + ": the document scrolled sideways");
+    }
+    // And back.
+    await postSettings(h.page, { codeWrap: "scroll", frontMatter: "shown" });
+    await pause(500);
+    const back = await wrapKinds(h.page);
+    for (const [kind] of WRAP_KINDS) {
+      assert.deepEqual(back[kind], whole[kind], kind + ": not what it was before the cards wrapped");
+    }
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+// The key is VS Code's own for View: Toggle Word Wrap, Alt+Z on every
+// platform, and it is the page's with the focus anywhere in it, as the
+// zoom's keys are (D23): from the text and from nobody's document, and
+// stopped there, since VS Code hears every key of the page on the window in
+// the bubble phase (the listener below stands in for it). The setting is the
+// host's to store, so the press repaints nothing until the host answers, and
+// the row of the Page menu after Show code names the key and is ticked by
+// that answer.
+test("Alt+Z asks for Wrap code from the text and from nobody's document, on a PC and on a Mac, once while held, and stops there; the row after Show code names it and is ticked by the host's word", { skip }, async () => {
+  for (const [platform, label] of [
+    [undefined, "Alt+Z"],
+    ["MacIntel", "\u2325Z"],
+  ]) {
+    const h = await open({ text: WRAP_DOC, scores: 1, height: 1400, platform });
+    try {
+      const p = h.page;
+      await p.evaluate(() => {
+        window.__hostKeys = [];
+        window.addEventListener("keydown", (e) => window.__hostKeys.push((e.altKey ? "Alt+" : "") + e.key));
+      });
+      const heard = () => p.evaluate(() => window.__hostKeys.filter((k) => !/^(Alt\+)?Alt$/.test(k)));
+      const asked = async () => (await setSettingPosts(p)).map((m) => [m.key, m.value]);
+      const wraps = () => p.evaluate(() => document.getElementById("app").classList.contains("mdm-code--wrap"));
+      const altZ = async () => {
+        await p.keyboard.down("Alt");
+        await p.keyboard.press("KeyZ");
+        await p.keyboard.up("Alt");
+        await pause(200);
+      };
+      let row = await barState(p, "mdm-code-wrap");
+      assert.ok(row, "the bar has no Wrap code row");
+      assert.equal(row.under, "menu-page");
+      assert.equal(row.name, "Wrap code");
+      assert.equal(row.key, label, "the key the row names");
+      assert.equal(row.keys, "Alt+Z", "aria-keyshortcuts");
+      assert.equal(row.on, false);
+      const order = await p.evaluate(() => {
+        const word = document.querySelector('#app .mdm-toolbar button[data-type="menu-page"]');
+        return Array.from(word.parentNode.querySelectorAll("button.mdm-menu__item[data-type]")).map((b) => b.getAttribute("data-type"));
+      });
+      assert.equal(order[order.indexOf("mdm-code") + 1], "mdm-code-wrap", "after Show code: " + order.join(", "));
+
+      // From the text: asked, nothing typed, nothing drawn yet, and VS Code
+      // not told.
+      const text = await p.evaluate(() => window.__mdm.view.state.doc.toString());
+      await setSelection(p, await posOf(p, "Prose above"));
+      await altZ();
+      assert.deepEqual(await asked(), [["codeWrap", "wrap"]]);
+      assert.equal(await p.evaluate(() => window.__mdm.view.state.doc.toString()), text, "the key wrote into the text");
+      assert.equal(await wraps(), false, "drawn before the host answered");
+      assert.deepEqual(await heard(), [], "the key went on to VS Code");
+      await postSettings(p, { codeWrap: "wrap" });
+      await pause(400);
+      assert.equal(await wraps(), true, "not drawn on the host's word");
+      row = await barState(p, "mdm-code-wrap");
+      assert.equal(row.on, true, "not ticked while the cards wrap");
+
+      // From nobody's document: the focus taken out of the text.
+      await p.evaluate(() => document.activeElement && document.activeElement.blur && document.activeElement.blur());
+      await altZ();
+      assert.deepEqual(await asked(), [["codeWrap", "wrap"], ["codeWrap", "scroll"]]);
+      assert.deepEqual(await heard(), [], "the key went on to VS Code from nobody's document");
+
+      // Held down: one ask for the press, and none for its repeats.
+      await p.keyboard.down("Alt");
+      await p.keyboard.down("KeyZ");
+      await p.keyboard.down("KeyZ");
+      await p.keyboard.down("KeyZ");
+      await p.keyboard.up("KeyZ");
+      await p.keyboard.up("Alt");
+      await pause(200);
+      assert.deepEqual(await asked(), [["codeWrap", "wrap"], ["codeWrap", "scroll"], ["codeWrap", "scroll"]]);
+      assert.deepEqual(await heard(), [], "a repeat went on to VS Code");
+
+      // The row asks as the key does.
+      await pressBar(p, "mdm-code-wrap");
+      await pause(200);
+      assert.equal((await asked()).length, 4);
+      assert.deepEqual((await asked())[3], ["codeWrap", "scroll"]);
+      assert.deepEqual(h.errors, []);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+// In a wrapped card the caret walks the rows of a line as it walks the rows
+// of a paragraph: Home and End go to the ends of the row, as they do in VS
+// Code with its word wrap on, and Up goes to the row above in the same line.
+// A card that scrolls keeps the ends of the line (cardLineBoundary), which is
+// what it has done since 2026-09-12. And the line at the top of the pane
+// holds as the cards wrap and unwrap over it, as it holds for Show code.
+test("in a wrapped card Home and End go to the ends of the row and Up to the row above, where a card that scrolls goes to the ends of the line; and the line at the top of the pane holds as the cards wrap over it", { skip }, async () => {
+  let h = await open({ text: WRAP_DOC, scores: 1, height: 1400, seed: { settings: { codeWrap: "wrap" } } });
+  try {
+    const p = h.page;
+    await p.setViewport({ width: 480, height: 1400 });
+    await pause(400);
+    const from = await posOf(p, "path = ");
+    const to = (await posOf(p, "all.txt'")) + "all.txt'".length;
+    const head = () => p.evaluate(() => window.__mdm.view.state.selection.main.head);
+    await setSelection(p, to);
+    await pause(300);
+    await p.keyboard.press("Home");
+    const rowStart = await head();
+    assert.ok(rowStart > from + 10 && rowStart < to, "Home did not stop at the start of the last row: " + (rowStart - from) + " of " + (to - from));
+    await p.keyboard.press("End");
+    assert.equal(await head(), to, "End did not go back to the end of the row");
+    await p.keyboard.press("ArrowUp");
+    const up = await head();
+    assert.ok(up > from && up < rowStart, "Up left the line, or the row: " + (up - from));
+    // Scrolled: the ends of the line.
+    await postSettings(p, { codeWrap: "scroll" });
+    await pause(400);
+    await setSelection(p, to);
+    await pause(300);
+    await p.keyboard.press("Home");
+    assert.equal(await head(), from, "Home in a card that scrolls is not the start of the line");
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+
+  // The place, scrolled past forty cards that wrap.
+  const long = "value = some_function(first_argument, second_argument, third_argument, fourth_argument)";
+  const text = Array.from({ length: 40 }, (_, i) => "Paragraph " + (i + 1) + " with a few words in it.\n\n```python\n" + long + "\n```\n").join("\n");
+  h = await open({ text, scores: 0, height: 700 });
+  try {
+    const p = h.page;
+    await p.setViewport({ width: 480, height: 700 });
+    await pause(400);
+    // The line the top edge of the pane cuts, by its number in the
+    // document, and how far down it the edge cuts, as a share of its height:
+    // what the hold keeps (zoomPlace), so that a line of a card at the top
+    // that gains a row keeps the same share of a taller line. A line under
+    // it moves down by what the cards between them gained, and is not read.
+    const top = () =>
+      p.evaluate(() => {
+        const v = window.__mdm.view;
+        const box = v.scrollDOM.getBoundingClientRect();
+        const l = Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).find(
+          (x) => x.getBoundingClientRect().bottom > box.top + 0.5
+        );
+        const r = l.getBoundingClientRect();
+        return { line: v.state.doc.lineAt(v.posAtDOM(l)).number, share: (box.top - r.top) / r.height, height: r.height };
+      });
+    const held = (now, before, what) => {
+      assert.equal(now.line, before.line, what + ": another line at the top");
+      const moved = (now.share - before.share) * now.height;
+      assert.ok(Math.abs(moved) <= 1, what + ": the line moved " + moved.toFixed(2) + " px");
+    };
+    // In the middle of the document, with a line of a card at the top, and
+    // at its foot, with a paragraph there. Without the hold, CodeMirror's own
+    // anchor left the card's line 1.9 px off in the middle, and at the foot
+    // put another line at the top (measured, tests/tmp/code-wrap/probe4.js).
+    for (const [where, to] of [["in the middle", 3000], ["at the foot", 1e6]]) {
+      await p.evaluate((to) => (window.__mdm.view.scrollDOM.scrollTop = to), to);
+      await pause(400);
+      const before = await top();
+      await postSettings(p, { codeWrap: "wrap" });
+      await pause(500);
+      held(await top(), before, where + ", the line at the top as the cards wrap");
+      await postSettings(p, { codeWrap: "scroll" });
+      await pause(500);
+      held(await top(), before, where + ", and as they unwrap");
+    }
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
 });
 
 test("a page at the foot stays at the foot when the document grows under it", { skip }, async () => {

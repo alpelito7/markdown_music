@@ -52,6 +52,7 @@ const LAMPS = [
   "mdm-hyphenation",
   "mdm-front-matter",
   "mdm-code",
+  "mdm-code-wrap",
   "mdm-staff-lines",
   "mdm-follow",
 ];
@@ -59,7 +60,10 @@ const LAMPS = [
 // In the page: the names of LAMPS that are asked for.
 const ASKED = (names) => {
   const el = (n) => document.querySelector('#app .mdm-toolbar button[data-type="' + n + '"]');
-  const ticked = (n) => !!el(n).querySelector(".mdm-swatch__tick");
+  const ticked = (n) => {
+    if (!el(n)) throw new Error(n + " is not a row of the bar");
+    return !!el(n).querySelector(".mdm-swatch__tick");
+  };
   const says = {
     "mdm-match-substring": () => ticked("mdm-match-substring"),
     "page-favorites": () => !ticked("page-favorites"),
@@ -71,6 +75,7 @@ const ASKED = (names) => {
       ),
     "mdm-front-matter": () => ticked("mdm-front-matter"),
     "mdm-code": () => ticked("mdm-code"),
+    "mdm-code-wrap": () => ticked("mdm-code-wrap"),
     "mdm-staff-lines": () => ticked("mdm-staff-lines"),
     "mdm-follow": () => !ticked("mdm-follow"),
   };

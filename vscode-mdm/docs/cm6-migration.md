@@ -662,6 +662,27 @@ D22. **The zoom's keys are the page's wherever the focus is in it**
 
   And the same day, the owner's own word on its size: what 90 drew is the size a document opens at, and is called 100. The page is set at 0.9 of the lengths the sheets name (`PAGE_AT` in `media/main.js`, the factor on `#app` the zoom's of that) and the exported page at the same factor (`--mdm-zoom` in `mdm-look.css`, which sets the prose, the column, the strokes, the drawings and Quarto's root by it), so 100 is still the page an export shows. Asked whether the export should follow, he said it should. The print rules divide their scale by the factor, so a sheet lays out the page the screen shows, line for line, at the size paper has always had. Paper set at 1 instead (tried the same evening) is not the same page: a paragraph broke on other words on paper than in the editor, and the print's own measures, taken on the screen, cut a score and fit a table onto the wrong sheets. And the clip on a printed heading is at the top of its box now, since half a pixel over it doubled the bookmark of every heading that opened a sheet at the new scale. Three things the factor brought out were mended with it: a border is drawn in whole pixels, so each level of a frame (a quote's 17px with its bar of 3, a list's 1.5em) is a whole number of them at the zoom, on the page as in the editor (`--mdm-frame-step`, `--mdm-frame-bar`, `--mdm-list-step`), where a list's levels had stood at 21, 43 and 64 against the page's 21.6, 43.2 and 64.8; the caret's fit reads a face at ten times its size, since the canvas and the box of the text both answer in whole pixels (a `##` in the roman read its descenders 4px deep in one string and 5 in another at 21.6px, and the caret stood 1.22px under the letters, already so at a zoom of 90 before); and the copy button of the title block stands at its offsets at the zoom. Pinned in `webview-zoom.test.js` (ZM01), `webview-look.test.js`, `webview-title.test.js` and `html.test.js`.
 
+D23. **Alt+Z wraps the cards of source, with the focus anywhere in the
+  page** (2026-12-04; the owner asked for word wrap inside the blocks of
+  code on its usual key, and chose with it a setting kept for every
+  document, every card of source alike and the row's name, Wrap code). The
+  key is VS Code's own for View: Toggle Word Wrap, `Alt+Z` on every
+  platform (`⌥Z` on a Mac), bound there with no condition (read in the
+  bundle of 1.149.0). Not a layer of D20's, for the reason D22 gives for the
+  zoom: how the page is drawn is no more the text's than the player's, and
+  a document opens with nobody in it. So it is a listener on the window in
+  the capture phase, registered after the zoom's, and it stops what it
+  takes: VS Code has no text of its own to wrap behind a custom editor, and
+  on a Mac Option with the key writes Ω into whatever holds the focus. The
+  key is read by its keyCode, as CodeMirror reads a key held with Alt, so
+  that it is the Z on a Mac too, and held down it switches once. VS Code
+  keeps its wrap for the one file and until it is closed (its
+  `transientWordWrapState`); this one is the setting `mdm.codeWrap`, as
+  every switch of the Page menu is, which is what the owner chose. An
+  export carries it, so the page and the paper wrap where the editor does.
+  Pinned in `webview-narrow.test.js`, `extension-host.test.js` and
+  `html.test.js`.
+
 Found on the way and settled:
 inside VS Code the workbench replays Ctrl+Z into the page as
 `document.execCommand("undo")` after the keystroke already reached the
