@@ -895,6 +895,11 @@
     var format = scoreFormat();
     if (format) params.format = format;
     var visual = ABCJS.renderAbc(paper, source, params)[0];
+    // Timed by the repeats as they sound (resources/mdm-repeats.js, which
+    // says why), before the player below is handed it: abcjs's own timing
+    // loses the turns of endings numbered 1,3 or 1-3, or of more than two,
+    // and the page's player lit other bars and stopped before the music.
+    if (visual && window.MDM_REPEATS) window.MDM_REPEATS.timeAsSounded(visual);
     sinkLedgers(paper);
     // The box the score sits in, which carries the alignment (mdm-look.css)
     // and, for a score narrower than the column, the width as well: held to

@@ -5610,6 +5610,18 @@ test("the page loads the module that moves bars before the editor that calls it"
   assert.ok(bars < main, "main.js runs before the module it moves bars with");
 });
 
+// The playing cursor walks the turns of a repeat with media/mdm-repeats.js
+// (repeats.test.js), which main.js reads off window.MDM_REPEATS for every
+// score it engraves. Missing, abcjs's own walk times the cursor, and a score
+// with an ending for turns 1 and 3 is lit in other bars than it sounds.
+test("the page loads the walk of the repeats before the editor that engraves with it", () => {
+  const h = boot("Body\n");
+  const repeats = h.html.indexOf("/mdm-repeats.js");
+  const main = h.html.indexOf("/main.js");
+  assert.ok(repeats !== -1, "mdm-repeats.js is not on the page");
+  assert.ok(repeats < main, "main.js runs before the module it times the cursor with");
+});
+
 // ---------- A link followed from the editor ----------
 
 // Ctrl+click on a link in the editor posts its destination, and the host

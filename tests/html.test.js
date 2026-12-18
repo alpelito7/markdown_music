@@ -854,6 +854,80 @@ test("on the page a sounding note's ledger lines are lit with it and put out wit
   }
 });
 
+// The page's player walks the turns of a repeat as they sound, as the
+// editor's does ("a score with an ending for turns 1 and 3 is lit, walked
+// and ended as it sounds" in webview-player.test.js): mdm.js times the
+// engraving with resources/mdm-repeats.js before its player is handed it.
+// Without it the page lit 1 2 1 2 3 3 4 under a sound of 1 2 1 3 1 2 1 4 and
+// stopped a bar early, the last ending sounding under a player at rest. Eight
+// bars at a quarter of 400 are 4.8 s of music, and the player is at rest no
+// sooner than that after its first note is lit.
+test("on the page a score with an ending for turns 1 and 3 is lit and ended as it sounds", { skip }, async () => {
+  const text =
+    "A score with an ending for turns 1 and 3.\n\n```{.abc .play}\nX:1\nM:4/4\nL:1/8\nQ:1/4=400\nK:G\n" +
+    "|: GABc d2B2 |1,3 c2A2 B2G2 :|2 c2e2 d2B2 :|4 A2F2 G4 |]\n```\n";
+  const PIANO = path.join(ROOT, "vscode-mdm", "media", "vendor", "soundfont");
+  fs.writeFileSync(path.join(DIR, "endings.mdm"), "---\nfilters:\n  - mdm\n---\n\n" + text);
+  const r = spawnSync(MDM, ["render", "endings.mdm", "--to", "html"], { cwd: DIR, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const browser = await puppeteer.launch({
+    executablePath: CHROME,
+    args: ["--no-sandbox", "--allow-file-access-from-files", "--autoplay-policy=no-user-gesture-required"],
+  });
+  OPEN_BROWSERS.add(browser);
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.setRequestInterception(true);
+    page.on("request", (req) => {
+      const note = /midi-js-soundfonts\/[^/]+\/(acoustic_grand_piano-mp3\/[A-Za-z0-9]+\.mp3)$/.exec(req.url());
+      if (note && fs.existsSync(path.join(PIANO, note[1]))) {
+        return req.respond({
+          status: 200,
+          contentType: "audio/mpeg",
+          headers: { "access-control-allow-origin": "*" },
+          body: fs.readFileSync(path.join(PIANO, note[1])),
+        });
+      }
+      return /^https?:/.test(req.url()) ? req.abort() : req.continue();
+    });
+    await page.goto("file://" + path.join(DIR, "endings.html"), { waitUntil: "networkidle0" });
+    await page.waitForFunction(() => document.querySelector(".mdm-audio .abcjs-midi-start"), { timeout: 20000 });
+    assert.equal(await page.evaluate(() => typeof window.MDM_REPEATS), "object", "the page has no walk of the repeats");
+    await page.click(".mdm-audio .abcjs-midi-start");
+    const seen = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const bars = [];
+          let first = null;
+          const began = performance.now();
+          function tick() {
+            const start = document.querySelector(".mdm-audio .abcjs-midi-start");
+            const playing = !!start && start.classList.contains("abcjs-pushed");
+            const lit = document.querySelector(".mdm-paper svg .abcjs-note.abcjs-note_selected");
+            const m = lit && /\babcjs-m(\d+)\b/.exec(lit.getAttribute("class") || "");
+            if (m) {
+              if (first === null) first = performance.now();
+              const bar = Number(m[1]);
+              if (bars[bars.length - 1] !== bar) bars.push(bar);
+            }
+            if ((!playing && bars.length) || performance.now() - began > 15000) {
+              resolve({ bars: bars, heard: first === null ? 0 : performance.now() - first });
+            } else requestAnimationFrame(tick);
+          }
+          requestAnimationFrame(tick);
+        })
+    );
+    assert.deepEqual(seen.bars, [0, 1, 0, 2, 0, 1, 0, 3], "the page lit its bars in another order than they sound");
+    assert.ok(seen.heard > 4500, "the player came to rest " + Math.round(seen.heard) + " ms into 4.8 s of music");
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    OPEN_BROWSERS.delete(browser);
+  }
+});
+
 test("code is on the editor's card, in the palette's colours", { skip }, async () => {
   const h = await open();
   const l = await looks(h.page);

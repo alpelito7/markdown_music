@@ -2926,6 +2926,20 @@
   // comes back into the viewport or its source changes.
   const CURSOR_TIMINGS = new WeakMap(); // on-screen visual -> events and total
 
+  // Every engraving is timed by the repeats as they sound (media/
+  // mdm-repeats.js) before anything times it: abcjs's own timing loses the
+  // turns of endings numbered 1,3 or 1-3, or of more than two endings, and
+  // on those the ink stood in another bar from the second turn on and the
+  // player said the tune was over with its last ending still to sound. Both
+  // engravings: the one on screen, which the playing line and the score
+  // mode walk (cursorTimings, scoreTimeline), and the one the synth plays
+  // (mountSynth), whose timer lights the notes, moves the progress bar and
+  // ends the tune.
+  function timeBySound(visual) {
+    if (visual && window.MDM_REPEATS) window.MDM_REPEATS.timeAsSounded(visual);
+    return visual;
+  }
+
   // The walkable events of the on-screen engraving, and the length of its
   // clock. Type "event" with a real x: a measure that begins with nothing
   // attacking gets a placeholder with left null, which the engine's own
@@ -3547,7 +3561,7 @@
         document.body.appendChild(scratch);
         let visual = null;
         try {
-          visual = A.renderAbc(scratch, player.source, { afterParsing: evenScoreBars })[0];
+          visual = timeBySound(A.renderAbc(scratch, player.source, { afterParsing: evenScoreBars })[0]);
         } finally {
           document.body.removeChild(scratch);
         }
@@ -16310,6 +16324,7 @@
       const visual = ABCJS.renderAbc(code, tight && tight.pairs.length ? tight.text : source, params)[0];
       if (visual) {
         visual.mdmTight = tight && tight.pairs.length ? tight.pairs : null;
+        timeBySound(visual);
         SCORE_VISUALS.set(code, visual);
       }
       sinkLedgers(code);

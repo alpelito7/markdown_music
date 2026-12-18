@@ -2408,7 +2408,7 @@
     // Read back: the same notes in the same order, and one barline fewer
     // for each pair. Where an ending ends does not reach the sound: abcjs
     // turns at the numbers of the endings and at the repeats, and never
-    // reads the end (measured on its bundle).
+    // reads the end (measured on its bundle, and mdm-repeats.js does not).
     const was = reading(A, src);
     const now = reading(A, text);
     if (!was || !now || was.notes !== now.notes) return out;

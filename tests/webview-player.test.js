@@ -38,6 +38,7 @@ const {
   pressBar,
   barState,
 } = require("./webview/helpers.js");
+const { REPEAT_FORMS } = require("./repeat-forms.js");
 
 // Shared helpers: the score widgets in document order, and the state the
 // player tests keep asserting.
@@ -3060,6 +3061,170 @@ test("a brass cursor walks the score continuously while the tune sounds", { skip
   assert.ok(
     look.x >= look.litX - 8,
     "the lit note is ahead of the cursor: " + look.x + " vs " + look.litX
+  );
+  assert.deepEqual(h.errors, []);
+  await h.close();
+});
+
+// The turns of a repeat as the playing cursor times them, held to the
+// sound (media/mdm-repeats.js, which says what abcjs did on its own: on
+// `|1,3 :|2 :|4` the ink stood in other bars from the second turn on, and
+// the tune was over 1.3 s before its music). Every form of
+// tests/repeat-forms.js, engraved in the page the editor runs in and timed
+// as the editor times its engravings: every note the synth strikes has an
+// event of the cursor on its char at the same share of the tune, and no
+// event walks the line back towards the note a turn goes back to (abcjs
+// walks the last note of a turn to the bar it leaves at, and so does the
+// walk that replaces its own). The forms abcjs times wrong by itself are
+// still wrong without the module: the day they are not, it can go.
+test("the playing cursor takes the turns of every repeat at the moments they sound", { skip }, async () => {
+  const h = await open({ text: "Nothing but words.\n", scores: 0 });
+  const out = await h.page.evaluate((forms) => {
+    function timed(abc, bySound) {
+      const div = document.createElement("div");
+      document.body.appendChild(div);
+      try {
+        const tune = ABCJS.renderAbc(div, abc)[0];
+        if (bySound) window.MDM_REPEATS.timeAsSounded(tune);
+        const timings = tune.setTiming();
+        const total = timings[timings.length - 1].milliseconds;
+        const events = timings.filter((t) => t.type === "event");
+        let length = 0;
+        const strikes = [];
+        tune.setUpAudio({ chordsOff: true }).tracks.forEach((track) =>
+          track.forEach((e) => {
+            if (e.cmd !== "note") return;
+            length = Math.max(length, e.start + e.duration);
+            strikes.push(e);
+          })
+        );
+        const missed = strikes.filter(
+          (e) =>
+            !events.some(
+              (ev) =>
+                Math.abs(ev.milliseconds / total - e.start / length) < 0.002 &&
+                (ev.startCharArray || [ev.startChar]).indexOf(e.startChar) >= 0
+            )
+        ).length;
+        const backwards = events.filter(
+          (ev) => typeof ev.left === "number" && typeof ev.endX === "number" && ev.endX < ev.left - 0.5
+        ).length;
+        return { strikes: strikes.length > 0, missed: missed, backwards: backwards };
+      } finally {
+        div.remove();
+      }
+    }
+    return forms.map((f) => ({
+      name: f.name,
+      abcjsAlone: !!f.abcjsAlone,
+      bySound: timed(f.abc, true),
+      byAbcjs: timed(f.abc, false),
+    }));
+  }, REPEAT_FORMS);
+  assert.equal(out.length, REPEAT_FORMS.length);
+  for (const r of out) {
+    assert.deepEqual(r.bySound, { strikes: true, missed: 0, backwards: 0 }, r.name);
+    if (r.abcjsAlone) {
+      assert.ok(r.byAbcjs.missed > 0, r.name + ": abcjs now times this form right on its own");
+    }
+  }
+  assert.deepEqual(h.errors, []);
+  await h.close();
+});
+
+// The same in the player, where it was heard (tipos-de-barra.mdm, section 8,
+// 2026-11-21): a score whose first ending is for turns 1 and 3 lights its
+// bars in the order they sound, 1 2 1 3 1 2 1 4, with the playing line in
+// the bar that is lit, and its clock is as long as its sound, which is what
+// says when the tune is over. abcjs's own clock was 7/8 of the sound: the
+// ink went 1 2 1 2 3 3 4, and Play came back up, the bar back at nought and
+// the ink out, with the last ending still sounding. A quarter at 400, so the
+// eight bars are heard in under 5 s.
+const ENDINGS_FIXTURE = [
+  "---",
+  'title: "Endings"',
+  "---",
+  "",
+  "A score with an ending for turns 1 and 3.",
+  "",
+  "```abc",
+  "X:1",
+  "M:4/4",
+  "L:1/8",
+  "Q:1/4=400",
+  "K:G",
+  "|: GABc d2B2 |1,3 c2A2 B2G2 :|2 c2e2 d2B2 :|4 A2F2 G4 |]",
+  "```",
+  "",
+].join("\n");
+
+test("a score with an ending for turns 1 and 3 is lit, walked and ended as it sounds", { skip }, async () => {
+  const h = await open({ text: ENDINGS_FIXTURE, scores: 1 });
+  await clickToggle(h.page, 0);
+  await h.page.waitForFunction(
+    () => document.querySelector(".mdm-audio .abcjs-midi-start"),
+    { timeout: 15000 }
+  );
+  await pressPlay(h.page);
+  // Every frame until Play comes back up: the bar the lit note is in (by
+  // abcjs's class for it, counted from nought), and where the playing line
+  // stands against that bar, from its first note to its closing barline.
+  const frames = await h.page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const out = [];
+        const began = performance.now();
+        function tick() {
+          const start = document.querySelector(".mdm-audio .abcjs-midi-start");
+          const playing = !!start && start.classList.contains("abcjs-pushed");
+          const svg = document.querySelector("#app [data-mdm-audio] code.language-abc svg");
+          const lit = svg && svg.querySelector(".abcjs-note.abcjs-note_selected");
+          const m = lit && /\babcjs-m(\d+)\b/.exec(lit.getAttribute("class") || "");
+          const line = svg && svg.querySelector(".mdm-play-cursor");
+          if (m) {
+            const bar = Number(m[1]);
+            const boxes = Array.from(svg.querySelectorAll(".abcjs-note.abcjs-m" + bar)).map((n) => n.getBBox());
+            out.push({
+              t: performance.now() - began,
+              bar: bar,
+              x: line ? parseFloat(line.getAttribute("x1")) : null,
+              lo: Math.min.apply(null, boxes.map((b) => b.x)) - 12,
+              hi: Math.max.apply(null, boxes.map((b) => b.x + b.width)) + 45,
+            });
+          }
+          if ((!playing && out.length) || performance.now() - began > 15000) resolve(out);
+          else requestAnimationFrame(tick);
+        }
+        requestAnimationFrame(tick);
+      })
+  );
+  const bars = [];
+  const changes = [];
+  frames.forEach((f) => {
+    if (bars[bars.length - 1] !== f.bar) {
+      bars.push(f.bar);
+      changes.push(f.t);
+    }
+  });
+  assert.deepEqual(bars, [0, 1, 0, 2, 0, 1, 0, 3], "the bars were lit in another order than they sound");
+  // The line out of the lit bar, away from where the ink crosses from one
+  // bar to the next: there the ink leads the line by a frame, abcjs's timer
+  // handing each note over 16 ms before it is due (pastScoreRun), as it does
+  // on any score. Elsewhere the line in another bar is the line on abcjs's
+  // own walk of the repeats while the ink is on the sound's.
+  const walked = frames.filter((f) => f.x !== null);
+  const away = walked.filter(
+    (f) => (f.x < f.lo || f.x > f.hi) && !changes.some((t) => Math.abs(t - f.t) < 50)
+  );
+  assert.ok(walked.length > 60, "the line was seen on " + walked.length + " frames only");
+  assert.deepEqual(away, [], "the playing line stood outside the lit bar");
+  const clock = await h.page.evaluate(() => {
+    const c = window.__mdm.player.controller;
+    return { timer: c.timer.lastMoment, sound: c.midiBuffer.duration * 1000 - c.midiBuffer.fadeLength };
+  });
+  assert.ok(
+    Math.abs(clock.timer - clock.sound) < 5,
+    "the player's clock is " + clock.timer + " ms long and its sound " + clock.sound
   );
   assert.deepEqual(h.errors, []);
   await h.close();

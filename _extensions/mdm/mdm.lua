@@ -1415,7 +1415,7 @@ local function ensure_html_deps()
   quarto.doc.add_html_dependency({
     name = "mdm-abcjs",
     version = "6.7.0",
-    scripts = { "resources/abcjs-basic-min.js", "resources/mdm.js" },
+    scripts = { "resources/abcjs-basic-min.js", "resources/mdm-repeats.js", "resources/mdm.js" },
     stylesheets = { "resources/abcjs-audio.css", "resources/mdm.css" },
   })
 end

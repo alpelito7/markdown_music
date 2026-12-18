@@ -11,6 +11,11 @@ Licensed under the MIT licence.
 
 In `media/vendor/abcjs/` and `render/mdm/resources/`.
 
+`media/mdm-repeats.js` and `render/mdm/resources/mdm-repeats.js` carry
+abcjs's code ported: the resolution of repeats of its synth
+(`src/synth/repeats.js`) and the timing of a tune it replaces
+(`src/data/abc_tune.js`), under the same licence.
+
 ## CodeMirror 6, Lezer and their language packages
 
 The text editor of the VS Code webview. Copyright (C) 2018-2021 by Marijn

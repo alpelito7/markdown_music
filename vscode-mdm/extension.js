@@ -4846,6 +4846,7 @@ window.MDM_PALETTE = ${inlineJson(readPalette())};
 </script>
 <script src="${mediaUri}/vendor/cm6/cm6.bundle.js"></script>
 <script src="${mediaUri}/vendor/abcjs/abcjs-basic-min.js"></script>
+<script src="${mediaUri}/mdm-repeats.js"></script>
 <script src="${mediaUri}/hyphenation-patterns.js"></script>
 <script src="${mediaUri}/mdm-hyphenation.js"></script>
 <script src="${mediaUri}/mdm-audio.js"></script>

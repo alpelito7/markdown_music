@@ -14,6 +14,11 @@ In `_extensions/mdm/resources/`, `vscode-mdm/media/vendor/abcjs/` and
 `vscode-mdm/render/mdm/resources/`. The three copies are pinned byte for byte
 by the test suite.
 
+`mdm-repeats.js`, in `vscode-mdm/media/` and in the `resources/` of both
+render trees, carries abcjs's code ported: the resolution of repeats of its
+synth (`src/synth/repeats.js`) and the timing of a tune it replaces
+(`src/data/abc_tune.js`), under the same licence.
+
 ## CodeMirror 6, Lezer and their language packages
 
 The text editor of the VS Code webview. Copyright (C) 2018-2021 by Marijn
