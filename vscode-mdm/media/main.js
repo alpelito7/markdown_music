@@ -13614,67 +13614,93 @@
           v.dispatch({ changes: { from: div.opener.from, to: openerLine.to, insert: text } });
           return true;
         }
-        // Nothing left to say: the opener's line and the closer's go, the
-        // closer's left a blank line where text follows it at once, which
-        // it would otherwise join to the div's last paragraph.
-        const marks = div.node.getChildren("CalloutMark");
-        const changes = [{ from: openerLine.from, to: Math.min(openerLine.to + 1, doc.length) }];
-        if (marks.length > 1) {
-          const closer = doc.lineAt(marks[marks.length - 1].from);
-          const glued = closer.number < doc.lines && !isBlank(doc.line(closer.number + 1).text);
-          changes.push(glued ? { from: closer.from, to: closer.to } : { from: closer.from - 1, to: closer.to });
-        }
-        v.dispatch({ changes: changes });
-        return true;
+        return dropDiv(v, div.node, openerLine);
       }
       // Out of an aligned div the lines stand at the left already.
       if (side === "left" || inListOrQuote(tree, head)) return true;
-      const opener = "::: {." + DIV_SIDE_CLASS[side] + "}";
-      const range = state.selection.main;
-      const caretLine = doc.lineAt(head);
-      // On an empty line, a div with that line in it and the caret there;
-      // on an empty line only: with the caret on `author:` in the header the
-      // row read the line as an empty one, the header's lines being no
-      // span (divAlignSpan), and wrote a div over it (the second reading of
-      // 2026-11-26).
-      if (range.empty && isBlank(caretLine.text)) {
-        const above = caretLine.number > 1 && !isBlank(doc.line(caretLine.number - 1).text) ? "\n" : "";
-        const below = caretLine.number < doc.lines && !isBlank(doc.line(caretLine.number + 1).text) ? "\n" : "";
-        v.dispatch({
-          changes: { from: caretLine.from, to: caretLine.to, insert: above + opener + "\n\n:::" + below },
-          selection: { anchor: caretLine.from + above.length + opener.length + 1 },
-        });
-        return true;
-      }
-      const span = divAlignSpan(state, tree, range);
-      if (!span) return true;
-      // A blank line over the opener, which Pandoc needs to read it as one
-      // (G053), and under the closer before more text.
-      const first = span.first;
-      const last = span.last;
-      const above = first.number > 1 && !isBlank(doc.line(first.number - 1).text) ? "\n" : "";
-      const below = last.number < doc.lines && !isBlank(doc.line(last.number + 1).text) ? "\n" : "";
-      const changes = state.changes([
-        { from: first.from, insert: above + opener + "\n" },
-        { from: last.to, insert: "\n:::" + below },
-      ]);
-      // The carets stay in the text: one at the head of the first line goes
-      // past the new opener, one at the end of the last stays before the
-      // new closer (it went past it, or outside the div, before).
-      const map = function (p) {
-        return changes.mapPos(p, p <= first.from ? 1 : -1);
-      };
+      return wrapInDiv(v, "::: {." + DIV_SIDE_CLASS[side] + "}");
+    };
+  }
+
+  // A div's code taken off when nothing is left for it to say (Left-aligned
+  // text, the last Decrease indent): the opener's line and the closer's go,
+  // the closer's left a blank line where text follows it at once, which it
+  // would otherwise join to the div's last paragraph.
+  function dropDiv(v, node, openerLine) {
+    const doc = v.state.doc;
+    const marks = node.getChildren("CalloutMark");
+    const changes = [{ from: openerLine.from, to: Math.min(openerLine.to + 1, doc.length) }];
+    if (marks.length > 1) {
+      const closer = doc.lineAt(marks[marks.length - 1].from);
+      const glued = closer.number < doc.lines && !isBlank(doc.line(closer.number + 1).text);
+      changes.push(glued ? { from: closer.from, to: closer.to } : { from: closer.from - 1, to: closer.to });
+    }
+    v.dispatch({ changes: changes });
+    return true;
+  }
+
+  // Whether line `n` beside a new div's code wants a blank line between:
+  // one of text does, which Pandoc reads a ::: under as the text's own
+  // (G053), and text under a closer is kept off it as it always was; the
+  // ::: of the div that holds the new one, or of one beside it, does not,
+  // and a blank line there was a row in the editor that the page does not
+  // have (CTP9): a div opened on the line under an opener or a closer is a
+  // div to Pandoc (read off Quarto 1.11.9's on 2026-12-06).
+  function gapBeside(doc, n) {
+    if (n < 1 || n > doc.lines) return false;
+    const text = doc.line(n).text;
+    return !isBlank(text) && !/^[ \t]*:{3,}/.test(text);
+  }
+
+  // A new div opened by `opener`, round what the main selection touches
+  // (divAlignSpan) or round the empty line the caret is on: Centered and
+  // Right-aligned text, and Increase indent.
+  function wrapInDiv(v, opener) {
+    const state = v.state;
+    const tree = CM.syntaxTree(state);
+    const doc = state.doc;
+    const range = state.selection.main;
+    const caretLine = doc.lineAt(range.head);
+    // On an empty line, a div with that line in it and the caret there;
+    // on an empty line only: with the caret on `author:` in the header the
+    // row read the line as an empty one, the header's lines being no
+    // span (divAlignSpan), and wrote a div over it (the second reading of
+    // 2026-11-26).
+    if (range.empty && isBlank(caretLine.text)) {
+      const above = gapBeside(doc, caretLine.number - 1) ? "\n" : "";
+      const below = gapBeside(doc, caretLine.number + 1) ? "\n" : "";
       v.dispatch({
-        changes: changes,
-        selection: CM.EditorSelection.create(
-          state.selection.ranges.map(function (r) {
-            return CM.EditorSelection.range(map(r.anchor), map(r.head));
-          }),
-          state.selection.mainIndex
-        ),
+        changes: { from: caretLine.from, to: caretLine.to, insert: above + opener + "\n\n:::" + below },
+        selection: { anchor: caretLine.from + above.length + opener.length + 1 },
       });
       return true;
+    }
+    const span = divAlignSpan(state, tree, range);
+    if (!span) return true;
+    const first = span.first;
+    const last = span.last;
+    const above = gapBeside(doc, first.number - 1) ? "\n" : "";
+    const below = gapBeside(doc, last.number + 1) ? "\n" : "";
+    const changes = state.changes([
+      { from: first.from, insert: above + opener + "\n" },
+      { from: last.to, insert: "\n:::" + below },
+    ]);
+    // The carets stay in the text: one at the head of the first line goes
+    // past the new opener, one at the end of the last stays before the
+    // new closer (it went past it, or outside the div, before).
+    const map = function (p) {
+      return changes.mapPos(p, p <= first.from ? 1 : -1);
     };
+    v.dispatch({
+      changes: changes,
+      selection: CM.EditorSelection.create(
+        state.selection.ranges.map(function (r) {
+          return CM.EditorSelection.range(map(r.anchor), map(r.head));
+        }),
+        state.selection.mainIndex
+      ),
+    });
+    return true;
   }
 
   // The lines a new aligned div takes: those of the blocks the main
@@ -13729,16 +13755,184 @@
     return !divAlignAt(state, tree, head) && inListOrQuote(tree, head);
   }
 
-  // The three rows, which the Paragraph menu shows after Quote and the
-  // Alignment button of the row of favorites opens, as the levels of a
-  // heading are the menu's rows and its button's both (headingMenuItems).
-  // No keys yet, the owner's word ("todavía nada de esto le vamos a poner
+  // The three rows, which the Alignment row of the Paragraph menu and the
+  // Alignment button of the row of favorites open. No keys yet, the owner's word ("todavía nada de esto le vamos a poner
   // keys"). `run` is the toolbar's wrapper of a command (buildToolbar).
   function alignmentMenuItems(run) {
     return [
       { name: "align-left", icon: DIV_LEFT_ICON, tip: "Left-aligned text", click: run(toggleDivAlign("left")), on: divAlignRowOn("left"), caret: true },
       { name: "align-center", icon: DIV_CENTER_ICON, tip: "Centered text", click: run(toggleDivAlign("center")), on: divAlignRowOn("center"), off: divAlignRowOff, caret: true },
       { name: "align-right", icon: DIV_RIGHT_ICON, tip: "Right-aligned text", click: run(toggleDivAlign("right")), on: divAlignRowOn("right"), off: divAlignRowOff, caret: true },
+    ];
+  }
+
+  // ---- Indent ----
+  //
+  // The owner asked for lines set in under the one above them (2026-12-05)
+  // and took a div whose style says so, `::: {style="margin-left: 2em"}`,
+  // which the page sets in and the editor draws (styleMargin); then a
+  // button for it, and of design-indent-button.html the one that opens two
+  // rows, in the Paragraph menu a row that opens the same two (2026-12-06,
+  // B3 with I1). Increase indent sets the paragraphs the selection touches
+  // in by a step, in a div of their own, or by a step more where they are
+  // in one the rows wrote; Decrease indent takes a step off, and the div's
+  // code with the last of it. In a list they nest and lift the item, as Tab
+  // and Shift+Tab do, which is what a word processor's buttons do to an
+  // item; in a quote they do nothing, as Centered text does. A step is two
+  // em, the owner's example. No keys, as the alignment has none.
+  const INDENT_STEP_EM = 2;
+
+  // The glyphs: the lines of the alignment's, the two in the middle set in;
+  // on the rows a triangle at their left pointing the way the lines go
+  // (I1); on the row that leads to them and on its button the lines alone
+  // (the owner: "el mismo I1 pero sin la flecha").
+  const INDENT_LINES =
+    '<rect x="1" y="2.3" width="14" height="1.4" rx=".7"/>' +
+    '<rect x="6.6" y="5.7" width="8.4" height="1.4" rx=".7"/>' +
+    '<rect x="6.6" y="9.1" width="8.4" height="1.4" rx=".7"/>' +
+    '<rect x="1" y="12.5" width="14" height="1.4" rx=".7"/>';
+  const INDENT_ICON = '<svg viewBox="0 0 16 16">' + INDENT_LINES + "</svg>";
+  const INDENT_LESS_ICON = '<svg viewBox="0 0 16 16">' + INDENT_LINES + '<path d="M4.9 5.2v5.4L1.3 7.9Z"/></svg>';
+  const INDENT_MORE_ICON = '<svg viewBox="0 0 16 16">' + INDENT_LINES + '<path d="M1.3 5.2v5.4L4.9 7.9Z"/></svg>';
+
+  // The left margin a div's opener writes in em, the way the rows write it,
+  // or null: none, or one in another unit or by a shorthand, which the rows
+  // leave as it is written. Of the declarations that set the left the last
+  // counts, as on the page (styleMargin).
+  function emIndentOf(fence) {
+    const m = /^[ \t>]*:{3,}[ \t]*(\{.*\})/.exec(fence);
+    const style = m ? attributeValue(m[1], "style") : null;
+    if (!style) return null;
+    let em = null;
+    style.split(";").forEach(function (declaration) {
+      if (!/^\s*margin(?:-left|-inline|-inline-start)?\s*:/i.test(declaration)) return;
+      const r = /^\s*margin-left\s*:\s*(\d+(?:\.\d+)?)em\s*$/i.exec(declaration);
+      em = r ? parseFloat(r[1]) : null;
+    });
+    return em;
+  }
+
+  // The innermost div around a position that sets its lines in by an em
+  // margin, with its opener and the margin, or null: none, or a quote, an
+  // item, a callout or a figure's div between, whose lines stand where
+  // they stand (divAlignFrom says the same of a side).
+  function divIndentAt(state, tree, pos) {
+    for (const bias of [1, -1]) {
+      for (let n = tree.resolveInner(pos, bias); n; n = n.parent) {
+        if (n.name === "Blockquote" || n.name === "ListItem") break;
+        if (n.name !== "Callout") continue;
+        const opener = n.getChild("CalloutMark");
+        if (!opener) continue;
+        const fence = state.doc.sliceString(opener.from, state.doc.lineAt(opener.from).to);
+        if (CM.calloutKind(fence) || DIV_FLOAT.test(fence)) break;
+        const em = emIndentOf(fence);
+        if (em !== null) return { node: n, opener: opener, fence: fence, em: em };
+      }
+    }
+    return null;
+  }
+
+  // An opener's text with its left margin set to `em` em, or taken out at
+  // 0, which is null itself when nothing is left to say. The margin is
+  // written where the style had it, the style where the braces had it.
+  function setDivIndent(fence, em) {
+    const m = /^(\s*:{3,}[ \t]*)\{(.*)\}(.*)$/.exec(fence);
+    if (!m) return fence;
+    const decl = em > 0 ? "margin-left: " + +em.toFixed(3) + "em" : "";
+    const inner = m[2];
+    const attr = /(^|\s)style=(["'])([^"']*)\2/.exec(inner);
+    if (!attr) {
+      const braces = (inner.trim() + (decl ? ' style="' + decl + '"' : "")).trim();
+      return braces ? m[1] + "{" + braces + "}" + m[3] : null;
+    }
+    const declarations = attr[3]
+      .split(";")
+      .map(function (d) {
+        return d.trim();
+      })
+      .filter(Boolean);
+    // The last that sets the left is the one emIndentOf read; the others
+    // said nothing the page kept, and go.
+    let last = -1;
+    declarations.forEach(function (d, i) {
+      if (/^margin-left\s*:/i.test(d)) last = i;
+    });
+    const kept = [];
+    declarations.forEach(function (d, i) {
+      if (i === last) {
+        if (decl) kept.push(decl);
+      } else if (!/^margin-left\s*:/i.test(d)) {
+        kept.push(d);
+      }
+    });
+    const value = kept.length ? attr[1] + "style=" + attr[2] + kept.join("; ") + attr[2] : attr[1];
+    const braces = (inner.slice(0, attr.index) + value + inner.slice(attr.index + attr[0].length)).replace(/\s+/g, " ").trim();
+    return braces ? m[1] + "{" + braces + "}" + m[3] : null;
+  }
+
+  // An item nested or lifted a level, as Tab and Shift+Tab do it, and
+  // nothing else of theirs: a press with the caret in a fence or a table
+  // cell of an item writes no indentation into it and walks no cell.
+  function stepItems(v, dir) {
+    const state = v.state;
+    const tree = CM.syntaxTree(state);
+    const taken = new Set();
+    let changed = false;
+    const changes = state.changeByRange(function (range) {
+      const done = dir > 0 ? nestItems(state, tree, range, taken) : unnestItems(state, tree, range, taken);
+      if (done) {
+        changed = true;
+        return done;
+      }
+      return { range: range };
+    });
+    if (changed) v.dispatch(state.update(changes, { scrollIntoView: true, userEvent: dir > 0 ? "input.indent" : "delete.dedent" }));
+    return true;
+  }
+
+  function stepIndent(dir) {
+    return function (v) {
+      const state = v.state;
+      const tree = CM.syntaxTree(state);
+      const doc = state.doc;
+      const head = state.selection.main.head;
+      if (itemAround(tree, doc, head)) return stepItems(v, dir);
+      const div = divIndentAt(state, tree, head);
+      if (div) {
+        const openerLine = doc.lineAt(div.opener.from);
+        const text = setDivIndent(div.fence, Math.max(0, div.em + dir * INDENT_STEP_EM));
+        if (text !== null) {
+          v.dispatch({ changes: { from: div.opener.from, to: openerLine.to, insert: text } });
+          return true;
+        }
+        return dropDiv(v, div.node, openerLine);
+      }
+      // Nothing to take off; nothing to set in inside a quote.
+      if (dir < 0 || inListOrQuote(tree, head)) return true;
+      return wrapInDiv(v, '::: {style="margin-left: ' + INDENT_STEP_EM + 'em"}');
+    };
+  }
+
+  // Greyed where a press would do nothing: Decrease out of any div the rows
+  // set in and out of a list, and both in a quote.
+  function indentRowOff(dir) {
+    return function () {
+      if (!view) return false;
+      const state = view.state;
+      const tree = CM.syntaxTree(state);
+      const head = state.selection.main.head;
+      if (itemAround(tree, state.doc, head) || divIndentAt(state, tree, head)) return false;
+      return dir < 0 || inListOrQuote(tree, head);
+    };
+  }
+
+  // The two rows, which the Indent row of the Paragraph menu and the Indent
+  // button of the row of favorites open. `run` is the toolbar's wrapper of
+  // a command (buildToolbar).
+  function indentMenuItems(run) {
+    return [
+      { name: "indent-less", icon: INDENT_LESS_ICON, tip: "Decrease indent", click: run(stepIndent(-1)), off: indentRowOff(-1), caret: true },
+      { name: "indent-more", icon: INDENT_MORE_ICON, tip: "Increase indent", click: run(stepIndent(1)), off: indentRowOff(1), caret: true },
     ];
   }
 
@@ -27509,7 +27703,10 @@
   // his asks of the same evening. The Alignment button at the head of that
   // group, left of the unordered list, his asks of 2026-11-26 ("implementa
   // el menú y añádelo a favorito", one button that opens the three, and
-  // "haz que el icono esté a la izquierda unordered list").
+  // "haz que el icono esté a la izquierda unordered list"). The Indent
+  // button right of it, one button that opens its two rows as Alignment
+  // opens its three, his pick of 2026-12-06 (B3 of design-indent-button.html).
+  // Both are the rows of the Paragraph menu that lead to those rows.
   //
   // Each button is a row of one of the menus found by its name: the same
   // glyph, the same name and key (in its tip), greyed and lit when the row
@@ -27522,7 +27719,7 @@
     "undo", "redo", "|",
     "mdm-zoom", "|",
     "mdm-text-font", "headings", "bold", "italic", "link", "|",
-    "alignment", "unordered-list", "ordered-list", "task-list", "code-block", "|",
+    "alignment", "indent", "unordered-list", "ordered-list", "task-list", "code-block", "|",
     "insert-equation", "insert-table", "insert-picture",
   ];
 
@@ -27969,13 +28166,17 @@
             { name: "ordered-list", icon: OLIST_ICON, tip: "Ordered list", click: run(toggleList(true)), caret: true },
             { name: "task-list", icon: TASK_ICON, tip: "Task list", key: "T", also: BLOCK_MOD, click: run(toggleTask), caret: true },
             { name: "quote", icon: QUOTE_ICON, tip: "Quote", click: run(toggleQuote), caret: true },
-            // How the lines stand: in a fenced div the page aligns as well
-            // (toggleDivAlign), after the blocks a line can be, before the
-            // ways out of one.
+            // How the lines stand: in a fenced div the page aligns and sets
+            // in as well (toggleDivAlign, stepIndent), after the blocks a
+            // line can be, before the ways out of one. Each a row that leads
+            // to its rows, as its button on the row of favorites opens them
+            // (the owner, 2026-12-06: "en paragraph que salga un solo indent
+            // que se despliega en los dos", and of the alignment's three
+            // rows, which stood in the menu itself, "eso mismo hay que
+            // hacérselo a alignment ... no es homogéneo").
             "|",
-          ])
-          .concat(alignmentMenuItems(run))
-          .concat([
+            { name: "alignment", icon: DIV_CENTER_ICON, tip: "Alignment", menu: alignmentMenuItems(run), caret: true },
+            { name: "indent", icon: INDENT_ICON, tip: "Indent", menu: indentMenuItems(run), caret: true },
             "|",
             { name: "line-break", tip: "Line break", bind: { key: "Shift-Enter" }, click: run(hardBreak), caret: true },
             { name: "leave-block", tip: "Out of the block", bind: { key: "Mod-Enter" }, click: run(leaveBlock), caret: true },
@@ -28251,10 +28452,6 @@
     outlineHead = [outlineItem, outlineItem.nextElementSibling];
     const byName = rowsByName(specs);
     byName.headings = { name: "headings", icon: HEADING_ICON, tip: "Heading", menu: headingMenuItems(), caret: true };
-    // And the three ways a line stands, one button over their rows (the
-    // owner, 2026-11-26: "que aparezca un solo botón que al ser clickeado,
-    // haga aparecer los tres"), in the glyph of the centred one.
-    byName.alignment = { name: "alignment", icon: DIV_CENTER_ICON, tip: "Alignment", menu: alignmentMenuItems(run), caret: true };
     favoritesBar = favoritesRow(byName);
     bar.appendChild(favoritesBar);
     // A press on the chrome must not take the focus off the text. The

@@ -682,7 +682,7 @@ What it does:
   menu with its key in its tip, greyed with nothing to do and naming
   itself under the pointer all the same: the outline, undo and redo, the
   zoom with its figure beside it, the font, the heading levels, bold,
-  italic and link, the three lists and the code block, equation, table and picture
+  italic and link, the alignment and the indent, the three lists and the code block, equation, table and picture
   (`mdm.favorites`; put away, the outline's button leads the
   words again and the zoom's figure stands at their right end, and a pane
   too narrow for the row gathers its last groups into a »). Page is the editor's own: the

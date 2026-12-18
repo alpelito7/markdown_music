@@ -2915,7 +2915,7 @@ test("what works where the caret is greys out while nobody is in the document, a
       assert.equal(c.greyed, live ? c.own : true, how + ": " + c.where + " " + c.name + (c.greyed ? " greyed" : " not greyed") + " with nobody in the document");
     }
     for (const name of Object.keys(LIVE_WITH_NOBODY)) assert.ok(all.some((c) => c.name === name), how + ": " + name + " is no longer on the bar");
-    for (const name of ["menu-format", "menu-paragraph", "menu-insert", "bold", "align-center", "alignment", "headings", "insert-table", "symbol-quarter"]) {
+    for (const name of ["menu-format", "menu-paragraph", "menu-insert", "bold", "align-center", "alignment", "indent", "indent-more", "headings", "insert-table", "symbol-quarter"]) {
       assert.ok(all.some((c) => c.name === name && c.greyed), how + ": " + name + " is not greyed");
     }
     // The pointer: the greyed words open nothing, the greyed buttons of the
@@ -2934,12 +2934,12 @@ test("what works where the caret is greys out while nobody is in the document, a
       await h.page.click('#app .mdm-toolbar button[data-type="' + name + '"]');
       await shut(name);
     }
-    for (const name of ["bold", "alignment", "headings", "insert-table", "code-block"]) {
+    for (const name of ["bold", "alignment", "indent", "headings", "insert-table", "code-block"]) {
       await h.page.click('#app .mdm-favorites button[data-type="' + name + '"]');
       await shut("the row's " + name);
     }
     await h.page.evaluate(() => {
-      document.querySelectorAll('#app .mdm-toolbar [data-type="align-center"], #app .mdm-toolbar [data-type="bold"], #app .mdm-toolbar [data-type="insert-rule"], #app .mdm-toolbar [data-type="symbol-quarter"], #app .mdm-toolbar [data-type="unordered-list"]').forEach((el) => el.click());
+      document.querySelectorAll('#app .mdm-toolbar [data-type="align-center"], #app .mdm-toolbar [data-type="indent-more"], #app .mdm-toolbar [data-type="bold"], #app .mdm-toolbar [data-type="insert-rule"], #app .mdm-toolbar [data-type="symbol-quarter"], #app .mdm-toolbar [data-type="unordered-list"]').forEach((el) => el.click());
     });
     await sleep(200);
     assert.equal(await docText(h.page), text, how + ": a greyed control wrote into the text");
@@ -4864,6 +4864,155 @@ test("the alignment rows leave the header, a div's edges and a list alone, keep 
       [(await barState(h.page, "align-left")).on, (await barState(h.page, "align-center")).on],
       [true, false]
     );
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+// The indent (the owner's picks of 2026-12-06 off design-indent-button.html,
+// B3 with I1): a div whose style sets its lines in by two em, written by
+// Increase indent round the blocks the selection touches, stepped by two em
+// a press either way and taken off with the last of it; an item nested and
+// lifted, as Tab and Shift+Tab do; nothing in a quote. A new div beside the
+// `:::` of another, aligned or set in, opens on the line after it with no
+// blank line between, which the page reads as a div all the same (Quarto
+// 1.11.9's Pandoc, 2026-12-06) and the editor drew as a row the page does
+// not have; beside text the blank line stays, which Pandoc needs.
+test("Increase and Decrease indent set the blocks in by a div's margin, step it and take it off, nest an item and leave a quote alone", { skip }, async () => {
+  const IN = (em) => '::: {style="margin-left: ' + em + 'em"}\n';
+  const cases = [
+    // A paragraph, all of it, whatever line the caret is on.
+    ["First line\nsecond line.\n\nNext.\n", "second", "indent-more", 1, IN(2) + "First line\nsecond line.\n:::\n\nNext.\n"],
+    // Two presses, two steps; back down, and the code goes with the last.
+    ["First line.\n\nNext.\n", "First", "indent-more", 2, IN(4) + "First line.\n:::\n\nNext.\n"],
+    [IN(4) + "X.\n:::\n", "X.", "indent-less", 1, IN(2) + "X.\n:::\n"],
+    [IN(2) + "X.\n:::\n", "X.", "indent-less", 1, "X.\n"],
+    [IN(1.5) + "X.\n:::\n", "X.", "indent-more", 1, IN(3.5) + "X.\n:::\n"],
+    [IN(1) + "X.\n:::\n", "X.", "indent-less", 1, "X.\n"],
+    // What else the code says stays, in the style and out of it.
+    ['::: {lang="es" style="margin-left: 2em"}\nX.\n:::\n', "X.", "indent-less", 1, '::: {lang="es"}\nX.\n:::\n'],
+    ['::: {style="color: red; margin-left: 2em"}\nX.\n:::\n', "X.", "indent-more", 1, '::: {style="color: red; margin-left: 4em"}\nX.\n:::\n'],
+    ['::: {style="color: red; margin-left: 2em"}\nX.\n:::\n', "X.", "indent-less", 1, '::: {style="color: red"}\nX.\n:::\n'],
+    // Text straight under the closer stays a paragraph of its own.
+    [IN(2) + "Closing.\n:::\nNext.\n", "Closing", "indent-less", 1, "Closing.\n\nNext.\n"],
+    // In an aligned div, a div of its own inside it, with no blank lines.
+    ["::: {.text-center}\nX.\n:::\n", "X.", "indent-more", 1, "::: {.text-center}\n" + IN(2) + "X.\n:::\n:::\n"],
+    // A margin in another unit is the writer's: a div inside it, and
+    // nothing taken off it.
+    ['::: {style="margin-left: 20px"}\nX.\n:::\n', "X.", "indent-more", 1, '::: {style="margin-left: 20px"}\n' + IN(2) + "X.\n:::\n:::\n"],
+    ['::: {style="margin-left: 20px"}\nX.\n:::\n', "X.", "indent-less", 1, '::: {style="margin-left: 20px"}\nX.\n:::\n'],
+    // A blank line over the opener after text, which Pandoc needs.
+    ["# Title\nText.\n", "Text", "indent-more", 1, "# Title\n\n" + IN(2) + "Text.\n:::\n"],
+    // On an empty line: a div with the line in it.
+    ["Text.\n\n\n", null, "indent-more", 1, "Text.\n\n" + IN(2) + "\n:::\n"],
+    // Out of any div, Decrease does nothing.
+    ["Plain.\n", "Plain", "indent-less", 1, "Plain.\n"],
+    // An item nests under the one above and comes back out.
+    ["- one\n- two\n", "two", "indent-more", 1, "- one\n  - two\n"],
+    ["- one\n  - two\n", "two", "indent-less", 1, "- one\n- two\n"],
+    ["1. one\n2. two\n", "two", "indent-more", 1, "1. one\n   1. two\n"],
+    // In a quote, nothing.
+    ["> quoted\n", "quoted", "indent-more", 1, "> quoted\n"],
+    ["> quoted\n", "quoted", "indent-less", 1, "> quoted\n"],
+  ];
+  for (const [text, needle, name, times, want] of cases) {
+    const pos = needle === null ? text.length - 1 : text.indexOf(needle) + 1;
+    const out = await buttonOn(text, pos, name, times);
+    assert.equal(out.text, want, name + (times > 1 ? " x" + times : "") + " on " + JSON.stringify(text));
+  }
+  // The alignment's rows, which write a div the same way, with no blank
+  // line beside the ::: of another either: in a div that sets its lines in,
+  // and under the closer of one beside it.
+  const twins = [
+    [IN(2) + "X.\n:::\n", "X.", "align-center", IN(2) + "::: {.text-center}\nX.\n:::\n:::\n"],
+    ["::: {.text-end}\nA.\n:::\nB.\n", "B.", "align-center", "::: {.text-end}\nA.\n:::\n::: {.text-center}\nB.\n:::\n"],
+    ["::: {.text-end}\nA.\n:::\nB.\n", "B.", "indent-more", "::: {.text-end}\nA.\n:::\n" + IN(2) + "B.\n:::\n"],
+  ];
+  for (const [text, needle, name, want] of twins) {
+    const out = await buttonOn(text, text.indexOf(needle) + 1, name);
+    assert.equal(out.text, want, name + " on " + JSON.stringify(text));
+  }
+  // What was written with no blank line is a div to the editor: its code
+  // out of sight off the caret, and the row that wrote it takes it off.
+  const h = await open({ text: "::: {.text-end}\nA.\n:::\n::: {.text-center}\nB.\n:::\n\nEnd.\n", scores: 0 });
+  try {
+    await setSelection(h.page, await posOf(h.page, "End"));
+    await sleep(200);
+    const shown = await h.page.evaluate(() => Array.from(document.querySelectorAll("#app .cm-content > .cm-line")).filter((l) => l.getBoundingClientRect().height > 1).map((l) => l.textContent));
+    assert.deepEqual(shown, ["A.", "B.", "", "End.", ""], "the code of two divs, one under the other, is not out of sight");
+    await setSelection(h.page, (await posOf(h.page, "B.")) + 1);
+    await pressBar(h.page, "align-center");
+    await sleep(150);
+    assert.equal(await docText(h.page), "::: {.text-end}\nA.\n:::\nB.\n\nEnd.\n");
+    assert.deepEqual(h.errors, []);
+  } finally {
+    await h.close();
+  }
+});
+
+// Where the rows stand and what they say: in the Paragraph menu one row
+// for the alignment and one for the indent, each leading to its rows (the
+// owner, 2026-12-06: "en paragraph que salga un solo indent que se
+// despliega en los dos", and of the alignment's rows, which stood in the
+// menu itself, "no es homogéneo"); the Indent row in the lines of the I1
+// glyph without its triangle, its two rows with it, pointing the way the
+// lines go. Decrease is greyed where there is nothing to take off, both in
+// a quote; in an item and in a div that sets its lines in, both work.
+test("the Paragraph menu has one Alignment row and one Indent row, each over its rows, and the indent's rows grey where they have nothing to do", { skip }, async () => {
+  const text = "Plain.\n\n" + '::: {style="margin-left: 2em"}\nSet in.\n:::\n' + "\n- an item\n\n> quoted\n";
+  const h = await open({ text, scores: 0 });
+  try {
+    const said = [];
+    for (const name of ["alignment", "align-left", "align-center", "align-right", "indent", "indent-less", "indent-more"]) {
+      const s = await barState(h.page, name);
+      said.push([name, s.kind, s.under, s.name, s.key]);
+    }
+    assert.deepEqual(said, [
+      ["alignment", "row", "menu-paragraph", "Alignment", null],
+      ["align-left", "row", "menu-paragraph", "Left-aligned text", null],
+      ["align-center", "row", "menu-paragraph", "Centered text", null],
+      ["align-right", "row", "menu-paragraph", "Right-aligned text", null],
+      ["indent", "row", "menu-paragraph", "Indent", null],
+      ["indent-less", "row", "menu-paragraph", "Decrease indent", null],
+      ["indent-more", "row", "menu-paragraph", "Increase indent", null],
+    ]);
+    // The rows that lead to the others, and the two they lead to.
+    const sub = await h.page.evaluate(() =>
+      ["alignment", "indent"].map((name) => {
+        const row = document.querySelector('#app .mdm-word[data-type="menu-paragraph"] + .mdm-menu > .mdm-menu__group > button[data-type="' + name + '"]');
+        return row ? Array.from(row.parentNode.querySelectorAll(":scope > .mdm-menu > [data-type]")).map((el) => el.getAttribute("data-type")) : null;
+      })
+    );
+    assert.deepEqual(sub, [
+      ["align-left", "align-center", "align-right"],
+      ["indent-less", "indent-more"],
+    ]);
+    // The glyphs: the Alignment row wears Centered text's, the Indent row
+    // the lines alone, and each of its rows the lines and a triangle.
+    const glyph = async (name) => (await barState(h.page, name)).glyph;
+    assert.equal(await glyph("alignment"), await glyph("align-center"));
+    const lines = (await glyph("indent")).replace(/^<svg[^>]*>|<\/svg>$/g, "");
+    assert.match(lines, /^(<rect [^>]*><\/rect>){4}$/, "the Indent row's glyph is not the four lines alone");
+    for (const [name, tip] of [
+      ["indent-less", "M4.9 5.2v5.4L1.3 7.9Z"],
+      ["indent-more", "M1.3 5.2v5.4L4.9 7.9Z"],
+    ]) {
+      const g = await glyph(name);
+      assert.ok(g.includes(lines), name + " does not draw the Indent row's lines");
+      assert.ok(g.includes('d="' + tip + '"'), name + " does not point the way its lines go");
+    }
+    // Greyed by where the caret is.
+    const offAt = async (needle) => {
+      await h.page.keyboard.press("Escape");
+      await setSelection(h.page, (await posOf(h.page, needle)) + 1);
+      await pressBar(h.page, "menu-paragraph");
+      return [(await barState(h.page, "indent-less")).off, (await barState(h.page, "indent-more")).off];
+    };
+    assert.deepEqual(await offAt("Plain"), [true, false], "in a paragraph");
+    assert.deepEqual(await offAt("Set in"), [false, false], "in a div set in");
+    assert.deepEqual(await offAt("an item"), [false, false], "in an item");
+    assert.deepEqual(await offAt("quoted"), [true, true], "in a quote");
     assert.deepEqual(h.errors, []);
   } finally {
     await h.close();
@@ -7151,9 +7300,8 @@ const MENUS = {
     "task-list",
     "quote",
     "|",
-    "align-left",
-    "align-center",
-    "align-right",
+    ["alignment", ["align-left", "align-center", "align-right"]],
+    ["indent", ["indent-less", "indent-more"]],
     "|",
     "line-break",
     "leave-block",
@@ -7325,9 +7473,10 @@ const ROWS = [
   ["ordered-list", "Ordered list", null, null, true],
   ["task-list", "Task list", "Ctrl+Shift+T", "\u2325\u2318T", true],
   ["quote", "Quote", null, null, true],
-  ["align-left", "Left-aligned text", null, null, true],
-  ["align-center", "Centered text", null, null, true],
-  ["align-right", "Right-aligned text", null, null, true],
+  // Each over its rows, which the test of the indent names
+  // (webview-editing, "the Paragraph menu has one Alignment row").
+  ["alignment", "Alignment", null, null, true],
+  ["indent", "Indent", null, null, true],
   ["line-break", "Line break", "Shift+Enter", "\u21e7Return", false],
   ["leave-block", "Out of the block", "Ctrl+Enter", "\u2318Return", false],
   ["insert-equation", "Equation", null, null, true],

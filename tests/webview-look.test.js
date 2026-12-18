@@ -2028,9 +2028,12 @@ test("every button and every row draws a glyph of its own, and the row of the sc
   const seen = new Map();
   // A control in two places draws one glyph in both: a button of the row of
   // favorites and the row of a menu it is, under the same name, and the
-  // levels' button with the first of the levels; the outline's button and
-  // its row of Page below. The row is read put away, as the harness opens.
-  const twin = { headings: "heading-1" };
+  // levels' button with the first of the levels, and the Alignment button
+  // with the first of its sides, whichever of the two comes first in the
+  // page (the Heading row of the Paragraph menu has stood before the levels
+  // since 2026-12-07); the outline's button and its row of Page below. The
+  // row is read put away, as the harness opens.
+  const twin = { headings: "heading-1", "heading-1": "headings", alignment: "align-center", "align-center": "alignment" };
   for (const g of glyphs) {
     if (g.name === "page-outline") {
       assert.equal(seen.get(g.svg), "outline", "the outline's row does not draw the outline's glyph");
@@ -8223,9 +8226,9 @@ test("the names of a menu stand in one column and its keys at one edge, the glyp
     ["menu-edit", 12, 11, 4],
     ["menu-format", 9, 4, 9],
     // Paragraph: the levels, the code block, the lists and the quote, the
-    // three sides of a div's text (2026-11-27, each with its glyph and no
-    // key), and the two ways out of a line.
-    ["menu-paragraph", 17, 11, 9],
+    // Alignment row and the Indent row, each opening rows of its own, and
+    // the two ways out of a line.
+    ["menu-paragraph", 16, 11, 8],
     ["menu-insert", 7, 0, 7],
     // Page: the outline, the row of favorites (no glyph yet), the zoom, the
     // five of the look, Show code, and Wrap code, with no glyph yet either
