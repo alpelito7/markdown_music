@@ -1,7 +1,7 @@
 {
   "name": "mdm-vendor-src",
   "private": true,
-  "description": "Builds media/vendor/cm6/cm6.bundle.js: CodeMirror 6, KaTeX and the MDM Lezer extensions in one file. The editor runtime never needs this directory; only `npm run vendor` does.",
+  "description": "Builds media/vendor/cm6/cm6.bundle.js: CodeMirror 6, KaTeX and the MDM Lezer extensions in one file; and the export's katex.min.js in both render trees, from the same KaTeX with the same change (katex-rows.js). The editor runtime never needs this directory; only `npm run vendor` does.",
   "type": "module",
   "scripts": {
     "vendor": "node build.js",

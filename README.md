@@ -1065,6 +1065,8 @@ run time is plain JS with no build step. `VERSIONS.json` beside the bundle
 says what went in. The decisions behind the engine change, and the ones
 still open for review, are in `vscode-mdm/docs/cm6-migration.md`.
 
+The same build makes the export's `katex.min.js`, in both render trees, from the same KaTeX with the same one change, and copies KaTeX's stylesheet and fonts beside it: the rows of amsmath's line environments are stacked by TeX's rule, which KaTeX leaves out (`vscode-mdm/vendor-src/katex-rows.js`), so the editor and the page run one KaTeX and set a formula of several lines as LaTeX does.
+
 Editor limitations: no editing notes by dragging them with the mouse (the
 dragging API of abcjs is the identified route; untested); CodeMirror draws
 only the part of the document in view, so a score that scrolls far off screen

@@ -65,8 +65,15 @@ function abcjsCacheName(abc, ink, staff, face) {
 
 // And a KaTeX formula: the recipe, the mode (I inline, D display), the TeX
 // and the ink of the side (the body ink, not the svg ink of an engraving).
+// The recipe is read out of mdm.lua, where it is bumped whenever KaTeX draws
+// differently: a copy of it written here had to be found and moved by hand
+// at every bump, and one left behind makes the tests of the cache look for
+// a file nothing writes.
+const KATEX_RECIPE = fs
+  .readFileSync(path.join(ROOT, "_extensions", "mdm", "mdm.lua"), "utf8")
+  .match(/^local KATEX_RECIPE = "([^"]+)"$/m)[1];
 function katexCacheName(mode, tex, ink) {
-  return sha1("katex 3 " + mode + "\n" + tex + "\n" + (ink || "#24292e"));
+  return sha1(KATEX_RECIPE + " " + mode + "\n" + tex + "\n" + (ink || "#24292e"));
 }
 
 function runMdm(args, cwd) {

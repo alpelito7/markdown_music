@@ -129,6 +129,8 @@ lines. Vditor's 24 MB directory is removed at the end (its KaTeX 0.16 and
 highlight.js are replaced; abcjs 5.10.3 inside it is no longer needed
 because abcjs 6 is already vendored for the player and can render too).
 
+Since 2026-12-05 the same script also builds the export's `katex.min.js` in both render trees, from the same KaTeX with the one change D24 describes, and copies KaTeX's stylesheet and fonts beside it.
+
 Multicursor: `EditorState.allowMultipleSelections`, `drawSelection`,
 `rectangularSelection`, `crosshairCursor`, `searchKeymap` (Ctrl+D,
 Ctrl+Shift+L), `defaultKeymap` (Ctrl+Alt+Up/Down add carets, Escape
@@ -317,7 +319,7 @@ D7. Front matter shown: **literal YAML lines at the top, `---` visible and
 
 D8. Vendor build: **`vscode-mdm/vendor-src/`** (esbuild, lockfile, `npm run
   vendor`); the bundle, KaTeX's stylesheet and fonts are committed under
-  `media/vendor/cm6/`, the runtime stays plain JS.
+  `media/vendor/cm6/`, the runtime stays plain JS. Since 2026-12-05 the same build writes the export's `katex.min.js`, with KaTeX's stylesheet and fonts, into both render trees (D24).
 
 D9. Migration: **in place on the branch**, Vditor removed, the suite
   rebuilt (`tests/webview-editing`, `-look`, `-player`).
@@ -682,6 +684,8 @@ D23. **Alt+Z wraps the cards of source, with the focus anywhere in the
   export carries it, so the page and the paper wrap where the editor does.
   Pinned in `webview-narrow.test.js`, `extension-host.test.js` and
   `html.test.js`.
+
+D24. **KaTeX stacks amsmath's rows as TeX does** (2026-12-05). KaTeX 0.18.4 sets the rows of aligned, align, gathered, gather, alignedat, alignat and split on their struts and `\jot` but without TeX's `\lineskip`, so two rows that reach past their struts (a subscript with a comma under a prime is enough) came out a point closer than LaTeX sets them, and it took a `\\[len]` there as an array takes it, where amsmath adds it under the row. Both are changed in KaTeX's own source as the vendor build loads it (`vendor-src/katex-rows.js`, exact-text edits that stop the build if KaTeX's code has moved), with the skips each environment stacks its rows by carried in KaTeX's options, since TeX's depend on where the environment stands: an array's cells have none, and amsmath opens them up by `\jot` once. The export's `katex.min.js` in both render trees is built by `build.js` from that same source instead of being copied from KaTeX's dist, so the editor and the page run one KaTeX. The arrays, the matrices, `cases`, `CD`, rows ruled by `\hline`, `\arraystretch` and script style are left as KaTeX draws them; the first three already matched TeX, and what the rest differ by is in `katex-rows.js` and in `tests/README.md` (KRP1 to KRP7). A new KaTeX goes in through `npm run vendor` and nothing else: a dist file copied over the render trees would undo the change, which `tests/katex-rows.test.js`, holding every copy to TeX's numbers, is there to catch.
 
 Found on the way and settled:
 inside VS Code the workbench replays Ctrl+Z into the page as

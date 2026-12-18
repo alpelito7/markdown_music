@@ -76,6 +76,8 @@ and standalone (`katex.min.js`, `katex.min.css`, the woff2 fonts) under
 `_extensions/mdm/resources/katex/` and the extension's copy of the filter,
 `vscode-mdm/render/mdm/resources/katex/`.
 
+Its code is changed for one thing, the same in the bundle and in both `katex.min.js`: the rows of amsmath's line environments (`aligned`, `align`, `gathered` and the rest) are stacked by TeX's `\lineskip` rule, which KaTeX leaves out, with the skips each one takes from where it stands, and a `\\[len]` between them is added under its row, as amsmath adds it, so they come out as far apart as LaTeX sets them. The change and the measurements behind it are in `vscode-mdm/vendor-src/katex-rows.js`; the build script there applies it to KaTeX's source and builds the bundle and both `katex.min.js` from the result. The stylesheet and the fonts are KaTeX's own, unchanged.
+
 ## Latin Modern Roman 2.004
 
 The face the text of a document is set in when `mdm.textFont` is `roman`, in

@@ -2228,8 +2228,10 @@ end
 -- that fallback's face.
 
 -- Bumped whenever the page below changes shape: a warm cache would
--- otherwise keep serving formulas measured under the old recipe.
-local KATEX_RECIPE = "katex 3"
+-- otherwise keep serving formulas measured under the old recipe. And
+-- whenever KaTeX draws differently: 4 is the rows of amsmath's line
+-- environments set by TeX's \lineskip (vscode-mdm/vendor-src/katex-rows.js).
+local KATEX_RECIPE = "katex 4"
 
 local katex_assets = nil
 local function read_katex()
