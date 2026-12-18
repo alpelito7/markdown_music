@@ -26069,6 +26069,17 @@
     '<svg viewBox="0 0 16 16"><path d="M9.65 7.855A2.5 1.8 -20 1 0 14.35 6.145A2.5 1.8 -20 1 0 9.65 7.855z"/><path d="M1.2 9.6C3.8 13 8.4 13 11 9.9C8.4 11.9 3.8 11.9 1.2 9.6z"/></svg>';
   const TIE_AFTER_ICON =
     '<svg viewBox="0 0 16 16"><path d="M1.65 7.855A2.5 1.8 -20 1 0 6.35 6.145A2.5 1.8 -20 1 0 1.65 7.855z"/><path d="M14.8 9.6C12.2 13 7.6 13 5 9.9C7.6 11.9 12.2 11.9 14.8 9.6z"/></svg>';
+  // The two lines of the Keys face that stand for both sides of a thing
+  // (scoreKeysFace). A tie to either side: two notes tied, the stems down
+  // and the tie over the heads, as a score writes it. Not the two heads over
+  // their tie, nor a head with a tie to each side, which would follow from
+  // the two glyphs above: at 16px the first is a smiling face and the second
+  // a moustache (drawn and looked at, 2026-12-17). A bar to either side: the
+  // barline, and the plus on both its sides.
+  const TIE_SIDES_ICON =
+    '<svg viewBox="0 0 16 16"><ellipse cx="3.6" cy="7.6" rx="2.4" ry="1.75" transform="rotate(-20 3.6 7.6)"/><rect x="1.27" y="7.9" width="1.3" height="6.9" rx=".4"/><ellipse cx="12.6" cy="7.6" rx="2.4" ry="1.75" transform="rotate(-20 12.6 7.6)"/><rect x="10.27" y="7.9" width="1.3" height="6.9" rx=".4"/><path d="M3.2 5C5.4 .6 10.8 .6 13 5C10.8 2.6 5.4 2.6 3.2 5z"/></svg>';
+  const BAR_SIDES_ICON =
+    '<svg viewBox="0 0 16 16"><path d="M7.35 2.5h1.3v11h-1.3z"/><path d="M2.45 5.9h1.2v1.5h1.5v1.2h-1.5v1.5h-1.2V8.6H.95V7.4h1.5zM12.35 5.9h1.2v1.5h1.5v1.2h-1.5v1.5h-1.2V8.6h-1.5V7.4h1.5z"/></svg>';
   // Play/pause: the triangle and the two bars of the player's own button,
   // which wears one or the other by whether the tune sounds, side by side
   // here, since Space does both and the row is named for both (the owner's
@@ -26524,8 +26535,12 @@
   function keyLabel(bind) {
     const k = keyParts(bind);
     // A key held with another, `with`, as the natural's two arrows are: the
-    // two with a plus between, Shift+↑+↓.
-    return modsLabel(k) + keyName(k.key, k.mac) + (bind.with ? "+" + keyName(bind.with, k.mac) : "");
+    // two with a plus between on a PC, whose every joint is one,
+    // Shift+↑+↓, and with nothing between on a Mac, ⇧↑↓, where no key of
+    // the panel shows a plus (the owner, 2026-12-17: "no pongas + en los
+    // shortcuts"). Two keys that are one or the other have a slash
+    // (keysLabel), so the two are not read for each other.
+    return modsLabel(k) + keyName(k.key, k.mac) + (bind.with ? (k.mac ? "" : "+") + keyName(bind.with, k.mac) : "");
   }
 
   // Two keys that differ in their modifiers alone, written as one the way
@@ -26667,15 +26682,16 @@
   }
 
   // The keys a legend names (menuRow). Two that differ by the key alone are
-  // written with what they share once, Ctrl+↑ ↓, a run of digits by its
-  // two ends, Ctrl+0…7, and two runs that differ by a modifier (`or`) as
-  // one, Ctrl/Alt+1…7 (eitherLabel).
+  // written with what they share once and a slash between, Ctrl+↑/↓, as
+  // the name of the line has one (the owner, 2026-12-17; a space until
+  // then), a run of digits by its two ends, Ctrl+0…7, and two runs that
+  // differ by a modifier (`or`) as one, Ctrl/Alt+1…7 (eitherLabel).
   function keysLabel(keys) {
     const first = keys.or ? eitherLabel(keys.first, keys.or) : keyLabel(keys.first);
     if (keys.to) return first + "\u2026" + keys.to;
     // Two sides and no more, Ctrl/Alt+B (the Keys face's pairs).
     if (!keys.then) return first;
-    return first + " " + (KEY_SIGNS[keys.then] || keys.then);
+    return first + "/" + (KEY_SIGNS[keys.then] || keys.then);
   }
 
   // One row of a menu, or of the score panel: its glyph, where the panel it
@@ -27249,12 +27265,14 @@
     // keys read off the rows so that the line cannot name others: the
     // owner's ask of 2026-11-22 ("compacta ... Tie to the left/right, Add
     // bar to the left/right"). Here only: in the menu and on the Buttons
-    // face each side is a control of its own. No glyph, as the note's and
-    // the rest's lines have none, where each of the two rows wears its own.
-    const pair = function (name, tip, left, right) {
+    // face each side is a control of its own, with its own glyph. The line
+    // wears one for the two, and neither side's: the tie's is the owner's
+    // ask of 2026-12-17 ("ponle algún iconito a la ligadura"), and the
+    // barline's, its twin, came with it.
+    const pair = function (name, tip, icon, left, right) {
       const a = row(left);
       const b = row(right);
-      return a && b ? { name: name, tip: tip, keys: { first: a.bind, or: b.bind } } : null;
+      return a && b ? { name: name, tip: tip, icon: icon, keys: { first: a.bind, or: b.bind } } : null;
     };
     // The two that take out, the row with its glyph first and the other
     // under it: on a PC Take out and then Take out and move left, as they
@@ -27290,9 +27308,9 @@
       row("score-flat"),
       row("score-natural"),
       "|",
-      pair("score-keys-ties", "Tie to the left/right", "score-tie-before", "score-tie-after"),
+      pair("score-keys-ties", "Tie to the left/right", TIE_SIDES_ICON, "score-tie-before", "score-tie-after"),
       { title: "Bars" },
-      pair("score-keys-bars", "Add bar to the left/right", "score-bar-before", "score-bar-after"),
+      pair("score-keys-bars", "Add bar to the left/right", BAR_SIDES_ICON, "score-bar-before", "score-bar-after"),
       { title: "Move" },
       row("score-keys-across"),
       row("score-keys-step"),

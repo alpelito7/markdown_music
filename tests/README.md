@@ -11537,6 +11537,15 @@ Run on this state: `score-bars.test.js` whole, 148 of 148; of `webview-score-mod
 
 Left open, in Pending: S28.
 
+### The keys of the score panel with a slash, and a glyph for the tie (2026-12-17)
+
+The owner, on the Keys face on his Mac: "no pongas + en los shortcuts, cuando hayan left/right pon <- / -> es decir usa el / también", and "ponle algún iconito a la ligadura".
+
+- Two keys that are one or the other have a slash between them where they had a space, ←/→, ⌘↑/↓, Ctrl+Shift+←/→ (`keysLabel`), in the Score menu and on the Keys face, as the names of their lines have one and as ⌃/⌥L had. With it goes the plus of the natural's two arrows on a Mac, ⇧↑↓ (`keyLabel`): it was there to tell two keys held together from two that are one or the other, and the slash does that now. On a PC it stays Shift+↑+↓, every joint there being a plus, and so it is on the pad and in the menu of each platform.
+- Tie to the left/right wears two notes tied, stems down and the tie over them (`TIE_SIDES_ICON`). The two heads over their tie read as a smiling face at 16 px, and a head with a tie to each side as a moustache (`tests/tmp/keys-slash/glyphs.js` draws them). Mine, as its twin, the other line that stands for two rows: Add bar to the left/right wears the barline with a plus on both its sides (`BAR_SIDES_ICON`). Note to the left/right and Rest to the left/right, which have no row of their own for each side, keep none.
+
+Tests: the tables of SM119 (`webview-score-mode.test.js`) and of *the rows under Notes, Bars and Move and select...* (`webview-editing.test.js`) have the new keys on both platforms, and SM119 asks that the line of a pair wears a glyph and neither side's. Seen to fail on a copy with the tests and without the change, each on its own table. No mutation round, by the owner's rule for a fix of this size. The panel is 271 px wide on a Mac, as it was. Looked at in the harness as a Mac, dark and light; not seen in a VS Code window.
+
 ## Pending
 
 1. A long line of code is whole on both surfaces and each of them now

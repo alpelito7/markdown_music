@@ -9930,7 +9930,10 @@ test("the score panel has two faces, Buttons and Keys, chosen by the two words a
 // line under it, where a PC has them the other way round (the owner's calls
 // of 2026-11-22). The two sides of a tie and of a barline are one line each,
 // as a note's are (his ask of the same day), where the menu has a row for
-// each.
+// each, and each of the two wears a glyph of its own, neither side's (his
+// ask of 2026-12-17, "ponle algun iconito a la ligadura"). A slash stands
+// between two keys that are one or the other, and on a Mac nothing between
+// two held together (the same day: "no pongas + en los shortcuts").
 const KEYS_FACE = [
   "# Notes",
   ["score-keys-note", "Note of given length", "1\u20267", "1\u20267", true],
@@ -9948,20 +9951,20 @@ const KEYS_FACE = [
   ["score-dot", "Dot", ".", ".", true],
   ["score-sharp", "Sharp", "Shift+\u2191", "\u21e7\u2191", true],
   ["score-flat", "Flat", "Shift+\u2193", "\u21e7\u2193", true],
-  ["score-natural", "Natural", "Shift+\u2191+\u2193", "\u21e7\u2191+\u2193", true],
+  ["score-natural", "Natural", "Shift+\u2191+\u2193", "\u21e7\u2191\u2193", true],
   "|",
-  ["score-keys-ties", "Tie to the left/right", "Ctrl/Alt+L", "\u2303/\u2325L", false],
+  ["score-keys-ties", "Tie to the left/right", "Ctrl/Alt+L", "\u2303/\u2325L", true],
   "# Bars",
-  ["score-keys-bars", "Add bar to the left/right", "Ctrl/Alt+B", "\u2303/\u2325B", false],
+  ["score-keys-bars", "Add bar to the left/right", "Ctrl/Alt+B", "\u2303/\u2325B", true],
   "# Move",
-  ["score-keys-across", "Move left/right", "\u2190 \u2192", "\u2190 \u2192", false],
-  ["score-keys-step", "Step up/down", "\u2191 \u2193", "\u2191 \u2193", false],
-  ["score-keys-staff", "Staff above/below", "Ctrl+\u2191 \u2193", "\u2318\u2191 \u2193", false],
-  ["score-keys-line", "Line above/below", "Ctrl+Shift+\u2191 \u2193", "\u21e7\u2318\u2191 \u2193", false],
+  ["score-keys-across", "Move left/right", "\u2190/\u2192", "\u2190/\u2192", false],
+  ["score-keys-step", "Step up/down", "\u2191/\u2193", "\u2191/\u2193", false],
+  ["score-keys-staff", "Staff above/below", "Ctrl+\u2191/\u2193", "\u2318\u2191/\u2193", false],
+  ["score-keys-line", "Line above/below", "Ctrl+Shift+\u2191/\u2193", "\u21e7\u2318\u2191/\u2193", false],
   "# Selection",
-  ["score-keys-select", "Select", "Shift+\u2190 \u2192", "\u21e7\u2190 \u2192", false],
-  ["score-keys-select-parts", "Select in every part", "Ctrl+Shift+\u2190 \u2192", "\u21e7\u2318\u2190 \u2192", false],
-  ["score-keys-parts", "Part above/below", "Ctrl+Shift+\u2191 \u2193", "\u21e7\u2318\u2191 \u2193", false],
+  ["score-keys-select", "Select", "Shift+\u2190/\u2192", "\u21e7\u2190/\u2192", false],
+  ["score-keys-select-parts", "Select in every part", "Ctrl+Shift+\u2190/\u2192", "\u21e7\u2318\u2190/\u2192", false],
+  ["score-keys-parts", "Part above/below", "Ctrl+Shift+\u2191/\u2193", "\u21e7\u2318\u2191/\u2193", false],
   ["score-keys-pick", "Add/remove part", "Ctrl+Shift+Space", "\u21e7\u2318Space", false],
   "|",
   ["score-select-all", "Select all scores", "Ctrl+A", "\u2318A", false],
@@ -10013,6 +10016,15 @@ test("the Keys face names every key of the mode as the bar writes it, and a key 
     // The line of the seven figures wears the quarter note's glyph, the very
     // one of the quarter's row.
     assert.equal(said.find((l) => l.line === "score-keys-note").glyph, (await barState(h.page, "score-note-3")).glyph, where + ": the line of the figures does not wear the quarter note");
+    // The line of a tie's two sides and of a barline's wears neither side's
+    // glyph: one side's would say the line is that side's alone.
+    for (const [pair, sides] of [
+      ["score-keys-ties", ["score-tie-before", "score-tie-after"]],
+      ["score-keys-bars", ["score-bar-before", "score-bar-after"]],
+    ]) {
+      const glyph = said.find((l) => l.line === pair).glyph;
+      for (const side of sides) assert.notEqual(glyph, (await barState(h.page, side)).glyph, where + ": " + pair + " wears the glyph of " + side);
+    }
     const rows = await h.page.$$eval(
       '#app .mdm-toolbar [data-type="score-notes"] + .mdm-menu > [data-type], #app .mdm-toolbar [data-type="score-bars"] + .mdm-menu > [data-type], #app .mdm-toolbar [data-type="score-moves"] + .mdm-menu > [data-type]',
       (els) => els.map((el) => el.getAttribute("data-type"))
