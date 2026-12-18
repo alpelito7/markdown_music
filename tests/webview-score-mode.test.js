@@ -10475,6 +10475,66 @@ test("`.` puts a dot on the cursor's note, rest or chord and takes it off, the f
 const SIGNS = ["Words.", "", "```abc", "X:1", "M:4/4", "L:1/4", "K:C", "F D F A | [CE] G z B |]", "```", ""].join("\n");
 
 // Shift with Up a sharp on the head the cursor stands on, with Down a flat,
+// with the two together a natural, whichever goes down first: that sign, and
+// nothing on any other note. The owner's call of 2026-12-17, with three
+// pictures of two eighths on C in a bar: a sharp on the first, the natural
+// the second was given ("no quiero que suceda como en img2"), and the sharp
+// alone. The key reads the head as it stands: the sign it wears is taken
+// off, and over any other the key's is written, whatever it wore before.
+test("Shift with Up, with Down and with the two together write a sharp, a flat and a natural on the cursor's head and nothing on any other note, take off the one it wears, and write over another (SM133)", { skip }, async () => {
+  const h = await open({ text: SIGNS.replace("F D F A | [CE] G z B |]", "C/C/ z | C/ ^C/ z |]"), scores: 1, seed: { settings: { scorePanel: "shown" } } });
+  await pressMode(h.page);
+  const line = async () => (await docText(h.page)).split("\n")[7];
+  const lit = async () => (await padLit(h.page)).filter((n) => /^score-(sharp|flat|natural)$/.test(n));
+  const sharp = () => chord(h.page, ["Shift"], "ArrowUp");
+  const flat = () => chord(h.page, ["Shift"], "ArrowDown");
+  const natural = () => bothArrows(h.page, "ArrowUp");
+  const stand = async (i) => {
+    const hs = await heads(h.page, 0);
+    await h.page.mouse.click(hs[i].x, hs[i].y);
+    await sleep(150);
+  };
+  const run = async (steps) => {
+    for (const [key, text, signs] of steps) {
+      await key();
+      await sleep(200);
+      assert.equal(await line(), text);
+      assert.deepEqual(await lit(), signs, "lit on " + text);
+    }
+  };
+  await stand(0);
+  await run([
+    [sharp, "^C/C/ z | C/ ^C/ z |]", ["score-sharp"]],
+    [sharp, "C/C/ z | C/ ^C/ z |]", []],
+    [flat, "_C/C/ z | C/ ^C/ z |]", ["score-flat"]],
+    [natural, "=C/C/ z | C/ ^C/ z |]", ["score-natural"]],
+    [sharp, "^C/C/ z | C/ ^C/ z |]", ["score-sharp"]],
+  ]);
+  // The C after it, read with the sharp, wears none.
+  await stand(1);
+  assert.deepEqual(await lit(), []);
+  await run([
+    [natural, "^C/=C/ z | C/ ^C/ z |]", ["score-natural"]],
+    [natural, "^C/C/ z | C/ ^C/ z |]", []],
+  ]);
+  // A sharp that was the reader's, a flat over it, the flat again and a
+  // sharp: what the head wore before is not given back, and not counted.
+  await stand(3);
+  await run([
+    [flat, "^C/C/ z | C/ _C/ z |]", ["score-flat"]],
+    [flat, "^C/C/ z | C/ C/ z |]", []],
+    [flat, "^C/C/ z | C/ _C/ z |]", ["score-flat"]],
+    [sharp, "^C/C/ z | C/ ^C/ z |]", ["score-sharp"]],
+  ]);
+  assert.deepEqual(await notices(h.page), []);
+  assert.deepEqual(h.errors, []);
+  await h.close();
+});
+
+// The keys as they were until then, which looked after the notes after the
+// head, as the mode that will look after the music is to
+// (SCORE_KEEPS_MUSIC): Shift with Up a sharp on the head the cursor stands
+// on, with Down a flat,
 // with the two together a natural, whichever goes down first; the same sign
 // again takes it off, and the F after it in its bar keeps its pitch, given a
 // natural while the first has a sign and none once it has none again. The
@@ -10483,8 +10543,8 @@ const SIGNS = ["Words.", "", "```abc", "X:1", "M:4/4", "L:1/4", "K:C", "F D F A 
 // stands on wears theirs. A chord's head at the cursor's step takes it, and
 // where the cursor stands on no head (a step of a chord's with none, a
 // rest) nothing is written and nothing said.
-test("Shift with Up puts a sharp on the head the cursor stands on, with Down a flat, with the two together a natural, the same again takes it off, and an F after it in its bar keeps its pitch (SM133)", { skip }, async () => {
-  const h = await open({ text: SIGNS, scores: 1, seed: { settings: { scorePanel: "shown" } } });
+test("kept, Shift with Up puts a sharp on the head the cursor stands on, with Down a flat, with the two together a natural, the same again takes it off, and an F after it in its bar keeps its pitch (SM133)", { skip }, async () => {
+  const h = await open({ keepsMusic: true, text: SIGNS, scores: 1, seed: { settings: { scorePanel: "shown" } } });
   await pressMode(h.page);
   const hs = await heads(h.page, 0);
   await h.page.mouse.click(hs[0].x, hs[0].y);
@@ -10615,7 +10675,7 @@ test("the natural's two arrows are one change and one step of the history; the a
   await h.page.keyboard.down("ArrowUp");
   await h.page.keyboard.up("ArrowUp");
   await sleep(200);
-  assert.equal(await line(), "^F D =F A | [CE] G z B |]");
+  assert.equal(await line(), "^F D F A | [CE] G z B |]");
   const now = await cursor(h.page);
   assert.deepEqual([now.from, now.step], [was.from, was.step], "an arrow of the press walked the cursor");
   await chord(h.page, ["Control"], "z");
@@ -10628,7 +10688,7 @@ test("the natural's two arrows are one change and one step of the history; the a
   await h.page.keyboard.press("2");
   await h.page.keyboard.up("ArrowUp");
   await sleep(200);
-  assert.equal(await line(), "^F2 D =F A | [CE] G z B |]");
+  assert.equal(await line(), "^F2 D F A | [CE] G z B |]");
   await chord(h.page, ["Control"], "z");
   await chord(h.page, ["Control"], "z");
   await sleep(200);
@@ -10641,7 +10701,7 @@ test("the natural's two arrows are one change and one step of the history; the a
   await h.page.keyboard.press("ArrowRight");
   await h.page.keyboard.up("ArrowUp");
   await sleep(200);
-  assert.equal(await line(), "^F D =F A | [CE] G z B |]");
+  assert.equal(await line(), "^F D F A | [CE] G z B |]");
   assert.notEqual((await cursor(h.page)).from, was.from, "the arrow across did not walk the cursor");
   await chord(h.page, ["Control"], "z");
   await sleep(200);
@@ -10884,11 +10944,23 @@ test("Ctrl+L and Alt+L tie the cursor's note to the note on its left and on its 
   await chord(h.page, ["Control"], "l");
   await sleep(150);
   assert.equal(await tune(), plain, "Ctrl+L again");
-  // To the right, an E: refused, and said.
+  // To the right, an E: tied as any other since 2026-12-17 (refused until
+  // then, "Not the same note"), and off again.
   await chord(h.page, ["Alt"], "l");
   await sleep(150);
-  assert.equal(await tune(), plain, "Alt+L to the E");
-  assert.deepEqual(await notices(h.page), ["Not the same note"]);
+  assert.equal(await tune(), "C D D- E | [CEG] [CEG] F A |]", "Alt+L to the E");
+  await chord(h.page, ["Alt"], "l");
+  await sleep(150);
+  assert.equal(await tune(), plain, "Alt+L to the E again");
+  // No note to the right of the last: refused, and said.
+  await h.page.mouse.click(hs[hs.length - 1].x, hs[hs.length - 1].y);
+  await sleep(150);
+  await chord(h.page, ["Alt"], "l");
+  await sleep(150);
+  assert.equal(await tune(), plain, "Alt+L on the last note");
+  assert.deepEqual(await notices(h.page), ["No note to tie to"]);
+  await h.page.mouse.click(hs[2].x, hs[2].y);
+  await sleep(150);
   // From the first D, to the right; Ctrl+Z takes it back, Ctrl+Y puts it
   // on again.
   await press(h.page, "ArrowLeft");
@@ -10975,10 +11047,13 @@ test("on a Mac Control+L ties the cursor's note to the left and Option+L to the 
   await h.page.mouse.click(hs[1].x, hs[1].y);
   await sleep(150);
   assert.equal(await placeText(h.page), "D");
-  // The first D: nothing of the same note to its left, the D to its right.
+  // The first D: the C to its left, the D to its right.
   await chord(h.page, ["Control"], "l");
   await sleep(150);
-  assert.equal(await tune(), plain, "Control+L to the C");
+  assert.equal(await tune(), "C- D D E | [CEG] [CEG] F A |]", "Control+L to the C");
+  await chord(h.page, ["Meta"], "z");
+  await sleep(150);
+  assert.equal(await tune(), plain, "Cmd+Z of the tie to the C");
   await chord(h.page, ["Alt"], "l");
   await sleep(150);
   assert.equal(await tune(), "C D- D E | [CEG] [CEG] F A |]", "Option+L");
@@ -11020,14 +11095,53 @@ test("with a stretch of several places chosen, Ctrl+L ties its first place to th
   await h.close();
 });
 
+// The tie alone (the owner's call of 2026-12-17, "que control option L solo
+// pongan o quiten la ligadura, sin modificar ninguna nota"): the sharp on the
+// note tied to is not written on the F after it, nor is one on a note whose
+// tie comes off; the sign keys write any sign on a tied note; and Delete
+// takes a note tied to another of another pitch, with its tie.
+test("Ctrl+L and Alt+L write a tie or take it off and no sign on any note, whatever the two notes are; a tied note takes any sign, and Delete takes it out with its tie (SM142)", { skip }, async () => {
+  const source = ["X:1", "M:4/4", "L:1/8", "K:C", "c4 ^F4 | ^F2 F2 G4 |]"].join("\n");
+  const h = await open({ text: ["Ties.", "", "```abc", source, "```", ""].join("\n"), scores: 1 });
+  await pressMode(h.page);
+  const tune = async () => (await staged(h.page)).split("\n")[4];
+  const stand = async (i) => {
+    const hs = await heads(h.page, 0);
+    await h.page.mouse.click(hs[i].x, hs[i].y);
+    await sleep(150);
+  };
+  const after = async (mods, key, text, label) => {
+    await chord(h.page, mods, key);
+    await sleep(150);
+    assert.equal(await tune(), text, label);
+  };
+  await stand(2);
+  await after(["Control"], "l", "c4 ^F4- | ^F2 F2 G4 |]", "Ctrl+L");
+  await after(["Shift"], "ArrowUp", "c4 ^F4- | F2 F2 G4 |]", "the sharp of the note tied to taken off");
+  await after(["Control"], "l", "c4 ^F4 | F2 F2 G4 |]", "the tie taken off");
+  await after(["Shift"], "ArrowDown", "c4 ^F4 | _F2 F2 G4 |]", "a flat");
+  await after(["Control"], "l", "c4 ^F4- | _F2 F2 G4 |]", "Ctrl+L to a flat");
+  await stand(1);
+  await after(["Shift"], "ArrowUp", "c4 F4- | _F2 F2 G4 |]", "the sharp of the tie's first note taken off");
+  await after(["Alt"], "l", "c4 F4 | _F2 F2 G4 |]", "Alt+L");
+  // The last F to the G, and the G out with the tie.
+  await stand(3);
+  await after(["Alt"], "l", "c4 F4 | _F2 F2- G4 |]", "Alt+L to the G");
+  await stand(4);
+  await after([], "Delete", "c4 F4 | _F2 F2 |]", "Delete on the G");
+  assert.deepEqual(await notices(h.page), []);
+  assert.deepEqual(h.errors, []);
+  await h.close();
+});
+
 // A note taken out with its tie (the owner's ask of 2026-11-22, with the
 // picture of a half note tied across a barline and the cursor on the note
 // it goes into: "si doy fn delete quiero que borre la nota y la ligadura").
-test("a sign the tie wrote is let go where an edit could have moved it either way, and Ctrl+Z gives back what was known of the text it gives back, so a sharp the reader wrote stays (SM142)", { skip }, async () => {
+test("kept, a sign the tie wrote is let go where an edit could have moved it either way, and Ctrl+Z gives back what was known of the text it gives back, so a sharp the reader wrote stays (SM142)", { skip }, async () => {
   // A note taken out of `^F2 ^F2 ^F2`, which either F may be: the sharp
   // the tie wrote is let go, and the reader's sharp on the F left stays.
   const source = ["X:1", "M:4/4", "L:1/8", "K:C", "c4 ^F4 | ^F2 F2 ^F2 G2 |]"].join("\n");
-  const h = await open({ text: ["Ties.", "", "```abc", source, "```", ""].join("\n"), scores: 1 });
+  const h = await open({ keepsMusic: true, text: ["Ties.", "", "```abc", source, "```", ""].join("\n"), scores: 1 });
   await pressMode(h.page);
   const tune = async () => (await staged(h.page)).split("\n")[4];
   let hs = await heads(h.page, 0);
@@ -11055,7 +11169,7 @@ test("a sign the tie wrote is let go where an edit could have moved it either wa
   // Ctrl+Z back to the first tie: taken off by either key, the reader's
   // sharp stays.
   const own = ["X:1", "M:4/4", "L:1/8", "K:C", "c4 ^F4 | ^F2 ^F2 G4 |]"].join("\n");
-  const g = await open({ text: ["Ties.", "", "```abc", own, "```", ""].join("\n"), scores: 1 });
+  const g = await open({ keepsMusic: true, text: ["Ties.", "", "```abc", own, "```", ""].join("\n"), scores: 1 });
   await pressMode(g.page);
   const line = async () => (await staged(g.page)).split("\n")[4];
   let gs = await heads(g.page, 0);
@@ -11105,7 +11219,7 @@ test("a sign the tie wrote is let go where an edit could have moved it either wa
   const tune2 = "c4 ^F4 | ^F2 F2 G4 |]";
   const two = ["X:1", "M:4/4", "L:1/8", "K:C", tune2].join("\n");
   const one = ["X:1", "M:4/4", "L:1/8", "K:C", "c4 G4 | G4 A4 |]"].join("\n");
-  const k = await open({ text: ["Ties.", "", "```abc", one, "```", "", "```abc", two, "```", ""].join("\n"), scores: 2 });
+  const k = await open({ keepsMusic: true, text: ["Ties.", "", "```abc", one, "```", "", "```abc", two, "```", ""].join("\n"), scores: 2 });
   await pressMode(k.page);
   const second = async () => (await stagedAt(k.page, 1)).split("\n")[4];
   let ks = await heads(k.page, 1);
@@ -11154,10 +11268,10 @@ test("a sign the tie wrote is let go where an edit could have moved it either wa
 // a como estaba antes a menos que el usuario haya tenido desde el principio
 // el sostenido puesto en la última nota", and Shift with Up takes the sharp
 // of the note tied to off and puts it back.
-test("a tie taken off takes back the sign it wrote on the note after the one it tied to, by either key, after the sign keys took the sign of the note tied to off and put it back, after the key gave the tie back and after Ctrl+Z; a sign the reader wrote stays (SM142)", { skip }, async () => {
+test("kept, a tie taken off takes back the sign it wrote on the note after the one it tied to, by either key, after the sign keys took the sign of the note tied to off and put it back, after the key gave the tie back and after Ctrl+Z; a sign the reader wrote stays (SM142)", { skip }, async () => {
   const source = ["X:1", "M:4/4", "L:1/8", "K:C", "c4 ^F4 | ^F2 F2 G4 |]"].join("\n");
   const plain = source.split("\n")[4];
-  const h = await open({ text: ["Ties.", "", "```abc", source, "```", ""].join("\n"), scores: 1 });
+  const h = await open({ keepsMusic: true, text: ["Ties.", "", "```abc", source, "```", ""].join("\n"), scores: 1 });
   await pressMode(h.page);
   const tune = async () => (await staged(h.page)).split("\n")[4];
   const hs = await heads(h.page, 0);
@@ -11252,7 +11366,7 @@ test("a tie taken off takes back the sign it wrote on the note after the one it 
   await h.close();
   // A sharp the reader wrote on the last F stays.
   const own = ["X:1", "M:4/4", "L:1/8", "K:C", "c4 ^F4 | ^F2 ^F2 G4 |]"].join("\n");
-  const g = await open({ text: ["Ties.", "", "```abc", own, "```", ""].join("\n"), scores: 1 });
+  const g = await open({ keepsMusic: true, text: ["Ties.", "", "```abc", own, "```", ""].join("\n"), scores: 1 });
   await pressMode(g.page);
   const line = async () => (await staged(g.page)).split("\n")[4];
   const gs = await heads(g.page, 0);

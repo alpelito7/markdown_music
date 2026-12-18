@@ -22363,6 +22363,18 @@
   // out before any click, and asked again by the click, so the answer is
   // kept by the source and the change.
   const SCORE_EDIT_RUNS = new Map();
+  // Whether a key that writes looks after the rest of the music as well. A
+  // sign then writes on the next note of its pitch in the bar the sign it
+  // sounded with (`F2 F2` with a sharp on the first F is `^F2 =F2`), and is
+  // refused on a tied note (writeSign's `keep`); and a tie writes the signs
+  // that keep every note sounding as it did, put on and taken off, and is
+  // refused between two different notes and across a repeat (writeTie's).
+  // Off since 2026-12-17, the owner's call: for now a key writes its own
+  // sign and nothing else, "raw, sin pasar la mano", and what looks after
+  // the music is a mode of its own for later. The signs and the ties ask it
+  // so far; the other keys still keep what they kept (S28 in
+  // tests/README.md).
+  const SCORE_KEEPS_MUSIC = false;
   // The voices a bar beside a stretch goes into (`own`) are part of what is
   // asked: left out, the bar asked for the stretch of one voice was handed
   // back for the same stretch drawn out over every voice.
@@ -22383,9 +22395,9 @@
       } else if (action.kind === "dot") {
         result = window.MDM_BARS.dotNote(window.ABCJS, source, action.at);
       } else if (action.kind === "sign") {
-        result = window.MDM_BARS.writeSign(window.ABCJS, source, action.at, action.step, action.sign);
+        result = window.MDM_BARS.writeSign(window.ABCJS, source, action.at, action.step, action.sign, SCORE_KEEPS_MUSIC);
       } else if (action.kind === "tie") {
-        result = window.MDM_BARS.writeTie(window.ABCJS, source, action.at, action.step, action.where, !!action.whole, false, action.drop);
+        result = window.MDM_BARS.writeTie(window.ABCJS, source, action.at, action.step, action.where, !!action.whole, false, action.drop, SCORE_KEEPS_MUSIC);
       } else if (action.kind === "out") {
         result = window.MDM_BARS.takeOut(window.ABCJS, source, action.at, action.step);
       } else if (action.kind === "insert") {
@@ -23977,8 +23989,16 @@
 
   // The key of the dot or of a sign pressed again on the place it was just
   // pressed on, with nothing written since. The dot's gives the text it
-  // changed back whole, as Ctrl+Z would, as a change of its own. A sign's
-  // gives it back for the same sign, and for another writes that one on the
+  // changed back whole, as Ctrl+Z would, as a change of its own.
+  //
+  // The signs' only while they look after the rest of the music
+  // (SCORE_KEEPS_MUSIC, off since 2026-12-17). A sign written alone leaves
+  // nothing to take back with it, and its key reads the head as it stands:
+  // the sign it wears is taken off, and over any other the key's is
+  // written, whatever the head wore before (kept, this gave a reader's
+  // `^F` back to the second press of a flat, and took its sign off whole
+  // for a flat and then a sharp). What it does while they do: a sign's key
+  // gives the text back for the same sign, and for another writes that one on the
   // text as it was before the first of the run, so the signs tried on a
   // head one after another replace each other and leave the text as the
   // last alone would. The engine keeps every sign the reader wrote, and so
@@ -24042,8 +24062,9 @@
 
   // A sign on the head the cursor stands on: `sign` is "^" (a sharp), "_"
   // (a flat) or "=" (a natural), and a head that wears it already has it
-  // taken off (MDM_BARS.writeSign, which keeps the notes after it in the bar
-  // at their pitch). Nothing where the cursor stands on no head, at another
+  // taken off (MDM_BARS.writeSign, which writes on no other note: one after
+  // it in the bar at its pitch is read with the sign, as the page says it).
+  // Nothing where the cursor stands on no head, at another
   // step than the place's heads, on a rest, at the open end, as Delete takes
   // nothing out there; and as for every key that writes, nothing with a
   // stretch chosen, and the music stopped and nothing written while it
@@ -24064,7 +24085,7 @@
     const stop = place.stop;
     if (unwritten(stop) || stop.rest || stop.steps.indexOf(place.step) < 0) return;
     const source = scoreSource(place.block);
-    const last = lastToggleHere(place, source);
+    const last = SCORE_KEEPS_MUSIC ? lastToggleHere(place, source) : null;
     const signed = last && last.kind !== "dot" ? last : null;
     const back = signed && signed.kind === sign ? { source: signed.before } : null;
     // The text the sign is written on: as it was before the signs of the
@@ -24076,7 +24097,7 @@
       return;
     }
     commitScoreNote(scoreCursor.pos, source, result);
-    scoreLastToggle = back ? null : { kind: sign, pos: scoreCursor.pos, before: base, after: result.source, at: result.at, step: place.step };
+    scoreLastToggle = back || !SCORE_KEEPS_MUSIC ? null : { kind: sign, pos: scoreCursor.pos, before: base, after: result.source, at: result.at, step: place.step };
   }
 
   // Ctrl+L and Alt+L, and on a Mac Control+L and Option+L (sideOf): the
@@ -24086,6 +24107,8 @@
   // más hacia la opción control y option para ligar hacia los lados", the
   // note put in with Option and a figure's key having the cursor on it, to
   // be tied back to the one before it, and "me parece más lógico usar L".
+  // The tie alone, and no sign written or taken off on any note (the owner's
+  // call of 2026-12-17; SCORE_KEEPS_MUSIC).
   // The head at the cursor's step, as the signs take it. With a stretch
   // chosen, its first place tied to the left or its last to the right,
   // whole, every head the two notes have in common: "que el acorde se ligue
@@ -24151,6 +24174,9 @@
   }
   let scoreLastTie = null;
 
+  // Only while a tie writes signs (SCORE_KEEPS_MUSIC, off since 2026-12-17):
+  // until then nothing is kept here, writeTie handing back none.
+  //
   // The signs a tie put on the notes after the note it tied to, so that it
   // sounds as it did (MDM_BARS.writeTie's `wrote`, `^F4- | ^F2 ^F2` from
   // `^F4 | ^F2 F2`), for the tie taken off to take them back (its `drop`):

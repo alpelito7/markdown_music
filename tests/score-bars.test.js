@@ -3947,11 +3947,11 @@ test("the score's only bar, a tie or a slur on the place, a place over a line of
   assert.equal(out(COMMON + "C8 |: z8 :| D8 |", "z8", 6).refused, "noteUnsafe");
   // A field written inline in the bar.
   assert.equal(out(COMMON + "C8 | [K:G] z8 | D8 |", "z8", 6).refused, "noteUnsafe");
-  // A tie on it goes with it (2026-11-22, the end of the file); one that
-  // cannot be taken off, across a repeat's barline, is refused.
+  // A tie on it goes with it (2026-11-22, the end of the file), one across a
+  // repeat's barline too since the keys write it (2026-12-17).
   assert.equal(out(COMMON + "C2- C2 z4 |", "C2-", 0).source, COMMON + "C2 z4 |");
   assert.equal(out(COMMON + "C2- C2 z4 |", "C2 z4", 0).source, COMMON + "C2 z4 |");
-  assert.equal(out(COMMON + "|: z2 C2- :| C2 z4 |", "C2 z4", 0).refused, "noteTie");
+  assert.equal(out(COMMON + "|: z2 C2- :| C2 z4 |", "C2 z4", 0).source, COMMON + "|: z2 C2 :| z4 |");
   // A slur would be left with one end, which abcjs draws as no slur: on a
   // note or a rest taken out, and on a note made a rest.
   assert.equal(out(COMMON + "(C2 D2) z4 |", "(C2", 0).refused, "noteSlur");
@@ -4600,7 +4600,11 @@ test("what is taken out takes what the verses under it gave it: a syllable with 
 // The score mode's `.` and its Shift with Up, with Down and with the two
 // together (the owner's keys of 2026-11-16): a dot put on the cursor's place
 // or taken off (dotNote), and a sharp, a flat or a natural put on the head
-// the cursor stands on or taken off (writeSign).
+// the cursor stands on or taken off (writeSign). The keys write the sign and
+// nothing else since 2026-12-17 (`sign`); until then the notes after it in
+// its bar were kept at their pitch, which the engine still does when asked
+// (`signKept`, its `keep`): writeTie asks it, and the mode that will look
+// after the music is to.
 
 function dot(source, needle, nth) {
   let at = bodyOf(source) - 1;
@@ -4609,11 +4613,14 @@ function dot(source, needle, nth) {
   return MDM_BARS.dotNote(ABCJS, source, at);
 }
 
-function sign(source, needle, step, which, nth) {
+function sign(source, needle, step, which, nth, keep) {
   let at = bodyOf(source) - 1;
   for (let i = 0; i <= (nth || 0); i++) at = source.indexOf(needle, at + 1);
   assert.ok(at >= 0, "no " + needle + " in the fixture");
-  return MDM_BARS.writeSign(ABCJS, source, at, step, which);
+  return MDM_BARS.writeSign(ABCJS, source, at, step, which, keep);
+}
+function signKept(source, needle, step, which, nth) {
+  return sign(source, needle, step, which, nth, true);
 }
 
 // What the synth plays, track by track, note by note: the pitch and how
@@ -4686,16 +4693,106 @@ test("a sign goes on the head at the step asked for and the same sign again take
   // no head at.
   assert.equal(sign(COMMON + "z2 G2 A2 B2 |]", "z2", 3, "^").refused, "notePlace");
   assert.equal(sign(plain, "F2", 5, "^").refused, "notePlace");
-  // A head tied to another, which would be left tying two pitches.
-  assert.equal(sign(COMMON + "F2- F2 A2 B2 |]", "F2-", 3, "^").refused, "noteTie");
-  assert.equal(sign(COMMON + "F2- F2 A2 B2 |]", "F2 A2", 3, "^").refused, "noteTie");
+  // A head tied to another, which would be left tying two pitches: refused
+  // only where the music is kept.
+  assert.equal(signKept(COMMON + "F2- F2 A2 B2 |]", "F2-", 3, "^").refused, "noteTie");
+  assert.equal(signKept(COMMON + "F2- F2 A2 B2 |]", "F2 A2", 3, "^").refused, "noteTie");
+  assert.equal(lastLine(sign(COMMON + "F2- F2 A2 B2 |]", "F2-", 3, "^")), "^F2- F2 A2 B2 |]");
+  assert.equal(lastLine(sign(COMMON + "F2- F2 A2 B2 |]", "F2 A2", 3, "^")), "F2- ^F2 A2 B2 |]");
   // Two heads at one pitch in a chord: which one is meant cannot be read;
   // nor a quarter tone, which no sign of these is.
   assert.equal(sign(COMMON + "[F^F]2 G2 A2 B2 |]", "[F^F]", 3, "^").refused, "noteUnsafe");
   assert.equal(sign(COMMON + "^/F2 G2 A2 B2 |]", "^/F2", 3, "^").refused, "noteUnsafe");
 });
 
-test("a sign keeps the notes after it in its bar at their pitch: the first that read it is given the sign it sounded with; a sign of their own stays, the next bar and another octave are left as they are, and a sign is carried across a key changed in the bar as abcjs plays it", () => {
+// The owner's report of 2026-12-17, with three pictures: two eighths on C in
+// each of two bars, a sharp put on the first with Shift and Up, the natural
+// the second was given ("no quiero que suceda como en img2"), and the staff
+// he wants, the sharp alone.
+test("a sign is written alone: the notes after it in its bar keep their text and are read with it, put on, taken off and written over another, whatever they wear", () => {
+  const cases = [
+    // The owner's staff.
+    [COMMON + "C C | C C |]", "C C", 0, "^", "^C C | C C |]"],
+    [COMMON + "C C | C C |]", "C C", 0, "_", "_C C | C C |]"],
+    [COMMON + "C C | C C |]", "C C", 0, "=", "=C C | C C |]"],
+    [COMMON + "F2 G2 F2 f2 | F2 z6 |]", "F2", 3, "^", "^F2 G2 F2 f2 | F2 z6 |]"],
+    // Taken off, and another written over it: the F after it goes with it.
+    [COMMON + "^F2 G2 F2 F2 |]", "^F2", 3, "^", "F2 G2 F2 F2 |]"],
+    [COMMON + "^F2 G2 F2 F2 |]", "^F2", 3, "_", "_F2 G2 F2 F2 |]"],
+    // Against the key.
+    [WALTZ + "F2 F | F3 |]", "F2", 3, "=", "=F2 F | F3 |]"],
+    // A sign the reader wrote later stays, one that says nothing too.
+    [COMMON + "^F2 G2 =F2 F2 |]", "^F2", 3, "^", "F2 G2 =F2 F2 |]"],
+    [COMMON + "F G ^F A F G A B |]", "F G", 3, "^", "^F G ^F A F G A B |]"],
+    // In a chord after it, and past a key changed in the bar.
+    [COMMON + "F2 G2 [DF]2 A2 |]", "F2", 3, "_", "_F2 G2 [DF]2 A2 |]"],
+    [COMMON + "^F [K:G] F G2 F z3 |]", "F G2", 3, "=", "^F [K:G] =F G2 F z3 |]"],
+    // Refused while the notes after it were kept: grace notes, whose signs
+    // go to the notes after them, and a bar that runs on into the next line.
+    [COMMON + "F G {F}A F |]", "F G", 3, "^", "^F G {F}A F |]"],
+    [COMMON + "{^F}G F G F |]", "F G F", 3, "=", "{^F}G =F G F |]"],
+    // On a note tied to, the sign alone as well, and any sign.
+    [COMMON + "c4 ^F4- | F2 F2 G4 |]", "F2 F2", 3, "^", "c4 ^F4- | ^F2 F2 G4 |]"],
+    [COMMON + "c4 ^F4- | F2 F2 G4 |]", "F2 F2", 3, "_", "c4 ^F4- | _F2 F2 G4 |]"],
+    [COMMON + "c4 ^F4- | F2 F2 G4 |]", "^F4-", 3, "^", "c4 F4- | F2 F2 G4 |]"],
+  ];
+  for (const [source, needle, step, which, line] of cases) {
+    assert.equal(lastLine(sign(source, needle, step, which)), line, needle + " " + which + " in " + source.split("\n").pop());
+  }
+  assert.equal(sign(COMMON + "F G\nF F |]", "F G", 3, "^").source, COMMON + "^F G\nF F |]");
+  // What sounds is what the page says: the F after the sharp, sharp too.
+  const heard = played(sign(COMMON + "F2 G2 F2 A2 |]", "F2", 3, "^").source)[0].map((p) => parseInt(p, 10));
+  assert.equal(heard[0], heard[2]);
+  assert.equal(heard[0] - parseInt(played(COMMON + "F2 G2 F2 A2 |]")[0][0], 10), 1);
+});
+
+// On every head there is, whatever stands round it: the text that comes back
+// is the text with the one sign changed in front of one head, and the key
+// again gives a head that wore none its text back, to the character.
+test("a sign written alone is never refused for what stands round its head: ties, grace notes, tuplets, broken rhythms, slurs, keys and lines changed, chords and two voices; only its sign changes, and the same again takes it off", () => {
+  const bodies = [
+    "F2- F2 ^F2- F2 | F2 [DF]2- [DF]2 F2 |]",
+    "{F}G F {^F}F G (3FGF F2 | F>F F<F (F2 F2) |]",
+    "F G F [K:G] F =F F F F | F8 |]",
+    "F G F\nF F2 F2 | ^^F2 F2 __B2 B2 |]",
+    "V:1\nF2 G2 F2 A2 |]\nV:2\nF2 F2- F2 F2 |]",
+    '"Am"!p!F2 [^F-A]2 [FA]2 ~F2 |]\nw: one two three four',
+  ];
+  let count = 0;
+  bodies.forEach((body) => {
+    const source = COMMON + body;
+    ABCJS.parseOnly(source)[0].lines.forEach((line) =>
+      (line.staff || []).forEach((staff) =>
+        staff.voices[0].forEach((el) => {
+          if (el.el_type !== "note" || el.rest) return;
+          el.pitches.forEach((p) => {
+            for (const which of ["^", "_", "="]) {
+              const label = which + " on " + p.name + " at " + el.startChar + " in " + body;
+              const once = MDM_BARS.writeSign(ABCJS, source, el.startChar, p.verticalPos, which);
+              assert.equal(once.refused, undefined, label + ": " + once.refused);
+              // The one stretch that differs: a sign, or nothing, for a sign
+              // or nothing, with a note's letter after it.
+              let a = 0;
+              while (source[a] === once.source[a]) a++;
+              while (/[\^_=]/.test(source[a - 1])) a--;
+              const was = /^[\^_=]*/.exec(source.slice(a))[0];
+              const now = /^[\^_=]*/.exec(once.source.slice(a))[0];
+              assert.equal(once.source.slice(a + now.length), source.slice(a + was.length), label + ": more than a sign changed");
+              assert.match(source.charAt(a + was.length), /[A-Ga-g]/, label);
+              assert.equal(now, was === which ? "" : which, label);
+              const twice = MDM_BARS.writeSign(ABCJS, once.source, el.startChar, p.verticalPos, which);
+              assert.equal(twice.source, source.slice(0, a) + (was === which ? which : "") + source.slice(a + was.length), label + ", again");
+              count++;
+            }
+          });
+        })
+      )
+    );
+  });
+  assert.ok(count >= 120, "the sweep put signs on " + count + " heads only");
+});
+
+test("kept, a sign keeps the notes after it in its bar at their pitch: the first that read it is given the sign it sounded with; a sign of their own stays, the next bar and another octave are left as they are, and a sign is carried across a key changed in the bar as abcjs plays it", () => {
   const cases = [
     // [source, needle, step, sign, what the line becomes, which note of the
     // line the head is, where it is not the first]
@@ -4735,7 +4832,7 @@ test("a sign keeps the notes after it in its bar at their pitch: the first that 
     [COMMON + "[F-A]2 [FA]2 z4 |]", "[F-A]", 5, "_", "[F-_A]2 [F=A]2 z4 |]", 1],
   ];
   for (const [source, needle, step, which, line, head] of cases) {
-    const out = sign(source, needle, step, which);
+    const out = signKept(source, needle, step, which);
     assert.equal(lastLine(out), line, needle + " " + which + " in " + source.split("\n").pop());
     // Every note sounds as it did but the head's own, the first of the line
     // unless the case says which.
@@ -4748,23 +4845,23 @@ test("a sign keeps the notes after it in its bar at their pitch: the first that 
   }
 });
 
-test("a sign is read in the key in force where it is written, at the step of the clef in force, and in a voice an octave away from what it writes", () => {
+test("kept, a sign is read in the key in force where it is written, at the step of the clef in force, and in a voice an octave away from what it writes", () => {
   // In F after a key changed inline, B is B flat: a natural on the first
   // leaves the second a flat of its own.
-  assert.equal(lastLine(sign("X:1\nL:1/8\nK:G\nF G [K:F] B B |]", "B B", 6, "=")), "F G [K:F] =B _B |]");
+  assert.equal(lastLine(signKept("X:1\nL:1/8\nK:G\nF G [K:F] B B |]", "B B", 6, "=")), "F G [K:F] =B _B |]");
   // A key changed on a line of its own is the next line's.
-  assert.equal(lastLine(sign("X:1\nL:1/8\nK:C\nC D E F |\nK:Bb\nB B c d |]", "B B", 6, "=")), "=B _B c d |]");
+  assert.equal(lastLine(signKept("X:1\nL:1/8\nK:C\nC D E F |\nK:Bb\nB B c d |]", "B B", 6, "=")), "=B _B c d |]");
   // In the bass clef the head of F, is at its own step.
   const bass = "X:1\nL:1/8\nK:C clef=bass\nF,2 G,2 F,2 C2 |]";
   const step = ABCJS.parseOnly(bass)[0].lines[0].staff[0].voices[0].find((el) => el.el_type === "note").pitches[0].verticalPos;
   assert.notEqual(step, -4, "the bass clef draws F, where the treble would: the test reads nothing");
-  assert.equal(lastLine(sign(bass, "F,2", step, "^")), "^F,2 G,2 =F,2 C2 |]");
+  assert.equal(lastLine(signKept(bass, "F,2", step, "^")), "^F,2 G,2 =F,2 C2 |]");
   // A voice or a key with `octave=` counts its octave in abcjs's pitches and
   // not in its text: the head is found all the same (the second reading of
   // 2026-11-16: until then every sign was refused there).
   for (const source of ["X:1\nL:1/8\nK:C\nV:1 octave=-1\nF2 G2 F2 B2 |]", "X:1\nL:1/8\nK:C octave=1\nF2 G2 F2 B2 |]"]) {
     const at = ABCJS.parseOnly(source)[0].lines[0].staff[0].voices[0].find((el) => el.el_type === "note").pitches[0].verticalPos;
-    assert.equal(lastLine(sign(source, "F2", at, "^")), "^F2 G2 =F2 B2 |]", source.split("\n")[3]);
+    assert.equal(lastLine(signKept(source, "F2", at, "^")), "^F2 G2 =F2 B2 |]", source.split("\n")[3]);
   }
 });
 
@@ -4776,8 +4873,15 @@ test("the check of a sign refuses a later note left to read it, a note that soun
   const plan = (mended, sign_) => ({ key: "0/0", s: 0, first: 0, mended: mended, step: 3, sign: sign_, at: source.indexOf("F2") });
   const good = COMMON + "^F2 G2 =F2 A2 |]";
   assert.equal(MDM_BARS.verifySign(ABCJS, source, good, plan(2, "^")), null);
-  // The later F left without its natural sounds F sharp now.
+  // The later F left without its natural sounds F sharp now: refused where
+  // the music is kept, and what a sign written alone does, whose check
+  // still refuses another note's sign, another sign and another length.
   assert.equal(MDM_BARS.verifySign(ABCJS, source, COMMON + "^F2 G2 F2 A2 |]", plan(-1, "^")), "noteUnsafe");
+  const alone = Object.assign(plan(-1, "^"), { alone: true });
+  assert.equal(MDM_BARS.verifySign(ABCJS, source, COMMON + "^F2 G2 F2 A2 |]", alone), null);
+  assert.equal(MDM_BARS.verifySign(ABCJS, source, good, alone), "noteUnsafe");
+  assert.equal(MDM_BARS.verifySign(ABCJS, source, COMMON + "_F2 G2 F2 A2 |]", alone), "noteUnsafe");
+  assert.equal(MDM_BARS.verifySign(ABCJS, source, COMMON + "^F3 G2 F2 A2 |]", alone), "noteUnsafe");
   // Another note changed.
   assert.equal(MDM_BARS.verifySign(ABCJS, source, COMMON + "^F2 G2 =F2 _A2 |]", plan(2, "^")), "noteUnsafe");
   // The head wears another sign than the one planned.
@@ -4796,11 +4900,12 @@ test("the check of a sign refuses a later note left to read it, a note that soun
   assert.equal(MDM_BARS.verifySign(ABCJS, duet, duet.replace("F2 G2 F2 A2", "^F2 G2 =F2 A2").replace("C2 D2", '"Am"C2 D2'), p), "noteUnsafe");
 });
 
-// The engine keeps a sign a later note wears, so the same sign twice gives
-// back what sounds and not always the text (a natural it wrote stays, as a
-// courtesy one); the editor gives the text back whole where the key is
-// pressed again with nothing written between (SM133).
-test("the same sign twice on a head takes it off again, on every head of a bar and with every sign, in C and in G: every note sounds as it did and the head wears what it wore", () => {
+// Keeping the music, the engine keeps a sign a later note wears, so the same
+// sign twice gives back what sounds and not always the text (a natural it wrote stays, as a
+// courtesy one); the editor gave the text back whole where the key was
+// pressed again with nothing written between (scoreLastToggle in main.js, on
+// with SCORE_KEEPS_MUSIC; SM133 as it was at cd6aaa1).
+test("kept, the same sign twice on a head takes it off again, on every head of a bar and with every sign, in C and in G: every note sounds as it did and the head wears what it wore", () => {
   for (const source of [COMMON + "F2 G2 F2 f2 | F2 [DF]2 c2 F2 |]", WALTZ + "F2 F | [DF] F G |]"]) {
     const tune = ABCJS.parseOnly(source)[0];
     const voice = tune.lines[0].staff[0].voices[0];
@@ -4809,9 +4914,9 @@ test("the same sign twice on a head takes it off again, on every head of a bar a
       if (el.el_type !== "note" || el.rest) return;
       el.pitches.forEach((p) => {
         for (const which of ["^", "_", "="]) {
-          const once = MDM_BARS.writeSign(ABCJS, source, el.startChar, p.verticalPos, which);
+          const once = MDM_BARS.writeSign(ABCJS, source, el.startChar, p.verticalPos, which, true);
           assert.equal(once.refused, undefined, which + " on " + p.name + ": " + once.refused);
-          const twice = MDM_BARS.writeSign(ABCJS, once.source, el.startChar, p.verticalPos, which);
+          const twice = MDM_BARS.writeSign(ABCJS, once.source, el.startChar, p.verticalPos, which, true);
           assert.equal(twice.refused, undefined, which + " again on " + p.name + ": " + twice.refused);
           assert.deepEqual(played(twice.source), played(source), which + " twice on " + p.name + " at " + el.startChar + " sounds otherwise");
           const head = (src) =>
@@ -4835,7 +4940,24 @@ const TUNE = COMMON.replace("K:C", "K:G");
 // (the owner's keys of 2026-11-22): the cursor's note tied to the note on
 // its left or on its right, the head at its step, or with a chord chosen
 // whole every head the two have; the same key again takes it off
-// (MDM_BARS.writeTie).
+// (MDM_BARS.writeTie). The keys write the tie and no sign since 2026-12-17;
+// until then they kept every note sounding as it did, which the engine still
+// does when asked (`keep`): Delete asks it on a tied note, and the mode that
+// will look after the music is to. The tests of that are `kept`, the ones
+// that hold either way are run both ways (`eitherWay`).
+let keepTies = false;
+const kept = (fn) => () => {
+  keepTies = true;
+  try {
+    fn();
+  } finally {
+    keepTies = false;
+  }
+};
+const eitherWay = (name, fn) => {
+  test(name, fn);
+  test("kept, " + name, kept(fn));
+};
 
 // The tie of the note `needle` begins (the `nth` of them) with its
 // neighbour on `side`: the body written, or what refused it. The step is
@@ -4859,7 +4981,7 @@ function tieAt(body, needle, side, opts) {
       )
     );
   }
-  const out = MDM_BARS.writeTie(ABCJS, source, at, step, side, !!opts.whole);
+  const out = MDM_BARS.writeTie(ABCJS, source, at, step, side, !!opts.whole, false, null, keepTies);
   return out.refused ? { refused: out.refused } : { body: out.source.slice(head.length), at: out.at, source: out.source };
 }
 
@@ -4871,7 +4993,7 @@ function struck(source) {
     .map((e) => e.pitch + "/" + Math.round(e.duration * 8 * 1000) / 1000);
 }
 
-test("a tie goes on to the note on the right or on the left, across a barline and a line, the cursor's place found again, and the same key takes it off", () => {
+eitherWay("a tie goes on to the note on the right or on the left, across a barline and a line, the cursor's place found again, and the same key takes it off", () => {
   const body = "G2B2 d4 | d4 B2G2 | A8 |]";
   const right = tieAt(body, "d4 |", "after");
   assert.equal(right.body, "G2B2 d4- | d4 B2G2 | A8 |]");
@@ -4895,7 +5017,7 @@ test("a tie goes on to the note on the right or on the left, across a barline an
   assert.equal(tieAt(duet, "D4 |", "after").body, duet.replace("D4 |", "D4- |"));
 });
 
-test("in a chord a tie takes the head at the cursor's step, or with the chord chosen whole every head the two have, and off a chord tied whole the heads that stay tied keep a tie of their own", () => {
+eitherWay("in a chord a tie takes the head at the cursor's step, or with the chord chosen whole every head the two have, and off a chord tied whole the heads that stay tied keep a tie of their own", () => {
   const chords = "[GBd]4 [GBd]4 | A8 |]";
   assert.equal(tieAt(chords, "[GBd]4 [", "after").body, "[G-Bd]4 [GBd]4 | A8 |]");
   // At the d's step: the d.
@@ -4928,7 +5050,94 @@ test("in a chord a tie takes the head at the cursor's step, or with the chord ch
   assert.equal(tieAt("G2B2 [Bd]4 |\n[Bd]4 B2G2 |]", "[Bd]4 B2", "before", { whole: true }).body, "G2B2 [Bd]4- |\n[Bd]4 B2G2 |]");
 });
 
-test("a tie joins only the same note, as it sounds before the tie, or a note with no sign of its own, which the tie gives the sound of the note before it, and a tie taken off writes on the note it tied the sign the tie carried to it", () => {
+// The owner's call of 2026-12-17: "que control option L solo pongan o quiten
+// la ligadura, sin modificar ninguna nota".
+test("a tie is written alone: no sign goes on any note or comes off one, put on or taken off; a single note is tied to whatever note is beside it, another pitch, another sign, and across a repeat", () => {
+  const C = COMMON;
+  const cases = [
+    // [body, the note on the left, the one on the right, tied]
+    // The F after the one tied to was given a sharp, and is left.
+    ["c4 ^F4 | ^F2 F2 G4 |]", "^F4", "^F2", "c4 ^F4- | ^F2 F2 G4 |]"],
+    // Taken off, the F tied to was given the sharp and the next a natural.
+    ["c4 ^F4 | F2 F2 G4 |]", "^F4", "F2 F2", "c4 ^F4- | F2 F2 G4 |]"],
+    // Two notes that are not the same.
+    ["c4 ^F4 | =F4 G4 |]", "^F4", "=F4", "c4 ^F4- | =F4 G4 |]"],
+    ["c4 F4 | ^F4 G4 |]", "F4 |", "^F4", "c4 F4- | ^F4 G4 |]"],
+    ["F4 G4 | A8 |]", "F4", "G4", "F4- G4 | A8 |]"],
+    ["B4 B4 | [K:F] B4 c4 |]", "B4 |", "B4 c", "B4 B4- | [K:F] B4 c4 |]"],
+    ["G4 [Bd]4 | A8 |]", "G4", "[Bd]", "G4- [Bd]4 | A8 |]"],
+    // Into endings, and across a repeat.
+    ["|: G4 ^F4 |1 F8 :|2 F8 |]", "^F4", "F8 :", "|: G4 ^F4- |1 F8 :|2 F8 |]"],
+    ["|: c4 G4 :| G4 c4 |]", "G4 :", "G4 c", "|: c4 G4- :| G4 c4 |]"],
+    ["c4 G4 |: A4 c4 :|]", "G4 |", "A4 c", "c4 G4- |: A4 c4 :|]"],
+  ];
+  for (const [body, left, right, tied] of cases) {
+    assert.equal(tieAt(body, left, "after", { head: C }).body, tied, "after " + left + " in " + body);
+    assert.equal(tieAt(body, right, "before", { head: C }).body, tied, "before " + right + " in " + body);
+    const on = left.charAt(left.length - 2) === " " ? left.slice(0, -2) + "- " + left.slice(-1) : left + "-";
+    assert.equal(tieAt(tied, on, "after", { head: C }).body, body, "off, after " + on + " in " + tied);
+    assert.equal(tieAt(tied, right, "before", { head: C }).body, body, "off, before " + right + " in " + tied);
+  }
+  // A chord chosen whole, a head of it that sounds otherwise with the rest.
+  assert.equal(tieAt("c4 [^FA]4 | [_FA]4 G4 |]", "[^FA]4", "after", { head: C, whole: true }).body, "c4 [^FA]4- | [_FA]4 G4 |]");
+  // A tie a chord's head has to nothing comes off.
+  assert.equal(tieAt("[G-B]4 c4 | A8 |]", "[G-B]4", "after", { head: C }).body, "[GB]4 c4 | A8 |]");
+  // What cannot be put: no note on that side, no head under the cursor, and
+  // a chord's head with none of its own to go to, or none at its place,
+  // which abcjs would draw on to the end of the staff.
+  assert.deepEqual(tieAt("G4 z4 | A8 |]", "G4", "after", { head: C }), { refused: "tieNext" });
+  assert.deepEqual(tieAt("G4 z4 | A8 |]", "A8", "after", { head: C }), { refused: "tieNext" });
+  assert.deepEqual(tieAt("G4 A4 | A8 |]", "G4", "before", { head: C }), { refused: "tieNext" });
+  assert.deepEqual(tieAt("G4 A4 | A8 |]", "G4", "after", { head: C, step: 0 }), { refused: "notePlace" });
+  assert.deepEqual(tieAt("[GB]4 d4 | A8 |]", "[GB]4", "after", { head: C }), { refused: "tieSame" });
+  assert.deepEqual(tieAt("[GB]4 d4 | A8 |]", "d4", "before", { head: C }), { refused: "tieSame" });
+  assert.deepEqual(tieAt("[DG]4 G4 | A8 |]", "G4", "before", { head: C }), { refused: "tieOrder" });
+});
+
+// On every head there is, to either side: the text that comes back is the
+// text with a tie more or a tie less, and the same key again gives it back.
+test("a tie written alone changes nothing but ties, whatever stands round it, the brackets of a chord of one aside, and the same key again gives the text back", () => {
+  const bodies = [
+    "^F2 F2 ^F2 =F2 | F2 [DF]2 [DF]2 F2 |]",
+    "{F}G F {^F}F G (3FGF F2 | F>F F<F (F2 F2) |]",
+    "F G F [K:G] F =F F F F | F8 |]",
+    "F G F\nF F2 F2 | ^^F2 F2 __B2 B2 |]",
+    "V:1\nF2 G2 F2 A2 |]\nV:2\nF2 F2 G2 F2 |]",
+    '"Am"!p!F2 [^FA]2 [FA]2 ~F2 |]\nw: one two three four',
+    "|: F2 G2 F4 |1 F8 :|2 ^F8 |]",
+  ];
+  const bare = (text) => text.replace(/-/g, "").replace(/\[([\^_=]*[A-Ga-g])\]/g, "$1");
+  let count = 0;
+  bodies.forEach((body) => {
+    const source = COMMON + body;
+    ABCJS.parseOnly(source)[0].lines.forEach((line) =>
+      (line.staff || []).forEach((staff) =>
+        staff.voices[0].forEach((el) => {
+          if (el.el_type !== "note" || el.rest) return;
+          el.pitches.forEach((p) => {
+            for (const side of ["before", "after"]) {
+              const label = side + " " + p.name + " at " + el.startChar + " in " + body;
+              const once = MDM_BARS.writeTie(ABCJS, source, el.startChar, p.verticalPos, side, false);
+              if (once.refused) {
+                assert.match(once.refused, /^(?:tieNext|tieSame|tieOrder)$/, label);
+                continue;
+              }
+              assert.equal((once.source.match(/-/g) || []).length, 1, label + ": " + once.source);
+              assert.equal(bare(once.source), bare(source), label + ": more than a tie changed");
+              const twice = MDM_BARS.writeTie(ABCJS, once.source, once.at, p.verticalPos, side, false);
+              assert.equal(twice.source && bare(twice.source), bare(source), label + ", again: " + twice.refused);
+              assert.equal(/-/.test(twice.source), false, label + ", again");
+              count++;
+            }
+          });
+        })
+      )
+    );
+  });
+  assert.ok(count >= 60, "the sweep tied " + count + " heads only");
+});
+
+test("kept, a tie joins only the same note, as it sounds before the tie, or a note with no sign of its own, which the tie gives the sound of the note before it, and a tie taken off writes on the note it tied the sign the tie carried to it", kept(() => {
   const C = COMMON;
   // An F sharp into an F with no sign across a barline: tied, from either
   // note, and held sharp, the tie carrying the sign (the owner's call of
@@ -5054,7 +5263,7 @@ test("a tie joins only the same note, as it sounds before the tie, or a note wit
   // back where it wrote the sign.
   assert.equal(tieAt(kept.body, "^F4-", "after", { head: C }).body, "c4 ^F4 | ^F2 ^F2 G4 |]");
   const fStep = ABCJS.parseOnly(C + "^F4 |]")[0].lines[0].staff[0].voices[0][0].pitches[0].verticalPos;
-  assert.deepEqual(MDM_BARS.writeTie(ABCJS, C + "c4 ^F4 | ^F2 F2 G4 |]", C.length + 3, fStep, "after", false).wrote, [C.length + 14]);
+  assert.deepEqual(MDM_BARS.writeTie(ABCJS, C + "c4 ^F4 | ^F2 F2 G4 |]", C.length + 3, fStep, "after", false, false, null, true).wrote, [C.length + 14]);
   // Taken off with the editor's word that the tie wrote it (`drop`, the
   // owner's "debe retornar a como estaba antes"), from either note, also
   // after the sign of the note tied to was taken off; a sign that does not
@@ -5066,7 +5275,7 @@ test("a tie joins only the same note, as it sounds before the tie, or a note wit
     ABCJS.parseOnly(source)[0].lines[0].staff[0].voices[0].forEach((el) => {
       if (step === undefined && el.el_type === "note" && el.startChar <= where && where < el.endChar) step = el.pitches[0].verticalPos;
     });
-    const out = MDM_BARS.writeTie(ABCJS, source, where, step, side, false, false, [C.length + at]);
+    const out = MDM_BARS.writeTie(ABCJS, source, where, step, side, false, false, [C.length + at], true);
     return out.refused ? out : out.source.slice(C.length);
   };
   assert.equal(drop("c4 ^F4- | ^F2 ^F2 G4 |]", "^F2", "before", 14), "c4 ^F4 | ^F2 F2 G4 |]");
@@ -5084,9 +5293,9 @@ test("a tie joins only the same note, as it sounds before the tie, or a note wit
     ["c", "^F", "^F", "F", "G"].map((n) => String(ABCJS.parseOnly(C + n)[0].setUpAudio({}).tracks[0].filter((e) => e.cmd === "note")[0].pitch))
   );
   assert.equal(tieAt("c4 ^F4- | F4 G4 |]", "F4 G4", "before", { head: C }).body, "c4 ^F4 | ^F4 G4 |]");
-});
+}));
 
-test("a tie is refused where the note beside it is another, a rest or none, across a repeat's barline, and where the cursor stands on no head", () => {
+test("kept, a tie is refused where the note beside it is another, a rest or none, across a repeat's barline, and where the cursor stands on no head", kept(() => {
   assert.deepEqual(tieAt("G2B2 d4 | B4 B2G2 | A8 |]", "d4", "after"), { refused: "tieSame" });
   assert.deepEqual(tieAt("G2B2 d4 | z4 B2G2 | A8 |]", "d4", "after"), { refused: "tieNext" });
   assert.deepEqual(tieAt("G2B2 d4 | d4 B2G2 | A8 |]", "A8", "after"), { refused: "tieNext" });
@@ -5099,9 +5308,9 @@ test("a tie is refused where the note beside it is another, a rest or none, acro
   assert.deepEqual(tieAt("G2B2 d4 | d4 B2G2 | A8 |]", "d4 |", "after", { step: 2 }), { refused: "notePlace" });
   // A chord and a note with no head in common.
   assert.deepEqual(tieAt("[GB]4 d4 | A8 |]", "[GB]4", "after", { whole: true }), { refused: "tieSame" });
-});
+}));
 
-test("a tie goes into the endings and is held into each of them, abcjs's way, and is written where abcjs reads it: before a broken rhythm's mark and a slur's close, inside a tuplet", () => {
+eitherWay("a tie goes into the endings and is held into each of them, abcjs's way, and is written where abcjs reads it: before a broken rhythm's mark and a slur's close, inside a tuplet", () => {
   // The next ending opening on the same note: held into both.
   const both = tieAt("|: G2B2 d2c2 | B2A2 G4 |1 G4 D4 :|2 G4 B4 |]", "G4 |1", "after");
   assert.equal(both.body, "|: G2B2 d2c2 | B2A2 G4- |1 G4 D4 :|2 G4 B4 |]");
@@ -5120,6 +5329,23 @@ test("a tie goes into the endings and is held into each of them, abcjs's way, an
   // A verse under it, left as it is.
   const sung = "G2 A2 B4 | B4 c4 |]\nw: Can-ta el sol, can-ta";
   assert.equal(tieAt(sung, "B4 |", "after").body, sung.replace("B4 |", "B4- |"));
+});
+
+test("the check of a tie written alone lets the sound go, and refuses a note or a sign changed, a tie of other heads, no tie, and another voice changed", () => {
+  const before = COMMON + "c4 ^F4 | ^F2 F2 G4 |]";
+  const f = ABCJS.parseOnly(before)[0].lines[0].staff[0].voices[0][1].pitches[0].pitch;
+  const plan = { key: "0/0", first: { s: 0, index: 1 }, second: { s: 0, index: 3 }, tied: [f], changed: 1, on: true, signed: false, alone: true };
+  const check = (body, p) => MDM_BARS.verifyTie(ABCJS, before, COMMON + body, p || plan);
+  assert.equal(check("c4 ^F4- | ^F2 F2 G4 |]"), null);
+  assert.equal(check("c4 ^F4- | ^F2 F2 G4 |]", Object.assign({}, plan, { alone: false })), "noteUnsafe");
+  assert.equal(check("c4 ^F4- | ^F2 ^F2 G4 |]"), "noteUnsafe");
+  assert.equal(check("c4 ^F4- | F2 F2 G4 |]"), "noteUnsafe");
+  assert.equal(check("c4 ^F4- | ^F2 F2 G3 |]"), "noteUnsafe");
+  assert.equal(check("c4 ^F4 | ^F2 F2 G4 |]"), "noteUnsafe");
+  assert.equal(check("c4- ^F4 | ^F2 F2 G4 |]"), "noteUnsafe");
+  const duet = COMMON + "V:1\nc4 F4 | F4 G4 |]\nV:2\nC4 D4 | E4 F4 |]";
+  assert.equal(MDM_BARS.verifyTie(ABCJS, duet, duet.replace("F4 |", "F4- |"), plan), null);
+  assert.equal(MDM_BARS.verifyTie(ABCJS, duet, duet.replace("F4 |", "F4- |").replace("E4", "_E4"), plan), "noteUnsafe");
 });
 
 test("the check of a tie refuses a note changed, a tie of other heads, another voice changed, and a strike held into one of another pitch, but for a head with no sign that the tie gives the sound of the first, one strike and no more", () => {
@@ -5157,8 +5383,9 @@ test("the check of a tie refuses a note changed, a tie of other heads, another v
 
 // The sign of a note tied to (the owner's ask of 2026-11-24, "una vez
 // ligado ... debo poder con Shift up quitar la alteración"): the sign keys
-// take it off, and put on the one the tie carries, and no other.
-test("the sign keys take off the sign of a note a tie holds into and put back the one the tie carries to it, a sign put on written as well on the note after it that would read another, and any other sign refused", () => {
+// take it off, and put on the one the tie carries; and, where the music is
+// kept, no other.
+test("kept, the sign keys take off the sign of a note a tie holds into and put back the one the tie carries to it, a sign put on written as well on the note after it that would read another, and any other sign refused", () => {
   const C = COMMON;
   const sign = (body, needle, which, head) => {
     head = head || C;
@@ -5168,7 +5395,7 @@ test("the sign keys take off the sign of a note a tie holds into and put back th
     ABCJS.parseOnly(source)[0].lines[0].staff[0].voices[0].forEach((el) => {
       if (step === undefined && el.el_type === "note" && el.startChar <= at && at < el.endChar) step = el.pitches[0].verticalPos;
     });
-    const out = MDM_BARS.writeSign(ABCJS, source, at, step, which);
+    const out = MDM_BARS.writeSign(ABCJS, source, at, step, which, true);
     return out.refused ? { refused: out.refused } : { body: out.source.slice(head.length), source: out.source };
   };
   const off = sign("c4 ^F4- | ^F2 ^F2 G4 |]", "^F2", "^");
@@ -5199,7 +5426,7 @@ test("the sign keys take off the sign of a note a tie holds into and put back th
   assert.equal(sign("c4 ^F4- | F2 F2\nF4 G4 |]", "F2", "^").body, "c4 ^F4- | ^F2 =F2\nF4 G4 |]");
 });
 
-test("the second reading's cases of a tie: a head of a chord tied only into the head written at its place, a chord that sounds partly the same tied and taken off by the same key, a sign carried across a line and through a tie, and a tie taken off between two spaces", () => {
+test("kept, the second reading's cases of a tie: a head of a chord tied only into the head written at its place, a chord that sounds partly the same tied and taken off by the same key, a sign carried across a line and through a tie, and a tie taken off between two spaces", kept(() => {
   const C = COMMON;
   // abcjs ends a head's own tie on the head written at the same place in
   // the next chord: refused where the two are not at one place.
@@ -5233,12 +5460,12 @@ test("the second reading's cases of a tie: a head of a chord tied only into the 
   const tune = ABCJS.parseOnly(before)[0].lines[0].staff[0].voices[0][0];
   const [e, gg] = [tune.pitches[1].pitch, tune.pitches[2].pitch];
   assert.equal(MDM_BARS.verifyTie(ABCJS, before, C + "[CE-G-]4 [EGc]4 | A8 |]", { key: "0/0", first: { s: 0, index: 0 }, second: { s: 0, index: 1 }, tied: [e, gg], changed: 2, on: true, signed: false }), "noteUnsafe");
-});
+}));
 
 // A note taken out with its tie (the owner's ask of 2026-11-22, "si doy fn
 // delete quiero que borre la nota y la ligadura"): the tie taken off as
 // its key takes it off, then the note.
-test("a note taken out takes its tie with it, the one into it and the one out of it, a sign the tie carried kept on the note it tied, and a tie that cannot be taken off refused as before", () => {
+test("a note taken out takes its tie with it, the one into it and the one out of it, a sign the tie carried kept on the note it tied, a tie between two notes that are not the same too, and a tie that cannot be taken off refused as before", () => {
   const out = (head, body, needle) => {
     const source = head + body;
     const at = source.indexOf(needle, head.length - 1);
@@ -5280,9 +5507,21 @@ test("a note taken out takes its tie with it, the one into it and the one out of
   // natural).
   assert.equal(out(COMMON, "^F8- | F8- | F8 |]", "F8- | F8 |"), "^F8 | ^F8 |]");
   assert.equal(out(COMMON, "^F8- | F8- | ^F8 |]", "F8- | ^F8"), "^F8 | ^F8 |]");
-  // Refused where the tie cannot be taken off so: across a repeat's
-  // barline, and a head of a chord tied whole, whose other heads stay tied.
-  assert.deepEqual(out(TUNE, "|: G2B2 d4- :| d4 B2G2 | A8 |]", "d4 B2"), { refused: "noteTie" });
+  // The ties the keys write since 2026-12-17, refused until then: across a
+  // repeat's barline, between two pitches, between two signs, and one after
+  // which the sharp no longer holds in its bar. The note goes with its tie
+  // and the other stays as it was written.
+  assert.equal(out(TUNE, "|: G2B2 d4- :| d4 B2G2 | A8 |]", "d4 B2"), "|: G2B2 d4 :| B2G2 | A8 |]");
+  assert.equal(out(TUNE, "|: G2B2 d4- :| d4 B2G2 | A8 |]", "d4-"), "|: G2B2 :| d4 B2G2 | A8 |]");
+  assert.equal(out(COMMON, "c4 F4- | G4 A4 |]", "F4-"), "c4 | G4 A4 |]");
+  assert.equal(out(COMMON, "c4 F4- | G4 A4 |]", "G4 A4"), "c4 F4 | A4 |]");
+  assert.equal(out(COMMON, "c4 F4- | G4- A4 |]", "G4-"), "c4 F4 | A4 |]");
+  assert.equal(out(COMMON, "c4 ^F4- | _F4 A4 |]", "^F4-"), "c4 | _F4 A4 |]");
+  assert.equal(out(COMMON, "c4 ^F4- | _F4 A4 |]", "_F4"), "c4 ^F4 | A4 |]");
+  assert.equal(out(COMMON, "c4 ^F4- | ^F2 F2 G4 |]", "^F4-"), "c4 | ^F2 F2 G4 |]");
+  assert.equal(out(COMMON, "c4 ^F4- | ^F2 F2 G4 |]", "^F2"), "c4 ^F4 | F2 G4 |]");
+  // Refused where the tie cannot be taken off so: a head of a chord tied
+  // whole, whose other heads stay tied.
   assert.deepEqual(out(TUNE, "[GBd]4- [GBd]4 | A8 |]", "[GBd]4 |"), { refused: "noteTie" });
   // And the first note of the second ending, which the tie before the
   // endings is held into and abcjs marks so, the tie being no one's to

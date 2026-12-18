@@ -358,6 +358,20 @@ async function open(options) {
       });
     }
   }
+  // `keepsMusic`: the page with the score mode's keys looking after the rest
+  // of the music (SCORE_KEEPS_MUSIC in main.js), which is off since
+  // 2026-12-17 and is to be a mode of its own: the tests of what it does are
+  // run on main.js with it on, so that it is there to come back to.
+  if (opts.keepsMusic) {
+    const off = "const SCORE_KEEPS_MUSIC = false;";
+    const script = fs.readFileSync(path.join(__dirname, "../../vscode-mdm/media/main.js"), "utf8");
+    if (script.split(off).length !== 2) throw new Error("main.js does not say once: " + off);
+    await page.setRequestInterception(true);
+    page.on("request", (request) => {
+      if (/\/media\/main\.js$/.test(request.url())) request.respond({ contentType: "text/javascript; charset=utf-8", body: script.replace(off, off.replace("false", "true")) });
+      else request.continue();
+    });
+  }
   // A test that runs the real extension.js on the other end of the wire
   // passes `toHost`, which is handed every message the page posts, together
   // with the page to answer on (the harness calls window.__toHost). The host
