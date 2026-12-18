@@ -201,6 +201,99 @@
     return bars;
   }
 
+  // The bars of a voice's line with every bar of nothing counted as one:
+  // barsOf gives the second barline of `C | | G` to the bar of the G, so a
+  // voice with an empty bar has one bar fewer there than the voices it
+  // stands beside. A barline closes a bar here once anything stands before
+  // it on the line, a barline included, as closedBars counts them.
+  function columnsOf(elems, music) {
+    const bars = [];
+    let run = [];
+    let begun = false;
+    music.forEach(function (i) {
+      const type = elems[i].el_type;
+      run.push(i);
+      if (type === "bar" && begun) {
+        bars.push(run);
+        run = [];
+      }
+      if (type === "bar" || type === "note") begun = true;
+    });
+    if (run.length) {
+      if (bars.length && !hasNote(elems, run)) bars[bars.length - 1] = bars[bars.length - 1].concat(run);
+      else bars.push(run);
+    }
+    return bars;
+  }
+
+  function hasNote(elems, run) {
+    return (run || []).some(function (i) {
+      return elems[i].el_type === "note";
+    });
+  }
+
+  // Whether a bar holds a note or a rest somebody sees.
+  function hasDrawn(elems, run) {
+    return (run || []).some(function (i) {
+      return drawnPlace(elems[i]);
+    });
+  }
+
+  function drawnPlace(el) {
+    return el.el_type === "note" && (!el.rest || /^(?:rest|whole|multimeasure)$/.test(el.rest.type));
+  }
+
+  // How the bars of a line are counted from one of its voices to another,
+  // as a function of a voice: barsOf, but where one of them has a bar of
+  // nothing and all have as many with those counted, columnsOf. Delete
+  // leaves such a bar in one voice beside the music of the others since
+  // 2026-12-17, and the third bar of one was the second of the next: the +
+  // wrote its barline a bar early in every voice but the one it was asked
+  // in, and a bar sent to the next line took another with it. `goes` names
+  // the voices that count, every one without it.
+  function barsAcross(src, line, goes) {
+    const counts = [];
+    let empty = false;
+    voicesOf(line).forEach(function (voice) {
+      if (goes && !goes(voice)) return;
+      const music = voiceOn(src, voice.elems);
+      if (!music.length) return;
+      const columns = columnsOf(voice.elems, music);
+      counts.push(columns.length);
+      columns.forEach(function (run) {
+        if (!hasNote(voice.elems, run)) empty = true;
+      });
+    });
+    const same = counts.every(function (n) {
+      return n === counts[0];
+    });
+    const count = empty && same ? columnsOf : barsOf;
+    const across = function (voice) {
+      return count(voice.elems, voiceOn(src, voice.elems));
+    };
+    across.empty = empty;
+    across.shared = empty && same;
+    return across;
+  }
+
+  // The plain barline at the head of a line whose first bar holds nothing
+  // (`| | G`), as its element's index, or -1. It closes no bar: it is there
+  // for the next one to close an empty one, at the head of a line alone, so
+  // it is dropped where the bar goes after another and written where an
+  // empty bar comes to a head (moveBars).
+  function headBarline(elems, music) {
+    const own = music.filter(function (i) {
+      return elems[i].el_type === "note" || elems[i].el_type === "bar";
+    });
+    return own.length > 1 && elems[own[0]].type === "bar_thin" && !elems[own[0]].startEnding && elems[own[1]].el_type === "bar" ? own[0] : -1;
+  }
+
+  // The bar of a list that holds an element, or -1.
+  function barWith(bars, index) {
+    for (let b = 0; b < bars.length; b++) if (bars[b].indexOf(index) >= 0) return b;
+    return -1;
+  }
+
   // ---------- Lyrics ----------
   //
   // abcjs reads a w: line against the notes of the line above it (addWords
@@ -888,6 +981,11 @@
     });
   }
 
+  // Whether the last note or barline of a voice's line is a barline.
+  function endsOnBar(elems, music) {
+    return firstOf(elems, music.slice().reverse()) === "bar";
+  }
+
   // Which of a note and a barline comes first among some of a voice's
   // elements, or null for neither.
   function firstOf(elems, order) {
@@ -921,24 +1019,10 @@
       return line.staff;
     });
     // The voice and the bar the reader is on.
-    let s = -1;
-    let ref = null;
-    let refIndex = -1;
-    systems.forEach(function (line, i) {
-      if (ref) return;
-      voicesOf(line).forEach(function (voice) {
-        if (ref) return;
-        for (let e = 0; e < voice.elems.length; e++) {
-          const el = voice.elems[e];
-          if (el.el_type === "note" && el.startChar <= at && at < el.endChar) {
-            s = i;
-            ref = voice;
-            refIndex = e;
-            return;
-          }
-        }
-      });
-    });
+    const found = placeAcross(systems, at);
+    const s = found ? found.system : -1;
+    const ref = found ? found.voice : null;
+    const refIndex = found ? found.index : -1;
     if (!ref) return refuse("place");
     const goes = function (voice) {
       return !only || only.indexOf(voice.key) >= 0;
@@ -970,12 +1054,12 @@
     // lines as they came out: measured on that tune, 2026-09-30). Said for
     // what it is, in the owner's words.
     if (target && runsOn(src, up ? target : systems[s], up ? systems[s] : target, goes)) return refuse("runsOn");
-    const refMusic = voiceOn(src, ref.elems);
-    const refBars = barsOf(ref.elems, refMusic);
-    let bar = -1;
-    refBars.forEach(function (run, b) {
-      if (run.indexOf(refIndex) >= 0) bar = b;
-    });
+    const across = barsAcross(src, systems[s], goes);
+    // Bars of nothing on either line: they are counted then, and so are the
+    // bars of every voice that moves in the reading back.
+    const counted = across.shared || (!across.empty && !!target && barsAcross(src, target, goes).empty);
+    const refBars = across(ref);
+    const bar = barWith(refBars, refIndex);
     if (bar < 0) return refuse("place");
     // Up to and including bar `bar`, or from it to the end. The whole line
     // when that is every bar of the reader's voice, which is then the whole
@@ -992,7 +1076,7 @@
       const other = there ? there[n] : null;
       const elems = voice.elems;
       const music = voiceOn(src, elems);
-      const bars = barsOf(elems, music);
+      const bars = across(voice);
       if (!music.length || !bars.length) {
         failed = "voices";
         return;
@@ -1026,6 +1110,8 @@
       // The barline the line is now broken at, when it opens an ending: the
       // barline ends the line and the ending opens the next (splitEnding).
       let opening = null;
+      if (up && counted && headBarline(elems, music) === moving[0] && endsOnBar(other.elems, voiceOn(src, other.elems))) moved = moved.replace(/^\|[ \t]*/, "");
+      const bare = !whole && !hasNote(elems, bars[up ? bar + 1 : bar]);
       if (!whole && up) {
         const split = splitEnding(src, last);
         if (split && split.to === movedTo) {
@@ -1037,6 +1123,8 @@
         if (split) {
           edits.push({ from: split.from, to: split.to, insert: split.bar });
           moved = split.ending + " " + moved;
+        } else if (counted && bare) {
+          moved = "| " + moved;
         }
       }
       // What is cut out of this line: the moved text and the spaces that
@@ -1051,6 +1139,7 @@
           const next = gapAfter(src, movedTo, lineTo);
           edits.push({ from: movedFrom, to: next, insert: "" });
           if (opening) edits.push({ from: next, to: next, insert: opening + " " });
+          else if (counted && bare) edits.push({ from: next, to: next, insert: "| " });
         } else {
           const before = gapBefore(src, movedFrom, lineFrom);
           edits.push({ from: before, to: movedTo, insert: "" });
@@ -1145,6 +1234,10 @@
         ) {
           moved += opened[1];
           edits.push({ from: at, to: at + opened[0].length, insert: "" });
+        }
+        const first = headBarline(otherElems, otherIndexes);
+        if (counted && first >= 0 && last.el_type === "bar" && trimStart(src, otherElems[first].startChar, otherElems[first].endChar) === at) {
+          edits.push({ from: at, to: trimStart(src, at + 1, src.length), insert: "" });
         }
         // Back on lines of their own only where there is one voice: a field
         // line in the body of a tune with several is read by abcjs for all of
@@ -1331,22 +1424,20 @@
     const out = apply(src, edits);
     if (out === null) return refuse("overlap");
     const moves = up ? (whole ? refBars.length : bar + 1) : whole ? refBars.length : refBars.length - bar;
-    const expect = systemBars(src, A, ref.key);
-    if (!expect) return refuse("parse");
-    if (up) {
-      expect[t] += moves;
+    const layouts = {};
+    for (let n = 0; n < here.length; n++) {
+      const key = here[n].key;
+      if (key !== ref.key && !counted) continue;
+      const expect = systemBars(src, A, key, counted);
+      if (!expect) return refuse("parse");
       expect[s] -= moves;
-    } else if (target) {
-      expect[t] += moves;
-      expect[s] -= moves;
-    } else {
-      expect[s] -= moves;
-      expect.push(moves);
+      if (target) expect[t] += moves;
+      else expect.push(moves);
+      layouts[key] = expect.filter(function (n) {
+        return n > 0;
+      });
     }
-    const layout = expect.filter(function (n) {
-      return n > 0;
-    });
-    const check = verify(A, src, out, ref.key, layout);
+    const check = counted ? verify(A, src, out, null, layouts) : verify(A, src, out, ref.key, layouts[ref.key]);
     if (check) return refuse(check);
     return { source: out };
   }
@@ -1452,18 +1543,9 @@
     const systems = tune.lines.filter(function (line) {
       return line.staff;
     });
-    const found = placeOf(systems, at);
+    const found = placeAcross(systems, at);
     if (!found) return refuse("addPlace");
     const s = found.system;
-    const refBars = barsOf(found.voice.elems, voiceOn(src, found.voice.elems));
-    let bar = -1;
-    refBars.forEach(function (run, b) {
-      if (run.indexOf(found.index) >= 0) bar = b;
-    });
-    // Before the first bar of a line is at its head.
-    const head = where === "head" || (where === "before" && bar === 0);
-    const before = where === "before" && bar > 0;
-    if (bar < 0 || (where === "head" && bar !== 0)) return refuse("addPlace");
     // The voices that take the bar: every one of the line, or the one `at`
     // is in, alone or with the ones the characters of `own` are in.
     let takers = null;
@@ -1471,11 +1553,19 @@
       takers = [found.voice.key];
       const others = Array.isArray(own) ? own : [];
       for (let i = 0; i < others.length; i++) {
-        const other = placeOf(systems, others[i]);
+        const other = placeAcross(systems, others[i]);
         if (!other || other.system !== s) return refuse("addPlace");
         if (takers.indexOf(other.voice.key) < 0) takers.push(other.voice.key);
       }
     }
+    const across = barsAcross(src, systems[s], function (voice) {
+      return !takers || takers.indexOf(voice.key) >= 0;
+    });
+    const bar = barWith(across(found.voice), found.index);
+    // Before the first bar of a line is at its head.
+    const head = where === "head" || (where === "before" && bar === 0);
+    const before = where === "before" && bar > 0;
+    if (bar < 0 || (where === "head" && bar !== 0)) return refuse("addPlace");
 
     const plans = [];
     const lyrics = [];
@@ -1484,7 +1574,7 @@
       if (failed || (takers && takers.indexOf(voice.key) < 0)) return;
       const elems = voice.elems;
       const music = voiceOn(src, elems);
-      const bars = barsOf(elems, music);
+      const bars = across(voice);
       if (!music.length || bars.length <= bar) {
         failed = "addVoices";
         return;
@@ -1494,11 +1584,7 @@
         // Past a barline that opens the line (`|:`, an ending), or else past
         // the voice's mark and the fields written inline at the head, so the
         // new bar opens the line under the line's own meter and key.
-        const run = bars[0];
-        let opening = -1;
-        for (let k = 0; k < run.length && elems[run[k]].el_type !== "note"; k++) {
-          if (elems[run[k]].el_type === "bar") opening = run[k];
-        }
+        const opening = openingBar(elems, bars[0]);
         if (opening >= 0) {
           const el = elems[opening];
           plan.kind = "after";
@@ -1516,11 +1602,7 @@
         // Past the last barline before the bar's first note: one of its own
         // (`C | | G`, where abcjs gives the G's bar both), or the one that
         // closes the bar before it, where it has none.
-        const run = bars[bar];
-        let opening = -1;
-        for (let k = 0; k < run.length && elems[run[k]].el_type !== "note"; k++) {
-          if (elems[run[k]].el_type === "bar") opening = run[k];
-        }
+        let opening = openingBar(elems, bars[bar]);
         const prev = bars[bar - 1];
         if (opening < 0 && elems[prev[prev.length - 1]].el_type === "bar") opening = prev[prev.length - 1];
         if (opening < 0) {
@@ -1533,13 +1615,7 @@
         plan.pos = trimEnd(src, el.endChar, trimStart(src, el.startChar, el.endChar));
       } else {
         // The barline that closes the bar: the first one after a note of it.
-        let seen = false;
-        let close = -1;
-        plan.run.forEach(function (i) {
-          const el = elems[i];
-          if (el.el_type === "note") seen = true;
-          else if (el.el_type === "bar" && seen && close < 0) close = i;
-        });
+        const close = closingBar(elems, plan.run);
         if (close < 0) {
           // Open, and so the last bar of the voice on its line (barsOf): the
           // new barline goes in after the last thing written in it, an
@@ -1640,6 +1716,25 @@
           const el = elems[e];
           const kind = el.el_type === "note" || (bars && el.el_type === "bar" && (lastOfVoice(systems, voices[v].key, i, e) || emptyBarAfter(elems, e)));
           if (kind && el.startChar <= at && at < el.endChar) return { system: i, voice: voices[v], index: e };
+        }
+      }
+    }
+    return null;
+  }
+
+  // placeOf, for a tool asked of a bar by the first note it has: the bar of
+  // nothing of a voice, beside the music of the others, is named by the
+  // barline that closes it, which is where the rest evenBars fills it with
+  // stands in the drawing (barNotes and addSpots in main.js).
+  function placeAcross(systems, at) {
+    const found = placeOf(systems, at);
+    if (found) return found;
+    for (let i = 0; i < systems.length; i++) {
+      const voices = voicesOf(systems[i]);
+      for (let v = 0; v < voices.length; v++) {
+        const elems = voices[v].elems;
+        for (let e = 1; e < elems.length; e++) {
+          if (elems[e].startChar === at && emptyBarAfter(elems, e - 1)) return { system: i, voice: voices[v], index: e };
         }
       }
     }
@@ -2325,6 +2420,37 @@
     const check = verifyBar(A, src, out, { key: key, s: s, first: first, side: after ? "after" : "before" });
     if (check) return refuse(check === "noteUnsafe" && wordsBelow(src, elems, music) ? "noteLyrics" : check);
     return { source: out };
+  }
+
+  // The barline of a bar's own that opens it: the last before its first
+  // note, or of a bar of nothing (columnsOf) the last but the one that
+  // closes it. -1 for a bar opened by the barline that closes the one
+  // before.
+  function openingBar(elems, run) {
+    const empty = !hasNote(elems, run);
+    let opening = -1;
+    for (let k = 0; k < run.length && elems[run[k]].el_type !== "note"; k++) {
+      if (elems[run[k]].el_type === "bar" && !(empty && run[k] === closingBar(elems, run))) opening = run[k];
+    }
+    return opening;
+  }
+
+  // The barline that closes a bar: the first one after a note of it, or of
+  // a bar of nothing its last.
+  function closingBar(elems, run) {
+    if (!hasNote(elems, run)) {
+      const bars = run.filter(function (i) {
+        return elems[i].el_type === "bar";
+      });
+      return bars.length ? bars[bars.length - 1] : -1;
+    }
+    let seen = false;
+    for (let k = 0; k < run.length; k++) {
+      const el = elems[run[k]];
+      if (el.el_type === "note") seen = true;
+      else if (el.el_type === "bar" && seen) return run[k];
+    }
+    return -1;
   }
 
   function isRepeat(el, side) {
@@ -3246,6 +3372,17 @@
   // the same character in the rewriting, and what abcjs reads of the
   // rewriting is given them back before it is drawn (keepEndings).
   //
+  // And in a line of several voices, only a bar that has nothing in any of
+  // them, and that the cursor is in in none. One drawn tight in one voice is
+  // a bar that voice no longer has, so that evenBars, which keeps the
+  // barlines of a line together by counting the bars of each voice, had no
+  // way to tell which went with which: a bar emptied in the upper voice of a
+  // choir (emptiedCut) stood over its own music while the cursor was in it,
+  // and the voice's next bar slid over it as the cursor left (2026-12-17).
+  // Where the voices do not have as many bars each, one having a bar more
+  // put in by Ctrl+B or Alt+B, the bar is drawn tight as before, and the
+  // others' bars are the same number then.
+  //
   // Returns { text, pairs, ends } with the pairs rewritten as { from, to },
   // or the text as it was when what was read back from the rewriting is not
   // the same music.
@@ -3258,7 +3395,15 @@
     const ends = [];
     tune.lines.forEach(function (line) {
       if (!line.staff) return;
-      voicesOf(line).forEach(function (voice) {
+      const voices = voicesOf(line);
+      const columns = voices.map(function (voice) {
+        return columnsOf(voice.elems, voiceOn(src, voice.elems));
+      });
+      const shared = columns.every(function (bars) {
+        return bars.length === columns[0].length;
+      });
+      const found = [];
+      voices.forEach(function (voice, v) {
         const elems = voice.elems;
         elems.forEach(function (el) {
           if (el.el_type === "bar" && el.endEnding) ends.push(el.startChar);
@@ -3274,12 +3419,25 @@
           // `|`, spaces or tabs, `|`, and nothing more on either barline.
           if (src.charAt(p) !== "|" || src.charAt(q) !== "|" || p + 1 > q || !/^[ \t]*$/.test(src.slice(p + 1, q))) continue;
           if (trimEnd(src, a.endChar, p) !== p + 1 || trimEnd(src, b.endChar, q) !== q + 1) continue;
-          for (let k = p; k <= q - 2; k++) chars[k] = src.charAt(k + 1);
-          chars[q - 1] = "|";
-          chars[q] = "|";
-          out.pairs.push({ from: p, to: q + 1, after: a.startChar, last: b.startChar });
+          found.push({ voice: v, bar: barWith(columns[v], i + 1), from: p, to: q + 1, after: a.startChar, last: b.startChar });
         }
       });
+      // A bar is drawn tight in every voice of the line or in none.
+      found
+        .filter(function (pair) {
+          return (
+            !shared ||
+            found.filter(function (other) {
+              return other.bar === pair.bar;
+            }).length === voices.length
+          );
+        })
+        .forEach(function (pair) {
+          for (let k = pair.from; k <= pair.to - 3; k++) chars[k] = src.charAt(k + 1);
+          chars[pair.to - 2] = "|";
+          chars[pair.to - 1] = "|";
+          out.pairs.push({ from: pair.from, to: pair.to, after: pair.after, last: pair.last });
+        });
     });
     if (!out.pairs.length) return out;
     const text = chars.join("");
@@ -3324,8 +3482,15 @@
   // (main.js): the bar goes, which is one of its two barlines. The bar the +
   // adds holds no rest since 2026-11-08, and a rest that was a whole bar was
   // what Delete took out together with the bar (takeBarOut), so these keys
-  // are what takes the bar back, in the cursor's voice alone: Ctrl+Z was the
-  // only way, with the text frozen. The plain barline goes, the second of
+  // are what takes the bar back: Ctrl+Z was the only way, with the text
+  // frozen. It goes from every voice of the line, as the + put it in every
+  // one, where none of them has anything in it; where another has, nothing
+  // goes and the source comes back as it was (`same`), the bar being how a
+  // voice is silent there (emptiedCut: until 2026-12-17 the bar went from
+  // the cursor's voice alone, so that a second Delete on a bar emptied by
+  // the first moved the voice's bars a bar early). A voice with more bars
+  // than the others, which Ctrl+B and Alt+B make, loses its own and no other
+  // does. The plain barline goes, the second of
   // two so that the sign written on the first stays (a repeat, an ending);
   // where the second is the one that is not plain, the first goes; and where
   // neither is, the two stand for something and nothing is taken out. Read
@@ -3346,47 +3511,79 @@
     if (!found || !emptyBarAfter(found.voice.elems, found.index)) return refuse("notePlace");
     const s = found.system;
     const key = found.voice.key;
-    const elems = found.voice.elems;
-    const goes = elems[found.index + 1].type === "bar_thin" ? found.index + 1 : elems[found.index].type === "bar_thin" ? found.index : -1;
-    if (goes < 0) return refuse("noteUnsafe");
-    const el = elems[goes];
-    // The barline, and the space that set it apart: the one before it, or
-    // where there is none the one after it.
-    const bar = trimStart(src, el.startChar, el.endChar);
-    let from = bar;
-    let to = trimEnd(src, el.endChar, bar);
-    if (from > 0 && /[ \t]/.test(src.charAt(from - 1))) from--;
-    else if (/[ \t]/.test(src.charAt(to))) to++;
-    const out = src.slice(0, from) + src.slice(to);
-    const check = verifyBarOut(A, src, out, { key: key, s: s, first: goes });
+    // The same bar of every voice of the line, where they all have as many
+    // with the ones of nothing counted; or the cursor's alone.
+    const voices = voicesOf(systems[s]).filter(function (voice) {
+      return voiceOn(src, voice.elems).length;
+    });
+    const columns = voices.map(function (voice) {
+      return columnsOf(voice.elems, voiceOn(src, voice.elems));
+    });
+    const own = voices.findIndex(function (voice) {
+      return voice.key === key;
+    });
+    const bar = own < 0 ? -1 : barWith(columns[own], found.index + 1);
+    if (bar < 0) return refuse("notePlace");
+    const shared = columns.every(function (bars) {
+      return bars.length === columns[own].length;
+    });
+    const takers = shared ? voices : [voices[own]];
+    if (
+      takers.some(function (voice) {
+        return hasNote(voice.elems, columns[voices.indexOf(voice)][bar]);
+      })
+    ) {
+      return { source: src, same: true };
+    }
+    const plans = [];
+    for (let v = 0; v < takers.length; v++) {
+      const goes = gapAt(takers[v].elems, columns[voices.indexOf(takers[v])][bar]);
+      if (goes < 0) return refuse("noteUnsafe");
+      plans.push({ key: takers[v].key, s: s, first: goes, edit: barlineCut(src, takers[v].elems[goes]) });
+    }
+    const out = apply(
+      src,
+      plans.map(function (plan) {
+        return plan.edit;
+      })
+    );
+    if (out === null) return refuse("noteUnsafe");
+    const check = verifyBarOut(A, src, out, plans);
     if (check) return refuse(check);
     return { source: out };
   }
 
-  // Null when a barline went out as it should, or why it did not: the voice
-  // reads as it did without one plain barline, the element `first` of the
-  // system `s`; every other voice reads as it did, the synth plays the notes
+  // Null when barlines went out as they should, or why they did not: each
+  // voice of the plans, { key, s, first }, reads as it did without one plain
+  // barline, the element `first` of the system `s`; every other voice reads
+  // as it did, the synth plays the notes
   // it played, and every line has the bars it had (takeEmptyBar).
-  function verifyBarOut(A, before, after, plan) {
+  function verifyBarOut(A, before, after, plans) {
     const was = reading(A, before, true);
     const now = reading(A, after);
     if (!was || !now) return "parse";
     const keys = Object.keys(was.voices).sort();
     if (keys.join() !== Object.keys(now.voices).sort().join()) return "noteUnsafe";
     for (let i = 0; i < keys.length; i++) {
-      if (keys[i] !== plan.key && was.voices[keys[i]].join("\n") !== now.voices[keys[i]].join("\n")) return "noteUnsafe";
+      const a = was.voices[keys[i]];
+      const b = now.voices[keys[i]];
+      const plan = plans.filter(function (one) {
+        return one.key === keys[i];
+      })[0];
+      if (!plan) {
+        if (a.join("\n") !== b.join("\n")) return "noteUnsafe";
+        continue;
+      }
+      const x = placeIndex(was.at[plan.key], plan);
+      if (x < 0 || b.length !== a.length - 1) return "noteUnsafe";
+      for (let j = 0; j < b.length; j++) if (b[j] !== a[j < x ? j : j + 1]) return "noteUnsafe";
+      const gone = JSON.parse(a[x]);
+      if (gone.el_type !== "bar" || gone.type !== "bar_thin") return "noteUnsafe";
+      const bars = systemBars(before, A, plan.key);
+      const next = systemBars(after, A, plan.key);
+      if (!bars || !next || bars.join() !== next.join()) return "noteUnsafe";
     }
-    const a = was.voices[plan.key];
-    const b = now.voices[plan.key];
-    const x = placeIndex(was.at[plan.key], plan);
-    if (x < 0 || b.length !== a.length - 1) return "noteUnsafe";
-    for (let j = 0; j < b.length; j++) if (b[j] !== a[j < x ? j : j + 1]) return "noteUnsafe";
-    const gone = JSON.parse(a[x]);
-    if (gone.el_type !== "bar" || gone.type !== "bar_thin") return "noteUnsafe";
     if (was.notes !== now.notes) return "noteUnsafe";
-    const bars = systemBars(before, A, plan.key);
-    const next = systemBars(after, A, plan.key);
-    if (!bars || !next || bars.join() !== next.join()) return "noteUnsafe";
     return null;
   }
 
@@ -3459,12 +3656,15 @@
   //                  and the text goes in where the first slice began. With
   //                  no text the stretch is taken out and nothing put in.
   //
-  // A stretch that is whole bars, with nothing put in their place, leaves
-  // no bar of nothing behind: the bars go with one of their barlines, and a
+  // A stretch taken out of some of the voices leaves their bars where they
+  // are, the ones it empties with nothing in them, so that what comes after
+  // them stays with what the other voices have there (barsStay). One taken
+  // out of every voice that has something to see in those bars leaves no
+  // bar of nothing behind: whole bars go with one of their barlines, and a
   // line that is all inside it goes whole, as a bar taken out by its only
-  // rest does (barCut). The voice keeps something: a stretch that is all of
-  // it is refused. And a line a stretch took bars from, with nothing put
-  // in, takes as many again from the line after it (fillLines).
+  // rest does (barCut). The voice keeps something then: a stretch that is
+  // all of it is refused. And a line a stretch took bars from takes as many
+  // again from the line after it (fillLines).
   //
   // The text goes in set apart by a space on either side, so it is beamed
   // to nothing it was not written against. Read back, the voice is the one
@@ -3531,13 +3731,36 @@
           : null,
       };
     });
+    // Whether the bars of what is taken out stay (barsStay), asked once for
+    // every voice of the stretch and on the source as it was; and where they
+    // go, the voices with nothing to see in them, which have none to choose
+    // and lose the same bars (unseenCuts).
+    const overs = pastes
+      .filter(function (paste) {
+        return paste.over && !clipText(paste.text);
+      })
+      .map(function (paste) {
+        return paste.over;
+      });
+    const asked = todo.length;
+    let stay = false;
+    if (overs.length) {
+      const tune = parsed(A, src);
+      if (!tune) return refuse("parse");
+      stay = barsStay(tune, src, overs);
+      if (!stay) {
+        unseenCuts(tune, src, overs).forEach(function (cut) {
+          todo.push(cut);
+        });
+      }
+    }
     let out = src;
     const after = [];
     const keys = [];
     const wants = [];
     for (let i = 0; i < todo.length; i++) {
       const paste = todo[i];
-      const one = paste.over ? cutOne(A, out, paste.over, paste.text, paste.keep) : paste.length > 0 ? lengthOne(A, out, paste.at, paste.length) : pasteOne(A, out, paste.at, paste.text, paste.where);
+      const one = paste.gap !== undefined ? gapOut(A, out, paste.gap) : paste.over ? cutOne(A, out, paste.over, paste.text, paste.keep, stay) : paste.length > 0 ? lengthOne(A, out, paste.at, paste.length) : pasteOne(A, out, paste.at, paste.text, paste.where);
       if (one.refused) return one;
       const on = function (pos) {
         return movedBy(pos, one.edits);
@@ -3549,6 +3772,8 @@
             slice.from = on(slice.from);
             slice.to = on(slice.to);
           });
+        } else if (todo[m].gap !== undefined) {
+          todo[m].gap = on(todo[m].gap);
         } else {
           todo[m].at = on(todo[m].at);
         }
@@ -3569,7 +3794,106 @@
         out = filled;
       }
     }
-    return { source: out, after: after };
+    return { source: out, after: after.slice(0, asked) };
+  }
+
+  // What goes with whole bars taken out of every voice there is something to
+  // see in, from the voices there is not: a rest nobody sees (`x12`) goes as
+  // the notes do, { over }, and a bar of nothing by one of its barlines,
+  // { gap, to } (gapOut). Such a voice has no place in the bar to choose, so no
+  // stretch is ever over it, and it was left with the bar the others had
+  // lost, a bar late from there on (found on the choir of barsStay, whose
+  // upper voice is silent for most of it, 2026-12-17). Only for bars that
+  // go whole from all that are cut, the same ones from each.
+  function unseenCuts(tune, src, overs) {
+    const systems = tune.lines.filter(function (line) {
+      return line.staff;
+    });
+    const spans = stretchSpans(systems, src, overs);
+    const slices = {};
+    const gaps = [];
+    const seen = {};
+    spans.forEach(function (span) {
+      if (seen[span.s]) return;
+      seen[span.s] = true;
+      const same = spans.every(function (one) {
+        return one.s !== span.s || (one.whole && one.b0 === span.b0 && one.b1 === span.b1);
+      });
+      if (!same) return;
+      span.others.forEach(function (other) {
+        const elems = other.voice.elems;
+        const notes = [].concat.apply([], other.runs).filter(function (i) {
+          return elems[i].el_type === "note";
+        });
+        if (notes.length) {
+          const list = slices[other.voice.key] || (slices[other.voice.key] = []);
+          list.push({ from: elems[notes[0]].startChar, to: elems[notes[notes.length - 1]].endChar });
+        }
+        other.runs.forEach(function (run) {
+          if (hasNote(elems, run)) return;
+          const at = gapAt(elems, run);
+          if (at >= 0) gaps.push({ gap: elems[at].startChar, to: elems[at].endChar });
+        });
+      });
+    });
+    return Object.keys(slices)
+      .map(function (key) {
+        return { over: slices[key], text: null, keep: null };
+      })
+      .concat(gaps);
+  }
+
+  // The barline a bar of nothing goes by, as its element's index: the one
+  // that closes it where that is a plain one, the one before it where that
+  // is, or -1 where each of the two stands for something.
+  function gapAt(elems, run) {
+    const bars = run.filter(function (i) {
+      return elems[i].el_type === "bar";
+    });
+    const close = bars[bars.length - 1];
+    if (close === undefined) return -1;
+    if (elems[close].type === "bar_thin") return close;
+    const open = close - 1;
+    return open >= 0 && elems[open].el_type === "bar" && elems[open].type === "bar_thin" ? open : -1;
+  }
+
+  // The plain barline at the character `at` taken out with the space that
+  // set it apart, which is how a bar of nothing goes: { source, after, edits,
+  // key }, as cutOne says it.
+  function gapOut(A, src, at) {
+    const tune = parsed(A, src);
+    if (!tune) return refuse("parse");
+    const systems = tune.lines.filter(function (line) {
+      return line.staff;
+    });
+    for (let s = 0; s < systems.length; s++) {
+      const voices = voicesOf(systems[s]);
+      for (let v = 0; v < voices.length; v++) {
+        const elems = voices[v].elems;
+        for (let e = 0; e < elems.length; e++) {
+          const el = elems[e];
+          if (el.el_type !== "bar" || el.startChar > at || at >= el.endChar) continue;
+          const edit = barlineCut(src, el);
+          const out = src.slice(0, edit.from) + src.slice(edit.to);
+          const key = voices[v].key;
+          const check = verifyBarOut(A, src, out, [{ key: key, s: s, first: e }]);
+          if (check) return refuse(check);
+          return { source: out, after: -1, edits: [edit], key: key, want: { key: key, counts: barsHad(src, systems, key, []) } };
+        }
+      }
+    }
+    return refuse("notePlace");
+  }
+
+  // A barline and the space that set it apart, as an edit: the one before
+  // it, or where there is none the one after it.
+  function barlineCut(src, el) {
+    const bar = trimStart(src, el.startChar, el.endChar);
+    let from = bar;
+    let to = trimEnd(src, el.endChar, bar);
+    if (from > 0 && /[ \t]/.test(src.charAt(from - 1))) from--;
+    else if (/[ \t]/.test(src.charAt(to))) to++;
+    return { from: from, to: to, insert: "" };
   }
 
   // Where a character of a source stands once edits were made before it: on
@@ -4195,7 +4519,9 @@
   // place stays, or its last, or both, and what goes is what stands
   // between them. What cutOne makes and then checks, and what cutTakes
   // tells the drawing of.
-  function cutPlan(tune, src, slices, music, keep) {
+  // With `stay` the bars stay where they are (barsStay): what goes is what
+  // stands in each, and not a barline.
+  function cutPlan(tune, src, slices, music, keep, stay) {
     const systems = tune.lines.filter(function (line) {
       return line.staff;
     });
@@ -4238,6 +4564,8 @@
     const edits = [];
     const gone = [];
     const eased = [];
+    const opens = [];
+    let emptied = 0;
     let words = false;
     for (let n = 0; n < cuts.length; n++) {
       const cut = cuts[n];
@@ -4258,10 +4586,18 @@
         }
         continue;
       }
-      const piece = stretchCut(src, cut.elems, onLine, cut.first, cut.last, n === 0 ? music : "");
+      const piece = stay && !music ? emptiedCut(src, cut.elems, onLine, cut.first, cut.last) : stretchCut(src, cut.elems, onLine, cut.first, cut.last, n === 0 ? music : "");
       if (!piece) return refuse("noteUnsafe");
       cut.whole = piece.whole;
-      edits.push(piece.edit);
+      if (piece.edits) {
+        piece.edits.forEach(function (e) {
+          edits.push(e);
+        });
+        emptied += piece.emptied;
+        if (piece.opened) opens.push(cut.s);
+      } else {
+        edits.push(piece.edit);
+      }
       piece.removed.forEach(function (e) {
         gone.push({ s: cut.s, e: e });
       });
@@ -4279,7 +4615,7 @@
         });
       }
     }
-    return { systems: systems, key: key, cuts: cuts, edits: edits, gone: gone, eased: eased, words: words, lead: lead };
+    return { systems: systems, key: key, cuts: cuts, edits: edits, gone: gone, eased: eased, words: words, lead: lead, opens: opens, emptied: emptied };
   }
 
   // What Delete would take of each stretch named, `overs` holding for each
@@ -4316,24 +4652,34 @@
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
     const taken = [];
+    const stay = barsStay(tune, src, overs || []);
     for (let i = 0; i < (overs || []).length; i++) {
-      const made = cutPlan(tune, src, overs[i], "", keeps ? keeps[i] : null);
+      const made = cutPlan(tune, src, overs[i], "", keeps ? keeps[i] : null, stay);
       if (made.refused) return made;
       made.edits.forEach(function (e) {
         if (e.to > e.from) taken.push({ from: e.from, to: e.to });
       });
     }
+    // And the barlines of the voices there is nothing to see in, which lose
+    // the same bars (unseenCuts).
+    (stay ? [] : unseenCuts(tune, src, overs || [])).forEach(function (cut) {
+      const made = cut.over ? cutPlan(tune, src, cut.over, "", null, false) : { edits: [{ from: cut.gap, to: cut.to }] };
+      (made.edits || []).forEach(function (e) {
+        if (e.to > e.from) taken.push({ from: e.from, to: e.to });
+      });
+    });
     return { taken: taken };
   }
 
   // A stretch of a voice taken out, and music put in where it began, or
-  // none. `slices` names it line by line, and `keep` which of its ends
-  // stays.
-  function cutOne(A, src, slices, text, keep) {
+  // none. `slices` names it line by line, `keep` which of its ends stays,
+  // and `stay` says its bars do (cutPlan). With `loose` a tie on what goes
+  // is let go with it (takeOut, which has taken off every tie to a note).
+  function cutOne(A, src, slices, text, keep, stay, loose) {
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
     const music = clipText(text);
-    const made = cutPlan(tune, src, slices, music, keep);
+    const made = cutPlan(tune, src, slices, music, keep, stay);
     if (made.refused) return made;
     // Nothing between the places that stay, and nothing to put in.
     if (!made.edits.length) return { source: src, after: -1, edits: [], key: made.key };
@@ -4344,11 +4690,10 @@
     const gone = made.gone;
     const words = made.words;
     // The voice keeps a place to stand on: with nothing put in, something
-    // of it has to stay that is drawn, a note or a rest somebody sees.
-    if (!music) {
-      const drawn = function (el) {
-        return el.el_type === "note" && (!el.rest || /^(?:rest|whole|multimeasure)$/.test(el.rest.type));
-      };
+    // of it has to stay that is drawn, a note or a rest somebody sees, or
+    // a bar with nothing in it, which is a place as well.
+    if (!music && !made.emptied) {
+      const drawn = drawnPlace;
       let places = 0;
       systems.forEach(function (line) {
         const voice = voiceIn(line, key);
@@ -4359,7 +4704,7 @@
       const going = gone.filter(function (g) {
         return drawn(voiceIn(systems[g.s], key).elems[g.e]);
       }).length;
-      if (going >= places) return refuse("cutAll");
+      if (going && going >= places) return refuse("cutAll");
     }
     const out = apply(
       src,
@@ -4368,14 +4713,14 @@
       })
     );
     if (out === null) return refuse("noteUnsafe");
-    const plan = { key: key, s: cuts[0].s, first: made.lead.first, side: made.lead.side, gone: gone, eased: made.eased, music: !!music };
+    const plan = { key: key, s: cuts[0].s, first: made.lead.first, side: made.lead.side, gone: gone, eased: made.eased, music: !!music, opens: made.opens, loose: !!loose };
     const check = verifyPaste(A, src, out, plan);
     if (check.refused) return OWN_REASONS.test(check.refused) ? check : refuse(words ? "noteLyrics" : check.refused);
     const result = { source: out, after: check.after, edits: edits, key: key };
     // With nothing put in, what each line of the voice that stays is to
     // have again (fillLines), which pasteMusic sees to once every voice is
-    // cut.
-    if (!music) {
+    // cut. Where the bars stayed no line is short of any.
+    if (!music && !stay) {
       const whole = cuts
         .filter(function (cut) {
           return cut.whole;
@@ -4386,6 +4731,154 @@
       result.want = { key: key, counts: barsHad(src, systems, key, whole) };
     }
     return result;
+  }
+
+  // Whether the bars of a stretch stay where they are when it is taken out,
+  // the ones it empties left with nothing in them: where another voice of
+  // the line has a note or a rest in one of them, and the stretch is not
+  // chosen over that voice. The owner's call of 2026-12-17, on the first bar
+  // of the upper voice of a choir chosen and deleted, the bars after it
+  // having come a bar early over the other four: "al borrar se tiene que
+  // quedar vacío el compás, sin silencio ni nada más". A bar the voice loses
+  // alone moves everything after it away from what it is sung with, which is
+  // what was done from 2026-10-06 until then, as my reading of their "si
+  // elimino un compás entero seleccionado con delete los compases que van
+  // delante deben venir a ocupar su lugar". That holds for a bar that goes
+  // from the score: chosen over every voice, or with nothing to see in the
+  // ones it is not chosen over (a tune of one voice has none).
+  function barsStay(tune, src, overs) {
+    const systems = tune.lines.filter(function (line) {
+      return line.staff;
+    });
+    const spans = stretchSpans(systems, src, overs);
+    return spans.some(function (span) {
+      return span.others.some(function (other) {
+        return other.runs.some(function (run) {
+          return hasDrawn(other.voice.elems, run);
+        });
+      });
+    });
+  }
+
+  // The bars a stretch over voices reaches into, line by line and voice by
+  // voice: [{ s, b0, b1, whole, others }], from the bar `b0` of the system
+  // `s` to the bar `b1`; whether all of the notes of them are in it; and the
+  // voices of the line it is not chosen over, { voice, runs }, with the
+  // elements each has in those bars. A slice that is not found in the source
+  // has none (cutPlan says why).
+  function stretchSpans(systems, src, overs) {
+    const found = [];
+    const chosen = {};
+    overs.forEach(function (slices) {
+      (slices || []).forEach(function (slice) {
+        const head = placeOf(systems, slice.from);
+        const tail = placeOf(systems, slice.to - 1);
+        if (!head || !tail || head.system !== tail.system || head.voice.key !== tail.voice.key || tail.index < head.index) return;
+        chosen[head.system + " " + head.voice.key] = true;
+        found.push({ s: head.system, voice: head.voice, first: head.index, last: tail.index });
+      });
+    });
+    return found.map(function (one) {
+      const bars = barsAcross(src, systems[one.s]);
+      const mine = bars(one.voice);
+      const b0 = barWith(mine, one.first);
+      const b1 = barWith(mine, one.last);
+      const run = [].concat.apply([], mine.slice(b0, b1 + 1));
+      return {
+        s: one.s,
+        b0: b0,
+        b1: b1,
+        whole: !run.some(function (i) {
+          return one.voice.elems[i].el_type === "note" && (i < one.first || i > one.last);
+        }),
+        others: voicesOf(systems[one.s])
+          .filter(function (voice) {
+            return !chosen[one.s + " " + voice.key];
+          })
+          .map(function (voice) {
+            return { voice: voice, runs: bars(voice).slice(b0, b1 + 1) };
+          }),
+      };
+    });
+  }
+
+  // The text a stretch of a voice's line goes as where its bars stay
+  // (barsStay), as { edits, removed, opened, emptied }: one edit for each bar
+  // it reaches into, and never a barline. A bar it takes a part of keeps the
+  // rest, as stretchCut leaves it. One it takes all of is left as the + adds
+  // one, two barlines with nothing between them (`C | | G`, addBar): the
+  // barline that opens the bar is written where the line has none, at its
+  // head (`opened`; `| | G`), since one barline there opens the line and
+  // makes no bar. The last bar of a line that no barline closes goes to the
+  // barline before it, past which the voice is open. Null for a bar that
+  // holds a field written inline, as for barCut, and for a line with no
+  // barline at all, of which nothing would be left.
+  function emptiedCut(src, elems, music, first, last) {
+    const edits = [];
+    const removed = [];
+    let opened = false;
+    let emptied = 0;
+    const bars = columnsOf(elems, music);
+    for (let n = 0; n < bars.length; n++) {
+      const run = bars[n];
+      const notes = run.filter(function (i) {
+        return elems[i].el_type === "note";
+      });
+      const mine = notes.filter(function (i) {
+        return i >= first && i <= last;
+      });
+      if (!mine.length) continue;
+      const a = mine[0];
+      const b = mine[mine.length - 1];
+      if (mine.length < notes.length) {
+        const piece = stretchCut(src, elems, music, a, b, "");
+        if (!piece) return null;
+        edits.push(piece.edit);
+        piece.removed.forEach(function (i) {
+          removed.push(i);
+        });
+        continue;
+      }
+      const barline = function (i) {
+        return elems[i].el_type === "bar";
+      };
+      if (
+        run.some(function (i) {
+          return !barline(i) && elems[i].el_type !== "note";
+        })
+      ) {
+        return null;
+      }
+      const open =
+        n > 0 ||
+        run.some(function (i) {
+          return i < a && barline(i);
+        });
+      const closed = run.some(function (i) {
+        return i > b && barline(i);
+      });
+      if (!open && !closed) return null;
+      let from = trimStart(src, elems[a].startChar, elems[a].endChar);
+      let to = trimEnd(src, elems[b].endChar, from);
+      let insert = "";
+      const lineTo = lineEnd(src, to);
+      if (closed) {
+        to = trimStart(src, to, lineTo);
+        insert = (glued(src, from - 1) ? " " : "") + (open ? "" : "| ");
+        if (!open) opened = true;
+      } else if (/^[ \t]*$/.test(src.slice(to, lineTo))) {
+        to = lineTo;
+        from = trimEnd(src, from, lineStart(src, from));
+      } else {
+        to = trimStart(src, to, lineTo);
+      }
+      edits.push({ from: from, to: to, insert: insert });
+      mine.forEach(function (i) {
+        removed.push(i);
+      });
+      emptied++;
+    }
+    return { edits: edits, removed: removed, opened: opened, emptied: emptied, whole: false };
   }
 
   // The text a stretch of a voice's line goes as, from its element `first`
@@ -4720,16 +5213,16 @@
   //
   // The only place of its bar takes the bar with it (the owner's "si hay un
   // silencio que llena todo el compás y se da delete, el compás se borra"),
-  // as a bar is added: in every voice of the line where the other voices
-  // hold nothing but rests in it, and in the place's own voice alone where
-  // another plays there, which keeps its bar (takeBarOut). Read back as
+  // as a bar is added, in every voice of the line, where no other has
+  // anything in it that the place was sung or silent with; where one has,
+  // the bar stays, with nothing in it (takeBarOut). Read back as
   // everything else is: the voice reads as it did but for that place, or
   // every voice but for that bar, and every line has the bars it had, but
   // the one a bar went from, which then takes one again from the line
   // after it (fillLines). Returns { source, at }, with where the place
   // that took the index of the one that went begins (-1 for none), or the
-  // place's own for a head, and `same` with it where there was no head to
-  // take; or { refused }.
+  // place's own for a head, `same` with it where there was no head to
+  // take, and `emptied` where the bar was left empty; or { refused }.
   function takeOut(A, src, at, step, untied) {
     if (!A || typeof A.parseOnly !== "function") return refuse("engine");
     const tune = parsed(A, src);
@@ -4787,17 +5280,14 @@
       return refuse("noteSlur");
     }
     const music = voiceOn(src, elems);
-    const bars = barsOf(elems, music);
-    let b = -1;
-    bars.forEach(function (run, n) {
-      if (run.indexOf(first) >= 0) b = n;
-    });
+    const bars = barsAcross(src, systems[s])(found.voice);
+    const b = barWith(bars, first);
     if (b < 0) return refuse("noteUnsafe");
     if (/&/.test(musicText(src, elems, music))) return refuse("noteUnsafe");
     const others = bars[b].filter(function (i) {
       return i !== first && elems[i].el_type === "note";
     });
-    if (!others.length) return takeBarOut(A, src, systems, found, b);
+    if (!others.length) return takeBarOut(A, src, systems, found, b, untied);
     // The place and the space after it; but where it was written against
     // what comes before it, the space stays, or the notes on either side
     // would be written together (`Cz D` is `C D`, not `CD`); and at the end
@@ -4872,22 +5362,40 @@
   // nothing has no place for the cursor to stand on, nor a barline for a
   // bar to be added at.
   //
-  // It goes from every voice of the line where the others hold nothing but
-  // rests in it, which is how an empty bar is taken out of a score, and
-  // one of them that cannot let it go (it has no such bar, verses under
-  // it that cannot be read here: versesOf) refuses it for all. With it
-  // goes what the verses under each line gave the bar, and the verses of a
-  // line that goes whole
-  // (wordsCut). Where another voice
-  // plays in the bar, that voice keeps it and so do the rest: the bar goes
-  // from the place's own voice alone, which is then a bar short of them,
-  // as a note taken out leaves it short by the note; on the last of its
-  // lines, the bars after it having come up (fillLines). Until 2026-10-04
-  // that was refused ("Another voice plays here"), a rest being all that
-  // went then, and a bar of rest under music being no one's to take.
-  function takeBarOut(A, src, systems, found, b) {
+  // It goes from every voice of the line where the others have nothing in it
+  // to keep, which is how an empty bar is taken out of a score, and one of
+  // them that cannot let it go (it has no such bar, verses under it that
+  // cannot be read here: versesOf) refuses it for all. With it goes what the
+  // verses under each line gave the bar, and the verses of a line that goes
+  // whole (wordsCut).
+  //
+  // Where another voice has something in it the bar stays in them all, and
+  // the place's own is left with nothing in it ({ emptied }), the owner's
+  // call of 2026-12-17 (barsStay). What the others have to have for that:
+  // under a rest, a note, since a bar of rests is taken out by any of them;
+  // and under a note, a note or a rest, since a note taken out is a note
+  // taken out, and the rests were not asked about. Until 2026-10-04 a rest
+  // beside music was refused ("Another voice plays here"), and from then on
+  // the bar went from the place's own voice alone, a bar short of the others
+  // from there to its end.
+  function takeBarOut(A, src, systems, found, b, untied) {
     const s = found.system;
     const key = found.voice.key;
+    const across = barsAcross(src, systems[s]);
+    const el = found.voice.elems[found.index];
+    const stays = voicesOf(systems[s]).some(function (voice) {
+      return (
+        voice.key !== key &&
+        (across(voice)[b] || []).some(function (i) {
+          const one = voice.elems[i];
+          return el.rest ? one.el_type === "note" && !one.rest : drawnPlace(one);
+        })
+      );
+    });
+    if (stays) {
+      const left = cutOne(A, src, [{ from: el.startChar, to: el.endChar }], "", null, true, untied);
+      return left.refused ? left : { source: left.source, at: left.after, emptied: true };
+    }
     const counts = systemBars(src, A, key);
     const total = (counts || []).reduce(function (sum, n) {
       return sum + n;
@@ -4896,19 +5404,21 @@
     const cutOf = function (voice) {
       const elems = voice.elems;
       const music = voiceOn(src, elems);
-      const bars = barsOf(elems, music);
+      const bars = across(voice);
       if (!music.length || bars.length <= b) return { failed: "voices" };
       if (/&/.test(musicText(src, elems, music))) return { failed: "noteUnsafe" };
+      if (!hasNote(elems, bars[b])) {
+        const gap = gapAt(elems, bars[b]);
+        if (gap < 0) return { failed: "noteUnsafe" };
+        return { key: voice.key, edits: [barlineCut(src, elems[gap])], removed: [gap], eased: [], had: barsHad(src, systems, voice.key, []) };
+      }
       const cut = barCut(src, elems, music, bars, b);
       if (!cut) return { failed: "noteUnsafe" };
       const words = wordsCut(src, elems, music, cut.removed, cut.whole);
       if (words.failed) return { failed: words.failed };
-      const played = bars[b].some(function (i) {
-        return elems[i].el_type === "note" && !elems[i].rest;
-      });
       // The bars its lines are to have again once the bar is out (fillLines).
       const had = barsHad(src, systems, voice.key, cut.whole ? [s] : []);
-      return { key: voice.key, edits: [cut.edit].concat(words.edits), removed: cut.removed, eased: words.eased, played: played, had: had };
+      return { key: voice.key, edits: [cut.edit].concat(words.edits), removed: cut.removed, eased: words.eased, had: had };
     };
     const own = cutOf(found.voice);
     if (own.failed) return refuse(own.failed);
@@ -4917,14 +5427,11 @@
         return voice.key !== key;
       })
       .map(cutOf);
-    const plays = others.some(function (other) {
-      return !other.failed && other.played;
-    });
     const blocked = others.filter(function (other) {
       return !!other.failed;
     })[0];
-    if (!plays && blocked) return refuse(blocked.failed);
-    const cuts = plays ? [own] : [own].concat(others);
+    if (blocked) return refuse(blocked.failed);
+    const cuts = [own].concat(others);
     const out = apply(
       src,
       [].concat.apply(
@@ -5069,11 +5576,11 @@
   // to the width of the page by the bars it kept, and the bars of the lines
   // below stayed where they were (seen on the bench's eighths, the second
   // bar of the first line taken out: one bar across the page over three
-  // lines of two). In a voice that lost the bar alone it was worse: the
-  // synth plays a voice's lines one after the other, so every line after
-  // that one sounded a bar early, and was drawn as though it did not
-  // (measured: the notes of the second line began at 1 where the other
-  // voice's began at 2).
+  // lines of two). In a voice that lost the bar alone, which none does since
+  // 2026-12-17 (barsStay), it was worse: the synth plays a voice's lines one
+  // after the other, so every line after that one sounded a bar early, and
+  // was drawn as though it did not (measured: the notes of the second line
+  // began at 1 where the other voice's began at 2).
   //
   // So a line keeps the number of bars it had. What it is short of comes
   // up from the head of the next line of the voice (moveBars, which carries
@@ -5113,7 +5620,7 @@
         systems.forEach(function (line, s) {
           const voice = voiceIn(line, want.key);
           const music = voice ? voiceOn(out, voice.elems) : [];
-          if (music.length) lines.push({ s: s, elems: voice.elems, bars: barsOf(voice.elems, music) });
+          if (music.length) lines.push({ s: s, elems: voice.elems, bars: columnsOf(voice.elems, music) });
         });
         if (lines.length !== want.counts.length) {
           stuck[want.key] = true;
@@ -5142,6 +5649,11 @@
           const el = lead.next.elems[i];
           if (at < 0 && el.el_type === "note") at = el.endChar - 1;
         });
+        // A bar of nothing is named by the barline that closes it.
+        if (at < 0) {
+          const close = closingBar(lead.next.elems, lead.next.bars[lead.take - 1]);
+          if (close >= 0) at = lead.next.elems[close].startChar;
+        }
         const all = voicesOf(systems[lead.s])
           .concat(voicesOf(systems[lead.next.s]))
           .every(function (voice) {
@@ -5173,7 +5685,7 @@
     systems.forEach(function (line, s) {
       const voice = voiceIn(line, key);
       const music = voice ? voiceOn(src, voice.elems) : [];
-      if (music.length && gone.indexOf(s) < 0) had.push(barsOf(voice.elems, music).length);
+      if (music.length && gone.indexOf(s) < 0) had.push(columnsOf(voice.elems, music).length);
     });
     return had;
   }
@@ -5310,8 +5822,9 @@
 
   // ---------- Reading the result back ----------
 
-  // The bars of one voice on each system.
-  function systemBars(src, A, key) {
+  // The bars of one voice on each system, the ones of nothing with them
+  // where they are `counted` (columnsOf).
+  function systemBars(src, A, key, counted) {
     let tune = null;
     try {
       tune = (A.parseOnly(src) || [])[0];
@@ -5327,7 +5840,7 @@
         const voice = voicesOf(line).filter(function (v) {
           return v.key === key;
         })[0];
-        return voice ? barsOf(voice.elems, voiceOn(src, voice.elems)).length : 0;
+        return voice ? (counted ? columnsOf : barsOf)(voice.elems, voiceOn(src, voice.elems)).length : 0;
       });
   }
 
@@ -5536,21 +6049,48 @@
 
   // Null when the move is safe, or why it is not.
   function verify(A, before, after, key, layout) {
-    const was = reading(A, before);
-    const now = reading(A, after);
+    const was = reading(A, before, true);
+    const now = reading(A, after, true);
     if (!was || !now) return "parse";
     const keys = Object.keys(was.voices).sort();
     if (keys.join() !== Object.keys(now.voices).sort().join()) return "unsafe";
+    const counted = key === null;
     for (let i = 0; i < keys.length; i++) {
-      const a = was.voices[keys[i]];
-      const b = now.voices[keys[i]];
+      const a = counted ? headless(was, keys[i]) : was.voices[keys[i]];
+      const b = counted ? headless(now, keys[i]) : now.voices[keys[i]];
       if (a.length !== b.length) return "unsafe";
       for (let j = 0; j < a.length; j++) if (a[j] !== b[j]) return "unsafe";
     }
     if (was.audio !== now.audio) return "unsafe";
-    const bars = systemBars(after, A, key);
-    if (!bars || bars.join() !== layout.join()) return "unsafe";
+    const layouts = {};
+    if (counted) Object.assign(layouts, layout);
+    else layouts[key] = layout;
+    const moved = Object.keys(layouts);
+    for (let i = 0; i < moved.length; i++) {
+      const bars = systemBars(after, A, moved[i], counted);
+      if (!bars || bars.join() !== layouts[moved[i]].join()) return "unsafe";
+    }
     return null;
+  }
+
+  // What a voice reads as without the barlines that only open a line for an
+  // empty bar (headBarline).
+  function headless(read, key) {
+    const at = read.at[key];
+    const items = read.voices[key].map(function (item) {
+      return JSON.parse(item);
+    });
+    const own = function (j) {
+      return !!items[j] && (items[j].el_type === "note" || items[j].el_type === "bar");
+    };
+    return read.voices[key].filter(function (item, j) {
+      if (items[j].type !== "bar_thin" || items[j].startEnding) return true;
+      let k = j - 1;
+      while (k >= 0 && at[k].system === at[j].system) if (own(k--)) return true;
+      k = j + 1;
+      while (k < items.length && !own(k)) k++;
+      return !(k < items.length && at[k].system === at[j].system && items[k].el_type === "bar");
+    });
   }
 
   // Null when a bar went in as it should, or why it did not. Every voice of
@@ -5846,6 +6386,15 @@
     const places = was.at[plan.key];
     const x = placeIndex(places, plan);
     if (x < 0) return refuse("noteUnsafe");
+    // The plain barline written at the head of a line whose first bar was
+    // left empty (emptiedCut), the one thing put in: read, and set aside.
+    for (let n = 0; n < (plan.opens || []).length; n++) {
+      let j = 0;
+      while (j < b.length && (now.at[plan.key][j].system !== plan.opens[n] || now.at[plan.key][j].type === "part")) j++;
+      if (j >= b.length || JSON.parse(b[j]).type !== "bar_thin") return refuse("noteUnsafe");
+      b.splice(j, 1);
+      now.at[plan.key].splice(j, 1);
+    }
     const going = {};
     const gone = plan.gone || [];
     for (let g = 0; g < gone.length; g++) {
@@ -5872,7 +6421,7 @@
         return JSON.parse(a[j]);
       });
     const torn = heldWhole(out);
-    if (torn) return refuse(torn);
+    if (torn && !(plan.loose && torn === "noteTie")) return refuse(torn);
     const k = b.length - kept.length;
     if (plan.music ? k < 1 : k !== 0) return refuse(plan.music ? "pasteText" : "noteUnsafe");
     const eased = {};
@@ -6197,6 +6746,7 @@
         return voice.bars.length === count;
       });
       if (!same) return;
+      hideOpenings(voices);
       // From the last bar back: a rest put into a voice moves every element
       // after it, and the bars before it are still where they were read.
       for (let k = count - 1; k >= 0; k--) {
@@ -6225,6 +6775,42 @@
       }
     });
     return tune;
+  }
+
+  // The barline that opens a line for the sake of an empty bar, not drawn
+  // where it stands in some of the voices and not in the rest. A bar with
+  // nothing in it is the room between two barlines, so at the head of a line
+  // it is written with one that the bar of music it was had no need of
+  // (headBarline), and abcjs drew it: a barline after the key signature of
+  // one staff, with the others' notes under it, in a bar the owner had asked
+  // for "sin silencio ni nada más" (2026-12-17). Made abcjs's invisible
+  // barline it keeps its place among the elements, and the room it had.
+  // Where every voice opens its line so it is drawn, as it has been since
+  // the + writes it (2026-11-08): the two barlines are then all there is to
+  // see of the bar.
+  function hideOpenings(voices) {
+    const opening = voices.map(function (voice) {
+      for (let i = 0; i < voice.elems.length; i++) {
+        const el = voice.elems[i];
+        if (el.el_type === "note") return null;
+        if (el.el_type === "bar") return el.type === "bar_thin" && !el.startEnding && voice.bars.length && !hasNote(voice.elems, span(i, voice.bars[0].end)) ? el : null;
+      }
+      return null;
+    });
+    const every = opening.every(function (el) {
+      return !!el;
+    });
+    if (every) return;
+    opening.forEach(function (el) {
+      if (el) el.type = "bar_invisible";
+    });
+  }
+
+  // The indexes from `first` to `last`, both of them in.
+  function span(first, last) {
+    const list = [];
+    for (let i = first; i <= last; i++) list.push(i);
+    return list;
   }
 
   // The bars a voice closes on a line, each with where its barline stands

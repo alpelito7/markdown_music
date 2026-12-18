@@ -838,10 +838,18 @@ test("a stretch that takes a part of a place of another voice leaves the place, 
   // as it goes from the voices the stretch is whole notes of.
   assert.deepEqual(cut(trio, [{ over: [over(trio, "f", "g")], text: null }, { over: [over(trio, "A", "B")], text: null }, { over: [over(trio, "C,4", "G,2")], text: null, keep: both }, { at: C4, length: 0.75 }, { at: G2, length: 0.25 }]), ["c d e a b c' |", "E F G c d e |", "C,3 G, C,2 |"]);
   // The first alone stays: what is after it goes, to the end of the last.
-  assert.deepEqual(cut(trio, [{ over: [over(trio, "C,4", "G,2")], text: null, keep: { first: true, last: false } }, { at: C4, length: 0.75 }]), ["c d e f | g a b c' |", "E F G A | B c d e |", "C,3 C,2 |"]);
-  // The last alone stays: a bar that is all before it goes as a bar does,
-  // with its barline.
-  assert.deepEqual(cut(trio, [{ over: [over(trio, "C,4", "G,2")], text: null, keep: { first: false, last: true } }, { at: G2, length: 0.25 }]), ["c d e f | g a b c' |", "E F G A | B c d e |", "G, C,2 |"]);
+  // Chosen over the bass alone, its bars stay where they are beside the
+  // others' (2026-12-17); and where the bass is the whole score, the
+  // barline between them goes.
+  const bass = ["X:1", "M:4/4", "L:1/4", "K:C clef=bass", "C,4 | G,2 C,2 |"].join("\n");
+  const firstStays = (src) => cut(src, [{ over: [over(src, "C,4", "G,2")], text: null, keep: { first: true, last: false } }, { at: src.indexOf("C,4"), length: 0.75 }]);
+  assert.deepEqual(firstStays(trio), ["c d e f | g a b c' |", "E F G A | B c d e |", "C,3 | C,2 |"]);
+  assert.deepEqual(firstStays(bass), ["C,3 C,2 |"]);
+  // The last alone stays: a bar that is all before it is left with nothing
+  // in it, or goes as a bar does, with its barline.
+  const lastStays = (src) => cut(src, [{ over: [over(src, "C,4", "G,2")], text: null, keep: { first: false, last: true } }, { at: src.indexOf("G,2"), length: 0.25 }]);
+  assert.deepEqual(lastStays(trio), ["c d e f | g a b c' |", "E F G A | B c d e |", "| | G, C,2 |"]);
+  assert.deepEqual(lastStays(bass), ["G, C,2 |"]);
   // Music put in goes after the first where it stays, and before the last
   // where the first does not.
   assert.deepEqual(cut(trio, [{ over: [over(trio, "C,4")], text: "D,", keep: both }, { at: C4, length: 0.75 }]), ["c d e f | g a b c' |", "E F G A | B c d e |", "C,3 D, | G,2 C,2 |"]);
@@ -875,14 +883,16 @@ test("a stretch that takes a part of a place of another voice leaves the place, 
   assert.equal(cut(tied, [{ over: [over(tied, "C,4")], text: null, keep: both }, { at: tied.indexOf("C,4"), length: 0.75 }]), "noteTie");
   assert.equal(cut(trio, [{ at: trio.indexOf("V:3"), length: 0.5 }]), "notePlace");
   // What Delete would take, for the drawing: of a place that stays,
-  // nothing, where the whole note going would take its bar and barline.
-  const all = MDM_BARS.cutTakes(ABCJS, trio, [[over(trio, "C,4")]]);
-  assert.equal(all.taken.length, 1);
-  assert.ok(trio.slice(all.taken[0].from, all.taken[0].to).includes("|"), "the bar that went whole did not take its barline");
-  assert.deepEqual(MDM_BARS.cutTakes(ABCJS, trio, [[over(trio, "C,4")]], [both]), { taken: [] });
-  // And of two that stay, the barline between them.
-  const between = MDM_BARS.cutTakes(ABCJS, trio, [[over(trio, "C,4", "G,2")]], [both]);
-  assert.deepEqual(between.taken.map((run) => trio.slice(run.from, run.to).trim()), ["|"]);
+  // nothing, where the whole note going would take its bar and barline; and
+  // of two that stay, the barline between them.
+  const takes = (src, a, b, keep) => MDM_BARS.cutTakes(ABCJS, src, [[over(src, a, b)]], keep ? [keep] : undefined).taken.map((run) => src.slice(run.from, run.to).trim());
+  assert.deepEqual(takes(bass, "C,4", "C,4"), ["C,4 |"]);
+  assert.deepEqual(takes(bass, "C,4", "C,4", both), []);
+  assert.deepEqual(takes(bass, "C,4", "G,2", both), ["|"]);
+  // Chosen over the bass alone no barline goes, and none is named.
+  assert.deepEqual(takes(trio, "C,4", "C,4"), ["C,4"]);
+  assert.deepEqual(takes(trio, "C,4", "G,2"), ["C,4", "G,2"]);
+  assert.deepEqual(takes(trio, "C,4", "G,2", both), []);
 });
 
 test("a bar that would cut a tie, or go into one of two voices laid over each other, or where the voices differ, is refused with a reason", () => {
@@ -1485,7 +1495,7 @@ function takeBar(source, needle, nth) {
   return MDM_BARS.takeEmptyBar(ABCJS, source, at);
 }
 
-test("a bar with nothing in it is taken out by its plain barline, the second of two plain ones, in that voice alone; two that are no plain ones stay, and so does a place that is no bar of nothing", () => {
+test("a bar with nothing in it is taken out by its plain barline, the second of two plain ones, from every voice of the line, and where another has something in it nothing goes; two that are no plain ones stay, and so does a place that is no bar of nothing", () => {
   assert.equal(lastLine(takeBar(COMMON + "A2 B2 | | c2", "|")), "A2 B2 | c2");
   // The sign written on the first stays: a repeat's, an ending's.
   assert.equal(lastLine(takeBar(COMMON + "A2 B2 :| | c2", ":|")), "A2 B2 :| c2");
@@ -1503,10 +1513,24 @@ test("a bar with nothing in it is taken out by its plain barline, the second of 
   // A note is no bar, and two barlines on two lines are no bar of one.
   assert.equal(takeBar(COMMON + "A2 B2 | | c2", "B2").refused, "notePlace");
   assert.equal(takeBar(COMMON + "A2 B2 |\n| c2", "|").refused, "notePlace");
-  // In one voice of two, the other as it was.
+  // From both voices of two, as the + puts it in both, whichever it is asked
+  // in.
   const duet = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "C D E F | | G A B c |]", "V:2", "C, D, E, F, | | G, A, B, C |]"].join("\n");
-  assert.equal(takeBar(duet, "|").source, duet.replace("F | | G A", "F | G A"));
-  assert.equal(takeBar(duet, "|", 3).source, duet.replace("F, | | G,", "F, | G,"));
+  const neither = duet.replace("F | | G A", "F | G A").replace("F, | | G,", "F, | G,");
+  assert.equal(takeBar(duet, "|").source, neither);
+  assert.equal(takeBar(duet, "|", 3).source, neither);
+  // Beside music, a rest or a rest nobody sees in the other, nothing goes:
+  // the bar is how the voice is silent there, and without it the rest of the
+  // voice would come a bar early.
+  for (const held of ["G,4", "z4", "x4"]) {
+    const beside = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "C4 | | c4 |]", "V:2", "C,4 | " + held + " | C,4 |]"].join("\n");
+    const kept = takeBar(beside, "|");
+    assert.deepEqual([kept.source, kept.same], [beside, true], held);
+  }
+  // A bar more in one voice than in the other, which is what Alt+B puts in,
+  // goes from that voice alone.
+  const more = duet.replace("F, | | G,", "F, | G,");
+  assert.equal(takeBar(more, "|").source, neither);
   // Every note stays, each as it was, and every line has the bars it had.
   const source = COMMON + "A2 B2 | | c2 d2 |]";
   const out = takeBar(source, "|").source;
@@ -2498,76 +2522,279 @@ test("where the bars cannot come up the cut is made all the same, and the line a
   assert.deepEqual(music(verse.source), music(COMMON + "C8 |\nE8 | F8 |\nw: mi fa\nG8 | A8 |]\nw: sol la"));
 });
 
-test("a bar taken out of one voice brings that voice's bars up alone, and out of every voice, every voice's together; the lines then begin together in the sound as they do on the page", () => {
+test("a bar taken out of every voice brings the bars of them all up together, and out of one voice beside the others none: the bar is left with nothing in it", () => {
   const duet = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "c4 | d4 | e4 |", "f4 | g4 | a4 |]", "V:2 clef=bass", "C,4 | D,4 | E,4 |", "F,4 | G,4 | A,4 |]"].join("\n");
   const cut = (source, voices) => MDM_BARS.pasteMusic(ABCJS, source, voices.map((v) => ({ over: slicesOf(source, v), text: null })));
-  // The upper voice alone: its bars come up, the lower keeps its lines.
+  // The upper voice alone: the bar stays, empty, and nothing else moves.
   const one = cut(duet, [[["d4", "d4"]]]);
   assert.equal(one.refused, undefined, "refused: " + one.refused);
-  assert.equal(one.source, duet.replace("c4 | d4 | e4 |\nf4 | g4 | a4 |]", "c4 | e4 | f4 |\ng4 | a4 |]"));
-  assert.deepEqual(barsBy(one.source), { "0/0": [3, 2], "1/0": [3, 3] });
-  // What the reader sees is what sounds: the voice plays a bar early from
-  // there on, and the bar that came up is drawn over the bar it sounds
-  // with. Left on its line it sounded there all the same, and was drawn a
-  // bar late.
-  assert.equal(soundsAt(one.source, "f4"), soundsAt(one.source, "E,4"));
-  assert.equal(soundsAt(one.source, "g4"), soundsAt(one.source, "F,4"));
+  assert.equal(one.source, duet.replace("c4 | d4 | e4 |", "c4 | | e4 |"));
   // Both voices: one move of the line, as the buttons at its end make it.
   const both = cut(duet, [[["d4", "d4"]], [["D,4", "D,4"]]]);
   assert.equal(both.source, duet.replace("c4 | d4 | e4 |\nf4 | g4 | a4 |]", "c4 | e4 | f4 |\ng4 | a4 |]").replace("C,4 | D,4 | E,4 |\nF,4 | G,4 | A,4 |]", "C,4 | E,4 | F,4 |\nG,4 | A,4 |]"));
   assert.deepEqual(barsBy(both.source), { "0/0": [3, 2], "1/0": [3, 2] });
   // Where each is cut after its own, to the cursor of each.
   assert.deepEqual(both.after.map((at) => both.source.slice(at).trim().slice(0, 2)), ["e4", "E,"]);
-  // Two voices short on two lines: each takes what its own line wants.
+  // A bar of each, not the same one: each voice still has the other beside
+  // it there, and keeps its bars.
   const apart = cut(duet, [[["d4", "d4"]], [["G,4", "G,4"]]]);
-  assert.deepEqual(barsBy(apart.source), { "0/0": [3, 2], "1/0": [3, 2] });
-  assert.equal(apart.source, duet.replace("c4 | d4 | e4 |\nf4 | g4 | a4 |]", "c4 | e4 | f4 |\ng4 | a4 |]").replace("F,4 | G,4 | A,4 |]", "F,4 | A,4 |]"));
-  // And where both have a line below to take from: the upper from its
-  // second line on, the lower from its third, neither moved with the other.
-  const three = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "c4 | d4 |", "e4 | f4 |", "g4 | a4 |]", "V:2 clef=bass", "C,4 | D,4 |", "E,4 | F,4 |", "G,4 | A,4 |]"].join("\n");
-  const two = cut(three, [[["d4", "d4"]], [["F,4", "F,4"]]]);
-  assert.equal(two.source, three.replace("c4 | d4 |\ne4 | f4 |\ng4 | a4 |]", "c4 | e4 |\nf4 | g4 |\na4 |]").replace("E,4 | F,4 |\nG,4 | A,4 |]", "E,4 | G,4 |\nA,4 |]"));
-  // A stretch taken out of one voice and music put into another, in one
-  // go: the first has its bars again, and the place after each is where it
-  // now is.
+  assert.equal(apart.source, duet.replace("c4 | d4 | e4 |", "c4 | | e4 |").replace("F,4 | G,4 |", "F,4 | |"));
+  // A stretch taken out of one voice and music put into another, in one go:
+  // each place is found where it now is.
   const mixed = MDM_BARS.pasteMusic(ABCJS, duet, [
     { over: slicesOf(duet, [["d4", "d4"]]), text: null },
     { at: duet.indexOf("D,4"), text: "B,,4", where: "after" },
   ]);
-  assert.equal(mixed.source, duet.replace("c4 | d4 | e4 |\nf4 | g4 | a4 |]", "c4 | e4 | f4 |\ng4 | a4 |]").replace("C,4 | D,4 | E,4 |", "C,4 | D,4 B,,4 | E,4 |"));
+  assert.equal(mixed.source, duet.replace("c4 | d4 | e4 |", "c4 | | e4 |").replace("C,4 | D,4 | E,4 |", "C,4 | D,4 B,,4 | E,4 |"));
   assert.deepEqual(mixed.after.map((at) => mixed.source.slice(at).replace(/^[ |]+/, "").slice(0, 2)), ["e4", "E,"]);
-  // A voice that runs on over the break does not keep another from taking
-  // its bars up: it is that voice's bar that crosses the lines, and it
-  // stays where it is.
-  const run = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "c4 | d4 |", "e4 | f4 |]", "V:2 clef=bass", "C,4 | D,2", "E,2 | F,4 |]"].join("\n");
-  assert.equal(cut(run, [[["c4", "c4"]]]).source, run.replace("c4 | d4 |\ne4 | f4 |]", "d4 | e4 |\nf4 |]"));
   // Voices written line by line, and marked inside the line.
   const woven = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "c4 | d4 |", "V:2 clef=bass", "C,4 | D,4 |", "V:1", "e4 | f4 |]", "V:2", "E,4 | F,4 |]"].join("\n");
-  assert.deepEqual(barsBy(cut(woven, [[["c4", "c4"]]]).source), { "0/0": [2, 1], "1/0": [2, 2] });
+  assert.equal(cut(woven, [[["c4", "c4"]]]).source, woven.replace("c4 | d4 |", "| | d4 |"));
   assert.deepEqual(barsBy(cut(woven, [[["c4", "c4"]], [["C,4", "C,4"]]]).source), { "0/0": [2, 1], "1/0": [2, 1] });
   const marked = ["X:1", "M:4/4", "L:1/4", "K:C", "[V:1] c4 | d4 |", "[V:2] C4 | D4 |", "[V:1] e4 | f4 |]", "[V:2] E4 | F4 |]"].join("\n");
-  const inline = cut(marked, [[["c4", "c4"]]]);
-  assert.equal(inline.source, marked.replace("[V:1] c4 | d4 |", "[V:1] d4 | e4 |").replace("[V:1] e4 | f4 |]", "[V:1] f4 |]"));
+  assert.equal(cut(marked, [[["c4", "c4"]]]).source, marked.replace("[V:1] c4 | d4 |", "[V:1] | | d4 |"));
   // The place after the cut is found where it now is: the bar that headed
   // the voice's second line, two lines up from where it was written.
-  const ended = cut(marked, [[["d4", "d4"]]]);
-  assert.equal(ended.source, marked.replace("[V:1] c4 | d4 |", "[V:1] c4 | e4 |").replace("[V:1] e4 | f4 |]", "[V:1] f4 |]"));
+  const ended = cut(marked, [[["d4", "d4"]], [["D4", "D4"]]]);
+  assert.equal(ended.source, marked.replace("[V:1] c4 | d4 |", "[V:1] c4 | e4 |").replace("[V:1] e4 | f4 |]", "[V:1] f4 |]").replace("[V:2] C4 | D4 |", "[V:2] C4 | E4 |").replace("[V:2] E4 | F4 |]", "[V:2] F4 |]"));
   assert.equal(ended.source.slice(ended.after[0]).trim().slice(0, 2), "e4");
-  // A voice whose bars cannot come up does not keep another from taking
-  // its own: the upper runs on from its second line into its third, and
-  // is left short there; the lower, cut on its first, closes up to its
-  // last.
-  const stopped = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "c4 | d4 |", "e4 | f4", "g4 | a4 |]", "V:2 clef=bass", "C,4 | D,4 |", "E,4 | F,4 |", "G,4 | A,4 |]"].join("\n");
-  const kept = cut(stopped, [[["e4", "e4"]], [["C,4", "C,4"]]]);
-  assert.equal(kept.source, stopped.replace("e4 | f4\n", "f4\n").replace("C,4 | D,4 |\nE,4 | F,4 |\nG,4 | A,4 |]", "D,4 | E,4 |\nF,4 | G,4 |\nA,4 |]"));
-  // Where the voice's last line would go up whole while the other keeps a
-  // line there, it stays, and the voice is left short above it: abcjs files
-  // the staves of a line by the voices it has, so that a line one voice has
-  // left reads as another voice's, which is no reading to hand a change out
-  // on (verify). With both voices cut the line goes, for both.
+  // With both voices cut a last line that gives all it had goes, for both.
   const short = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "c4 | d4 |", "e4 |]", "V:2 clef=bass", "C,4 | D,4 |", "E,4 |]"].join("\n");
-  assert.equal(cut(short, [[["d4", "d4"]]]).source, short.replace("c4 | d4 |", "c4 |"));
   assert.equal(cut(short, [[["d4", "d4"]], [["D,4", "D,4"]]]).source, short.replace("c4 | d4 |\ne4 |]", "c4 | e4 |]").replace("C,4 | D,4 |\nE,4 |]", "C,4 | E,4 |]"));
+});
+
+// ---------- The bars that stay where one voice is emptied ----------
+
+// The bars of each voice of each line of a score, one of nothing among them
+// (two barlines with nothing between), read apart from the module: for each
+// bar whether anything in it is seen, and when its barline stands on the
+// line, in whole notes, once the bars are made even for the drawing.
+function gridOf(source) {
+  const tune = MDM_BARS.evenBars(ABCJS.parseOnly(source)[0]);
+  return tune.lines
+    .filter((line) => line.staff)
+    .map((line) => {
+      const voices = {};
+      line.staff.forEach((staff, s) =>
+        staff.voices.forEach((voice, v) => {
+          const bars = (voices[s + "/" + v] = []);
+          let at = 0;
+          let by = 1;
+          let begun = false;
+          let seen = false;
+          let open = false;
+          voice.forEach((el) => {
+            if (el.el_type === "note") {
+              if (el.startTriplet) by = el.tripletMultiplier;
+              at += (el.duration || 0) * by;
+              if (el.endTriplet) by = 1;
+              if (!el.rest || /^(?:rest|whole|multimeasure)$/.test(el.rest.type)) seen = true;
+              begun = open = true;
+            }
+            if (el.el_type !== "bar") return;
+            if (begun) bars.push({ seen: seen, at: Math.round(at * 1e6) / 1e6 });
+            begun = true;
+            seen = open = false;
+          });
+          if (open) bars.push({ seen: seen, at: null });
+        })
+      );
+      return voices;
+    });
+}
+
+// Whether the barlines of every line stand together, as the score is
+// written and as the score mode draws it with the cursor in no empty bar.
+function together(source) {
+  return [source, MDM_BARS.tightBars(ABCJS, source, null).text].every((text) =>
+    gridOf(text).every((line) => {
+      const voices = Object.keys(line).map((key) => line[key].map((bar) => bar.at).join());
+      return voices.every((ats) => ats === voices[0]);
+    })
+  );
+}
+
+// Whether a voice other than `key` has something to see in the bars the
+// places beginning at `ats` stand in, or with `notes` a note of it.
+function besides(source, key, ats, notes) {
+  const tune = ABCJS.parseOnly(source)[0];
+  return tune.lines.some((line) => {
+    const bars = {};
+    (line.staff || []).forEach((staff, s) =>
+      staff.voices.forEach((voice, v) => {
+        const list = (bars[s + "/" + v] = [[]]);
+        voice.forEach((el, i) => {
+          if (el.el_type === "note") list[list.length - 1].push(el);
+          // The barline that opens a line closes no bar.
+          if (el.el_type === "bar" && voice.slice(0, i).some((one) => /^(?:note|bar)$/.test(one.el_type))) list.push([]);
+        });
+      })
+    );
+    return (bars[key] || []).some(
+      (own, b) =>
+        own.some((el) => ats.includes(el.startChar)) &&
+        Object.keys(bars).some((other) => other !== key && (bars[other][b] || []).some((el) => (notes ? !el.rest : !el.rest || /^(?:rest|whole|multimeasure)$/.test(el.rest.type))))
+    );
+  });
+}
+
+// The owner's call of 2026-12-17, with two pictures of a choir whose upper
+// voice had lost its first bar, the bars after it a bar early over the other
+// four: "esto no debería suceder, al borrar se tiene que quedar vacío el
+// compás, sin silencio ni nada más". Their score, cut to two voices.
+test("what is deleted in one voice beside the others leaves its bars where they are, with nothing in them: at the head of a line, in the middle, at its end, the whole line, and across a barline", () => {
+  const choir = ["X:1", "M:3/4", "L:1/16", "K:A", "%%score (D L)", "V:D", "V:L", "[V:D] A3A | G2 G2 G8 | B12 | c12 |", "[V:L] C2CC C4 | E2E4z2 z4 | B,12 | C12 |", "[V:D] x12 | d12 |]", "[V:L] F12 | E12 |]"].join("\n");
+  const cut = (a, b) => {
+    const from = choir.indexOf(a, choir.indexOf("[V:D]"));
+    const made = MDM_BARS.pasteMusic(ABCJS, choir, [{ over: [{ from: from, to: choir.indexOf(b, from) + b.length }], text: null }]);
+    assert.equal(made.refused, undefined, a + " to " + b + " refused: " + made.refused);
+    assert.ok(together(made.source), a + " to " + b + ": a bar moved\n" + made.source);
+    const lines = made.source.split("\n");
+    // Nothing but the voice's own line is written.
+    assert.deepEqual(lines.filter((line, i) => i !== 7), choir.split("\n").filter((line, i) => i !== 7));
+    return lines[7];
+  };
+  // Their own: the first bar, which no barline opens. Two barlines, since
+  // one at the head of a line opens it and makes no bar.
+  assert.equal(cut("A3A", "A3A"), "[V:D] | | G2 G2 G8 | B12 | c12 |");
+  assert.equal(cut("G2", "G8"), "[V:D] A3A | | B12 | c12 |");
+  assert.equal(cut("c12", "c12"), "[V:D] A3A | G2 G2 G8 | B12 | |");
+  assert.equal(cut("A3A", "G8"), "[V:D] | | | B12 | c12 |");
+  // All of the line: its barlines stay, so that the voice's next line does
+  // not come up under this one's music.
+  assert.equal(cut("A3A", "c12"), "[V:D] | | | | |");
+  // Out of the middle of a bar into the next: each keeps what is left of it
+  // and the barline between them.
+  assert.equal(cut("G8", "B12"), "[V:D] A3A | G2 G2 | | c12 |");
+  // Written against its barlines, with a repeat, an ending, the end of the
+  // tune and a comment; and a bar left open goes back to the barline before
+  // it, where the voice is written on.
+  const beside = (line, needle) => {
+    const duet = ["X:1", "M:4/4", "L:1/8", "K:C", "V:1", line, "V:2 clef=bass", line.replace(/[a-g]8/g, "C,8")].join("\n");
+    const made = over(duet, [[needle, needle]]);
+    assert.equal(made.refused, undefined, line + " refused: " + made.refused);
+    return made.source.split("\n")[5];
+  };
+  assert.equal(beside("c8|d8|e8|", "d8"), "c8| |e8|");
+  assert.equal(beside("c8|d8|e8|", "c8"), "| |d8|e8|");
+  assert.equal(beside("|: c8 | d8 :|", "c8"), "|: | d8 :|");
+  assert.equal(beside("|: c8 | d8 :|", "d8"), "|: c8 | :|");
+  assert.equal(beside("|: c8 |1 d8 :|2 e8 |]", "d8"), "|: c8 |1 :|2 e8 |]");
+  assert.equal(beside("c8 | d8 |] % end", "d8"), "c8 | |] % end");
+  assert.equal(beside("c8 | d8", "d8"), "c8 |");
+  // A line with no barline has nothing left to say it is there.
+  const bare = ["X:1", "M:4/4", "L:1/8", "K:C", "V:1", "c8", "d8", "V:2 clef=bass", "C,8", "D,8"].join("\n");
+  assert.equal(over(bare, [["c8", "c8"]]).refused, "noteUnsafe");
+  // All a voice has, while another goes on: its bars are places still.
+  const all = ["X:1", "M:4/4", "L:1/8", "K:C", "V:1", "c8 | d8 |]", "V:2 clef=bass", "C,8 | D,8 |]"].join("\n");
+  assert.equal(over(all, [["c8", "d8"]]).source, all.replace("c8 | d8 |]", "| | |]"));
+  // The syllables of what goes go with it, and the others stay where they
+  // were.
+  const sung = all.replace("c8 | d8 |]", "c4 e4 | d8 | f8 |]\nw: one two three four").replace("C,8 | D,8 |]", "C,8 | D,8 | F,8 |]");
+  assert.equal(over(sung, [["d8", "d8"]]).source, sung.replace("| d8 |", "| |").replace("three four", "four"));
+});
+
+// The barline an empty bar at the head of a line is written with, which the
+// bar had no need of while there was music in it: drawn, it was a line after
+// the key of one staff alone (seen on the owner's score, 2026-12-17).
+test("the barline that opens a line for an empty bar is drawn where every voice has it and not where some have, and the text and the bars read the same", () => {
+  const types = (one, two) => {
+    const source = ["X:1", "M:4/4", "L:1/8", "K:C", "V:1", one, "V:2 clef=bass", two].join("\n");
+    const line = MDM_BARS.evenBars(ABCJS.parseOnly(source)[0]).lines[0];
+    return line.staff.map((staff) => staff.voices[0].filter((el) => el.el_type === "bar").map((el) => el.type.replace("bar_", "")).join(" "));
+  };
+  assert.deepEqual(types("| | d8 |", "C,8 | D,8 |"), ["invisible thin thin", "thin thin"]);
+  assert.deepEqual(types("C8 | D8 |", "| | D,8 |"), ["thin thin", "invisible thin thin"]);
+  // Every voice opens with one, as the + writes an empty first bar.
+  assert.deepEqual(types("| | d8 |", "| | D,8 |"), ["thin thin thin", "thin thin thin"]);
+  // A barline somebody wrote before music, or one that says something.
+  assert.deepEqual(types("| c8 | d8 |", "C,8 | D,8 |"), ["thin thin thin", "thin thin"]);
+  assert.deepEqual(types("|: | d8 :|", "C,8 | D,8 :|"), ["left_repeat thin right_repeat", "thin right_repeat"]);
+});
+
+test("a bar taken out of every voice there is something to see in goes from the silent ones with them: a rest nobody sees, a bar with nothing in it", () => {
+  const choir = (silent) => ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", silent, "a4 | b4 |]", "V:2", "c4 | d4 | e4 |", "f4 | g4 |]", "V:3 clef=bass", "C,4 | D,4 | E,4 |", "F,4 | G,4 |]"].join("\n");
+  for (const silent of ["x4 | x4 | x4 |", "| | | |", "x4 | | x4 |"]) {
+    const source = choir(silent);
+    const made = MDM_BARS.pasteMusic(ABCJS, source, [
+      { over: slicesOf(source, [["d4", "d4"]]), text: null },
+      { over: slicesOf(source, [["D,4", "D,4"]]), text: null },
+    ]);
+    assert.equal(made.refused, undefined, silent + " refused: " + made.refused);
+    // What the drawing marks names the silent voice's barline with theirs.
+    const marked = MDM_BARS.cutTakes(ABCJS, source, [slicesOf(source, [["d4", "d4"]]), slicesOf(source, [["D,4", "D,4"]])]).taken;
+    assert.equal(marked.filter((run) => source.slice(run.from, run.to).includes("|")).length, 3, silent);
+    // One place for each voice asked for, and none for the silent one.
+    assert.equal(made.after.length, 2);
+    assert.ok(together(made.source), silent + ":\n" + made.source);
+    const lines = made.source.split("\n");
+    assert.deepEqual([lines[8], lines[9], lines[11], lines[12]], ["c4 | e4 | f4 |", "g4 |]", "C,4 | E,4 | F,4 |", "G,4 |]"]);
+    assert.match(lines[5], /a4 \|$/, silent);
+    assert.equal(lines[6], "b4 |]", silent);
+  }
+});
+
+// The + and the buttons at a line's end take the same bar in every voice, and
+// counted them by the ones with a note: the third bar of a voice with an
+// empty one before it was the second of the others, and the + after it wrote
+// its barline a bar early in them (found beside the owner's report of
+// 2026-12-17, which makes such bars common).
+test("on a line with a bar of nothing in one voice beside music in the others, a bar is added, moved, repeated and given an ending at the same bar of every voice", () => {
+  const duet = (one, two) => ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", one, two || "f4 | g4 | a4 |]", "V:2 clef=bass", "C,4 | D,4 | E,4 |", "F,4 | G,4 | A,4 |]"].join("\n");
+  const lines = (made) => (made.refused ? made.refused : made.source.split("\n").filter((line) => /\|/.test(line)));
+  const mid = duet("c4 | | e4 |");
+  const LOW = ["C,4 | D,4 | E,4 |", "F,4 | G,4 | A,4 |]"];
+  // The + at the last barline, asked in either voice; and at the barline of
+  // the empty bar itself, which is named by where that barline stands.
+  for (const needle of ["e4", "E,4"]) {
+    assert.deepEqual(lines(MDM_BARS.addBar(ABCJS, mid, mid.indexOf(needle), "after")), ["c4 | | e4 | |", "f4 | g4 | a4 |]", "C,4 | D,4 | E,4 | |", LOW[1]]);
+  }
+  const closes = ABCJS.parseOnly(mid)[0].lines[0].staff[0].voices[0].filter((el) => el.el_type === "bar")[1].startChar;
+  assert.deepEqual(lines(MDM_BARS.addBar(ABCJS, mid, closes, "after")), ["c4 | | | e4 |", "f4 | g4 | a4 |]", "C,4 | D,4 | | E,4 |", LOW[1]]);
+  // A bar sent down, and one brought up, from the line and to it.
+  for (const needle of ["e4", "E,4"]) {
+    assert.deepEqual(lines(MDM_BARS.moveBars(ABCJS, mid, mid.indexOf(needle), "down")), ["c4 | |", "e4 | f4 | g4 | a4 |]", "C,4 | D,4 |", "E,4 | F,4 | G,4 | A,4 |]"]);
+  }
+  assert.deepEqual(lines(MDM_BARS.moveBars(ABCJS, mid, mid.indexOf("F,4"), "up")), ["c4 | | e4 | f4 |", "g4 | a4 |]", "C,4 | D,4 | E,4 | F,4 |", "G,4 | A,4 |]"]);
+  // An empty bar that comes to the head of a line is written with the
+  // barline that opens it, which it loses again going back up.
+  const down = MDM_BARS.moveBars(ABCJS, mid, mid.indexOf("D,4"), "down");
+  assert.deepEqual(lines(down), ["c4 |", "| | e4 | f4 | g4 | a4 |]", "C,4 |", "D,4 | E,4 | F,4 | G,4 | A,4 |]"]);
+  assert.equal(MDM_BARS.moveBars(ABCJS, down.source, down.source.indexOf("E,4"), "up").source, mid);
+  // Under a bar of nothing at the head of the next line, and down to a line
+  // of its own.
+  const below = duet("c4 | d4 | e4 |", "| | g4 | a4 |]");
+  assert.deepEqual(lines(MDM_BARS.moveBars(ABCJS, below, below.indexOf("e4"), "down")), ["c4 | d4 |", "e4 | | g4 | a4 |]", "C,4 | D,4 |", "E,4 | F,4 | G,4 | A,4 |]"]);
+  const tail = duet("c4 | d4 | e4 |", "f4 | | a4 |]");
+  assert.deepEqual(lines(MDM_BARS.moveBars(ABCJS, tail, tail.indexOf("G,4"), "down")), ["c4 | d4 | e4 |", "f4 |", "| | a4 |]", LOW[0], "F,4 |", "G,4 | A,4 |]"]);
+  // Every bar of every one of them, sent down, brought up and added after:
+  // refused, or the barlines of the voices together still.
+  let made = 0;
+  for (const one of ["c4 | | e4 |", "| | d4 | e4 |", "c4 | d4 | |", "c4 | | |", "| | | |"]) {
+    for (const two of ["f4 | g4 | a4 |]", "| | g4 | a4 |]", "f4 | | a4 |]", "f4 | g4 | |]", "| | | |]"]) {
+      const source = duet(one, two);
+      assert.ok(together(source), source);
+      for (const voice of Object.values(places(source))) {
+        for (const el of voice) {
+          if (el.rest) continue;
+          for (const run of [
+            () => MDM_BARS.moveBars(ABCJS, source, el.endChar - 1, "down"),
+            () => MDM_BARS.moveBars(ABCJS, source, el.endChar - 1, "up"),
+            () => MDM_BARS.addBar(ABCJS, source, el.endChar - 1, "after"),
+            () => MDM_BARS.addBar(ABCJS, source, el.endChar - 1, "before"),
+          ]) {
+            const result = run();
+            if (result.refused) continue;
+            made++;
+            assert.ok(together(result.source), source + "\n->\n" + result.source);
+            const counts = gridOf(result.source).map((line) => Object.values(line).map((bars) => bars.length));
+            counts.forEach((line) => assert.ok(line.every((n) => n === line[0]), result.source));
+          }
+        }
+      }
+    }
+  }
+  assert.ok(made > 400, "only " + made + " were made");
 });
 
 test("the bar a place was all of brings the next line's first up as a stretch does, in each voice it went from", () => {
@@ -2578,20 +2805,20 @@ test("the bar a place was all of brings the next line's first up as a stretch do
   assert.equal(gone.source.slice(gone.at).trim().slice(0, 2), "D8");
   // A note alone in its bar, at its head.
   assert.equal(out(COMMON + "C8 | D8 |\nE8 | F8 |]", "D8", 1).source, COMMON + "C8 | E8 |\nF8 |]");
-  // Out of both voices where the other rests there too, and out of its own
-  // alone where the other plays.
+  // Out of both voices where the other rests there too; where the other
+  // plays, the bar stays, with nothing in it.
   const duet = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "c4 | z4 |", "e4 | f4 |]", "V:2 clef=bass", "C,4 | z4 |", "E,4 | F,4 |]"].join("\n");
   assert.equal(out(duet, "z4", 6).source, duet.replace("c4 | z4 |\ne4 | f4 |]", "c4 | e4 |\nf4 |]").replace("C,4 | z4 |\nE,4 | F,4 |]", "C,4 | E,4 |\nF,4 |]"));
   const played = duet.replace("C,4 | z4 |", "C,4 | D,4 |");
-  assert.equal(out(played, "z4", 6).source, played.replace("c4 | z4 |\ne4 | f4 |]", "c4 | e4 |\nf4 |]"));
+  assert.equal(out(played, "z4", 6).source, played.replace("c4 | z4 |", "c4 | |"));
   // A bar that is all its line takes the line, and nothing comes up.
   assert.equal(out(COMMON + "C8 | D8 |\nz8 |\nE8 | F8 |", "z8", 6).source, COMMON + "C8 | D8 |\nE8 | F8 |");
   // The cursor's place is told in the text as the bars left it: with the
   // voices marked inside their lines, the bar that came up was written two
   // lines below.
-  const marked = ["X:1", "M:4/4", "L:1/4", "K:C", "[V:1] c4 | z4 |", "[V:2] C4 | D4 |", "[V:1] e4 | f4 |]", "[V:2] E4 | F4 |]"].join("\n");
+  const marked = ["X:1", "M:4/4", "L:1/4", "K:C", "[V:1] c4 | z4 |", "[V:2] C4 | z4 |", "[V:1] e4 | f4 |]", "[V:2] E4 | F4 |]"].join("\n");
   const up = out(marked, "z4", 6);
-  assert.equal(up.source, marked.replace("[V:1] c4 | z4 |", "[V:1] c4 | e4 |").replace("[V:1] e4 | f4 |]", "[V:1] f4 |]"));
+  assert.equal(up.source, marked.replace("[V:1] c4 | z4 |", "[V:1] c4 | e4 |").replace("[V:1] e4 | f4 |]", "[V:1] f4 |]").replace("[V:2] C4 | z4 |", "[V:2] C4 | E4 |").replace("[V:2] E4 | F4 |]", "[V:2] F4 |]"));
   assert.equal(up.source.slice(up.at).trim().slice(0, 2), "e4");
 });
 
@@ -2759,6 +2986,7 @@ test("a sweep of every stretch, taken out and pasted over: refused, or the stret
   let cut = 0;
   let put = 0;
   let beside = 0;
+  let stayed = 0;
   let refused = 0;
   let raised = 0;
   let short = 0;
@@ -2788,8 +3016,10 @@ test("a sweep of every stretch, taken out and pasted over: refused, or the stret
           const lo = index > 0 ? entries[index - 1] : -1;
           const hi = last + 1 < entries.length ? entries[last + 1] : was[key].length;
           const outside = [];
+          const between = [];
           for (let e = lo + 1; e < hi; e++) {
             if (!isBar(was[key][e])) continue;
+            between.push(was[key][e]);
             let n = index;
             while (n < last && entries[n + 1] < e) n++;
             const inside = e > entries[index] && e < entries[last] && lineOf(voices[key][n]) === lineOf(voices[key][n + 1]);
@@ -2808,6 +3038,9 @@ test("a sweep of every stretch, taken out and pasted over: refused, or the stret
             }
             const now = music(result.source);
             const has = barsBy(result.source);
+            // Beside something to see in another voice every bar stays where
+            // it is, and the ones emptied with nothing in them.
+            const stay = piece === null && besides(source, key, voices[key].slice(index, last + 1).map((el) => el.startChar));
             Object.keys(was).forEach((other) => {
               if (other === key) return;
               assert.deepEqual(now[other], was[other], label + ": voice " + other + " changed");
@@ -2822,7 +3055,7 @@ test("a sweep of every stretch, taken out and pasted over: refused, or the stret
             const li = lineIn(source, voices[key], first);
             const mine = has[key] || [];
             const onLine = voices[key].filter((el) => lineOf(el) === lineOf(first)).length;
-            if (slices.length === 1 && span < onLine && lineIn(source, voices[key], voices[key][voices[key].length - 1]) === had[key].length - 1) {
+            if (!stay && slices.length === 1 && span < onLine && lineIn(source, voices[key], voices[key][voices[key].length - 1]) === had[key].length - 1) {
               assert.ok(mine[li] <= had[key][li] || piece !== null, label + ": the line has more bars than it had");
               if (piece === null && total(mine) < total(had[key]) && li < had[key].length - 1) {
                 if (mine[li] === had[key][li]) raised++;
@@ -2852,6 +3085,18 @@ test("a sweep of every stretch, taken out and pasted over: refused, or the stret
               kept = middle.slice(0, notes[0]).concat(middle.slice(notes[1] + 1));
               put++;
             }
+            if (stay) {
+              // Every barline, the ones inside the stretch with them, and one
+              // more where an emptied bar heads a line no barline opens.
+              const more = kept.length - between.length;
+              assert.ok(more === 0 || more === 1, label + ": " + kept.join(", ") + "\nagainst\n" + between.join(", "));
+              assert.ok(within(between, kept), label + ": " + kept.join(", ") + "\nagainst\n" + between.join(", "));
+              const lines = (text) => gridOf(text).map((line) => Object.keys(line).map((voice) => voice + " " + line[voice].length));
+              assert.deepEqual(lines(result.source), lines(source), label + ": a line has not the bars it had\n" + result.source);
+              if (together(source)) assert.ok(together(result.source), label + ": a bar moved\n" + result.source);
+              stayed++;
+              return;
+            }
             assert.ok(within(kept, outside), label + ": the barlines beside it are not the ones that were\n" + kept.join(", ") + "\nagainst\n" + outside.join(", "));
             if (kept.length < outside.length) {
               // A barline went with it: whole bars, or a line, taken out
@@ -2866,11 +3111,12 @@ test("a sweep of every stretch, taken out and pasted over: refused, or the stret
   });
   assert.ok(cut > 500, "the sweep took only " + cut + " stretches out");
   assert.ok(put > 900, "the sweep pasted over only " + put + " stretches");
-  assert.ok(beside > 90, "the sweep took a barline with only " + beside + " stretches");
+  assert.ok(beside > 70, "the sweep took a barline with only " + beside + " stretches");
+  assert.ok(stayed > 60, "the sweep left the bars where they were for only " + stayed + " stretches");
   assert.ok(refused > 160, "the sweep met only " + refused + " refusals");
   // The lines left short are the ones nothing could come up to: a line no
   // barline ends (the fixture `open`, twice).
-  assert.ok(raised > 60, "only " + raised + " lines took their bars again from the line below");
+  assert.ok(raised > 30, "only " + raised + " lines took their bars again from the line below");
   assert.ok(short < 6, short + " lines were left short above a line with bars to give");
 });
 
@@ -3661,22 +3907,32 @@ test("a place that is all its bar takes the bar with it, and one of its barlines
   assert.equal(out(duet, "z4", 6).source, duet.replace("C4 | z4 |", "C4 |").replace("C,4 | z2 z2 |", "C,4 |"));
   // Asked from the lower voice, of one of its two rests, the rest goes.
   assert.equal(out(duet, "z2", 6).source, duet.replace("z2 z2", "z2"));
-  // A note that is all its bar over a bar of rests takes it from both the
-  // same.
+  // And a voice silent there for a rest nobody sees, or with nothing in it.
+  for (const held of ["x4", ""]) {
+    const silent = duet + "\nV:3\nG4 | " + held + " | A4 |".slice(held ? 0 : 1);
+    assert.equal(out(silent, "z4", 6).source, silent.replace("C4 | z4 |", "C4 |").replace("C,4 | z2 z2 |", "C,4 |").replace(/G4 \| (?:x4 )?\| A4/, "G4 | A4"), held);
+  }
+  // A note that is all its bar over a bar of rests leaves its own empty, and
+  // the rests as they are (until 2026-12-17 the bar went from both).
   const sung = duet.replace("C4 | z4 | D4", "C4 | E4 | D4");
-  assert.equal(out(sung, "E4", 2).source, sung.replace("C4 | E4 |", "C4 |").replace("C,4 | z2 z2 |", "C,4 |"));
-  // Where another voice plays in the bar, that voice keeps it: the bar goes
-  // from the place's own voice alone, which is a bar short of it after
-  // (until 2026-10-04 that was refused, "Another voice plays here").
+  assert.equal(out(sung, "E4", 2).source, sung.replace("C4 | E4 |", "C4 | |"));
+  assert.equal(out(sung, "E4", 2).emptied, true);
+  // Where another voice plays in the bar, the place's own is left with
+  // nothing in it. From 2026-10-04 to 2026-12-17 the bar went from that voice
+  // alone, and what came after it was a bar early beside the others.
   const played = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "C4 | z4 | D4 |", "V:2 clef=bass", "C,4 | E,4 | D,4 |"].join("\n");
-  assert.equal(out(played, "z4", 6).source, played.replace("C4 | z4 |", "C4 |"));
+  assert.equal(out(played, "z4", 6).source, played.replace("C4 | z4 |", "C4 | |"));
   const both = played.replace("C4 | z4 | D4", "C4 | E4 | D4");
-  assert.equal(out(both, "E4", 2).source, both.replace("C4 | E4 |", "C4 |"));
-  assert.equal(out(both, "E,4", 7).source, both.replace("C,4 | E,4 |", "C,4 |"));
+  assert.equal(out(both, "E4", 2).source, both.replace("C4 | E4 |", "C4 | |"));
+  assert.equal(out(both, "E,4", 7).source, both.replace("C,4 | E,4 |", "C,4 | |"));
+  // At the head of a line, and tied into the bar after it: the tie goes too.
+  assert.equal(out(both, "C4", 0).source, both.replace("C4 | E4 |", "| | E4 |"));
+  const held = both.replace("C4 | E4 | D4", "C4 | E4- | E4");
+  assert.equal(out(held, "E4-", 2).source, held.replace("| E4- | E4", "| | E4"));
   // With three voices, one of them playing is enough to keep it for all but
   // the place's own.
   const trio = played + "\nV:3\nG4 | z4 | A4 |";
-  assert.equal(out(trio, "z4", 6).source, trio.replace("C4 | z4 |", "C4 |"));
+  assert.equal(out(trio, "z4", 6).source, trio.replace("C4 | z4 |", "C4 | |"));
   // A voice that cannot let the bar go refuses it for all, while none plays.
   const uneven = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "C4 | z4 | D4 |", "V:2", "C,4 |"].join("\n");
   assert.equal(out(uneven, "z4", 6).refused, "voices");
@@ -3724,16 +3980,16 @@ test("the score's only bar, a tie or a slur on the place, a place over a line of
 // at a step a note has no head at; or a head of a chord gone and the chord
 // as long; or the voice as it was without that place, every other voice as
 // it was, and every line with the bars it had; or a bar gone with the place
-// that was all of it, from its own voice, and from the others with nothing
-// but rests where none of them plays in it.
-test("a sweep of every place: refused, or nothing, a head gone, or a note, a rest or its bar gone, and nothing else", () => {
+// that was all of it, from every voice of the line; or that bar left with
+// nothing in it, where another voice has something in it that stays.
+test("a sweep of every place: refused, or nothing, a head gone, or a note, a rest or its bar gone, or its bar left empty, and nothing else", () => {
   // None for a verse under the place, which gives up what it had for it.
   const reasons = new Set(["noteUnsafe", "noteTie", "noteSlur", "barOnly", "voices"]);
   let heads = 0;
   let notes = 0;
   let rests = 0;
   let bars = 0;
-  let alone = 0;
+  let emptied = 0;
   let idle = 0;
   Object.keys(NOTE_FIXTURES).forEach((name) => {
     const [source] = NOTE_FIXTURES[name];
@@ -3778,6 +4034,20 @@ test("a sweep of every place: refused, or nothing, a head gone, or a note, a res
             assert.deepEqual(layout(result.source), layout(source), label);
             return;
           }
+          if (result.emptied) {
+            // The place, with its bar left where it was: every barline there
+            // was, and one more where the bar heads a line none opens.
+            emptied++;
+            others();
+            assert.ok(besides(source, key, [el.startChar], !!el.rest), label + ": left empty beside nothing");
+            const left = was[key].slice(0, entry).concat(was[key].slice(entry + 1));
+            const opened = was[key].slice(0, entry).concat("bar bar_thin", was[key].slice(entry + 1));
+            assert.ok([left.join("; "), opened.join("; ")].includes(now[key].join("; ")), label + ":\n" + result.source);
+            const lines = (text) => gridOf(text).map((line) => Object.keys(line).map((voice) => voice + " " + line[voice].length));
+            assert.deepEqual(lines(result.source), lines(source), label + ": a line has not the bars it had\n" + result.source);
+            if (together(source)) assert.ok(together(result.source), label + ": a bar moved\n" + result.source);
+            return;
+          }
           if (now[key].length === was[key].length - 1) {
             // The place, a note or a rest, and nothing else.
             if (el.rest) rests++;
@@ -3788,9 +4058,9 @@ test("a sweep of every place: refused, or nothing, a head gone, or a note, a res
             return;
           }
           // A bar: the place and a barline gone from its own voice, and from
-          // each of the others a run of rests and barlines, or nothing from
-          // any of them.
+          // each of the others a run of rests and barlines.
           bars++;
+          assert.ok(!besides(source, key, [el.startChar], !!el.rest), label + ": the bar went from beside another voice's music");
           const run = (voice) => {
             const a = was[voice];
             const b = now[voice];
@@ -3805,25 +4075,14 @@ test("a sweep of every place: refused, or nothing, a head gone, or a note, a res
           assert.equal(mine.filter((item) => !/^bar /.test(item)).length, 1, label + ": more than the place went: " + mine.join(", "));
           assert.equal(mine.filter((item) => /^bar /.test(item)).length <= 1, true, label + ": more than one barline went");
           const rest = Object.keys(was).filter((voice) => voice !== key);
-          const took = rest.filter((voice) => now[voice].length !== was[voice].length);
-          if (took.length) {
-            assert.equal(took.length, rest.length, label + ": the bar went from some voices and not from others");
-            rest.forEach((voice) => {
-              const lost = run(voice);
-              lost.forEach((item) => assert.match(item, /^(?:bar |rest )/, label + ": voice " + voice + " lost " + item));
-              assert.ok(lost.some((item) => /^bar /.test(item)), label + ": voice " + voice + " kept every barline");
-            });
-          } else {
-            others();
-            if (rest.length) alone++;
-            // Its bars come up alone: the others are on the lines they were.
-            rest.forEach((voice) => assert.deepEqual(barsBy(result.source)[voice], barsBy(source)[voice], label + ": the lines of voice " + voice + " changed"));
-          }
-          // One bar fewer in the first voice, when it is the place's own or
-          // the bar went from them all.
+          rest.forEach((voice) => {
+            const lost = run(voice);
+            lost.forEach((item) => assert.match(item, /^(?:bar |rest )/, label + ": voice " + voice + " lost " + item));
+            assert.ok(lost.some((item) => /^bar /.test(item)), label + ": voice " + voice + " kept every barline");
+          });
+          // One bar fewer, in the first voice as in the others.
           const total = (list) => list.reduce((p, q) => p + q, 0);
-          const fewer = key === "0/0" || took.length ? 1 : 0;
-          assert.equal(total(layout(result.source)), total(layout(source)) - fewer, label);
+          assert.equal(total(layout(result.source)), total(layout(source)) - 1, label);
         });
       });
     });
@@ -3832,8 +4091,8 @@ test("a sweep of every place: refused, or nothing, a head gone, or a note, a res
   assert.ok(notes > 140, "the sweep took only " + notes + " notes out");
   assert.ok(idle > 650, "the sweep met only " + idle + " steps with no head");
   assert.ok(rests > 70, "the sweep took only " + rests + " rests out");
-  assert.ok(bars > 30, "the sweep took only " + bars + " bars out");
-  assert.ok(alone > 6, "the sweep took only " + alone + " bars from one voice of several");
+  assert.ok(bars > 20, "the sweep took only " + bars + " bars out");
+  assert.ok(emptied > 6, "the sweep left only " + emptied + " bars empty");
 });
 
 // The check every place taken out passes, on its own: what it is handed is

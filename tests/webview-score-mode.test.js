@@ -1660,6 +1660,23 @@ const assertGap = (gap, what, width) => {
   assert.ok(width === undefined ? gap.width > 14 : Math.abs(gap.width - width) < 0.3, what + ": the bar is " + gap.width + " across");
   assert.ok(Math.abs(gap.off) < 0.5, what + ": the cursor is " + gap.off + " off the middle of the bar");
 };
+// The cursor in a bar with nothing in it that heads the line of one voice
+// beside the others' music: the barline it is written with is not drawn
+// there (hideOpenings in mdm-bars.js), so there is none on the cursor's left,
+// and the place is the voice's first, of nothing written.
+const assertHeadGap = async (page, what) => {
+  const at = await page.evaluate(() => {
+    const g = document.querySelector("#app .mdm-score-cursor");
+    if (!g) return null;
+    const b = g.querySelector(".mdm-score-cursor__beat").getBoundingClientRect();
+    const bars = Array.from(g.ownerSVGElement.querySelectorAll(".abcjs-bar"))
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.height > 0 && r.top < b.bottom && r.bottom > b.top);
+    return { stop: window.__mdm.scoreCursor.stop, left: bars.filter((r) => r.right < b.left).length, right: bars.filter((r) => r.left > b.right).length };
+  });
+  assert.ok(at, what + ": no cursor");
+  assert.deepEqual([at.stop, at.left, at.right > 0, await placeText(page)], [0, 0, true, ""], what);
+};
 // Every button of a score's chrome, the + when it is up among them,
 // answered by the engine while the page was idle (askScoreEdit).
 function asked(page, score) {
@@ -4057,15 +4074,16 @@ test("a bar with nothing in it is a place of its own: the arrows walk through it
 // The bar the + adds holds no rest since 2026-11-08, and Delete took a bar
 // that was a rest and nothing else out with its barline: these keys are what
 // takes the bar of nothing back.
-test("Delete and Backspace in a bar with nothing in it take the bar out, in the cursor's voice alone, Delete leaving the cursor on what comes into its place and Backspace on the place before; two barlines that are no plain ones are left, and the score says so (SM129)", { skip }, async () => {
+test("Delete and Backspace in a bar with nothing in it take the bar out, in every voice of the line, Delete leaving the cursor on what comes into its place and Backspace on the place before; two barlines that are no plain ones are left, and the score says so (SM129)", { skip }, async () => {
   const source = ["X:1", "M:4/4", "L:1/4", "K:C", "V:1", "C D E F | | G A B c |]", "V:2 clef=bass", "C, D, E, F, | | G, A, B, C |]"].join("\n");
   const h = await open({ text: ["Bars.", "", "```abc", source, "```", ""].join("\n"), scores: 1 });
   await pressMode(h.page);
   await press(h.page, "ArrowRight", 4);
   assertGap(await gapAt(h.page), "the bar of nothing");
-  const taken = source.replace("F | | G A", "F | G A");
-  // Delete: the upper voice's bar goes, the lower voice as it was, and the
-  // cursor is on the G that comes into the bar's index.
+  const taken = source.replace("F | | G A", "F | G A").replace("F, | | G,", "F, | G,");
+  // Delete: the bar goes from both voices, as the + put it in both (from the
+  // cursor's alone until 2026-12-17, which left that voice a bar early from
+  // there on), and the cursor is on the G that comes into the bar's index.
   await h.page.keyboard.press("Delete");
   assert.equal(await staged(h.page), taken);
   assert.equal(await placeText(h.page), "G");
@@ -4086,7 +4104,7 @@ test("Delete and Backspace in a bar with nothing in it take the bar out, in the 
   await h.page.keyboard.press("ArrowLeft");
   assertGap(await gapAt(h.page), "the lower voice's bar");
   await h.page.keyboard.press("Delete");
-  assert.equal(await staged(h.page), source.replace("F, | | G,", "F, | G,"));
+  assert.equal(await staged(h.page), taken);
   await h.page.keyboard.press("ArrowLeft");
   assert.equal(await placeText(h.page), "F,");
   assert.deepEqual(h.errors, []);
@@ -7555,16 +7573,17 @@ test("a bar taken out with Delete brings the bars after it up over the lines, ch
   assert.deepEqual(h.errors, []);
   await h.close();
 
-  // Two voices on two lines. A bar chosen in the upper alone: its bars come
-  // up, and the lower keeps the lines it had.
+  // Two voices on two lines. A bar chosen in the upper alone stays, with
+  // nothing in it, and no bar of either moves (the owner's call of
+  // 2026-12-17, SM144); the cursor is in it.
   const d = await open({ text: DUET, scores: 1 });
   await pressMode(d.page);
   const duet = await lines(d.page);
   assert.deepEqual(duet, ["c G A F | G E F D |", "C, D, E, F, | G,4 |", "e d c B | c4 |", "A, B, C D | C4 |"]);
   for (let i = 0; i < 4; i++) await chord(d.page, ["Shift"], "ArrowRight");
   await d.page.keyboard.press("Delete");
-  assert.deepEqual(await lines(d.page), ["G E F D | e d c B |", duet[1], "c4 |", duet[3]]);
-  assert.deepEqual([await placeText(d.page), (await stretch(d.page)).track], ["G", 0]);
+  assert.deepEqual(await lines(d.page), ["| | G E F D |", duet[1], duet[2], duet[3]]);
+  await assertHeadGap(d.page, "the bar taken out of one voice");
   await chord(d.page, ["Control"], "z");
   assert.deepEqual(await lines(d.page), duet);
   // Over both: the line's first bar comes up in both.
@@ -7579,6 +7598,112 @@ test("a bar taken out with Delete brings the bars after it up over the lines, ch
   assert.deepEqual(await lines(d.page), duet);
   assert.deepEqual(d.errors, []);
   await d.close();
+});
+
+// Where the barlines of each system of a score stand on the screen, one
+// place for all that stand together: a bar of one voice that stood over
+// another bar of the others would add a place of its own. Named apart from
+// barlines() above, whose list of points the tests of a line's end read: a
+// second declaration of that name took its place in the whole file.
+function barPlaces(page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll("#app code.language-abc svg > g.abcjs-staff-wrapper")).map((system) => {
+      const places = [];
+      Array.from(system.querySelectorAll(".abcjs-bar"))
+        .map((g) => g.getBoundingClientRect())
+        .filter((box) => box.height > 0)
+        .map((box) => box.left)
+        .sort((x, y) => x - y)
+        .forEach((x) => {
+          if (!places.length || x - places[places.length - 1] > 1.5) places.push(x);
+        });
+      return places;
+    })
+  );
+}
+
+// The owner's report of 2026-12-17, with two pictures: the first bar of the
+// upper voice of a choir chosen and deleted, and every bar after it a bar
+// early over the other voices. "Esto no debería suceder, al borrar se tiene
+// que quedar vacío el compás, sin silencio ni nada más". What the text is
+// made to say is the engine's, tested without a browser (score-bars.test.js,
+// barsStay); these are the keys, the cursor, the drawing and the history.
+test("what Delete takes out of one voice beside the others leaves its bar empty, with no rest, and every bar of every voice where it was; the cursor is in the bar, a note can be written there, and undo gives it all back (SM144)", { skip }, async () => {
+  const source = ["X:1", "M:3/4", "L:1/8", "K:A", "%%score D L B", "V:D", "V:L", "V:B clef=bass", "[V:D] A3A A2 | A2 A4 | A6 | c6 |", "[V:L] C2 C4 | E6 | B,2 B,2 B,2 | C6 |", "[V:B] A,,6 | E,6 | E,6 | A,,6 |", "[V:D] d6 | e6 |]", "[V:L] F6 | E6 |]", "[V:B] D,6 | E,6 |]"].join("\n");
+  const h = await open({ text: pasteDoc(source), scores: 1 });
+  await pressMode(h.page);
+  const was = await barPlaces(h.page);
+  assert.equal(was.length, 2);
+  const rests = (page) => page.evaluate(() => document.querySelectorAll("#app code.language-abc svg .abcjs-rest").length);
+  assert.equal(await rests(h.page), 0);
+  // The barlines of every voice stand together, four on the first line and
+  // two on the second; the one an empty bar at the head of the line is
+  // written with is not drawn (hideOpenings in mdm-bars.js).
+  const even = async (what) => {
+    const now = await barPlaces(h.page);
+    assert.deepEqual(now.map((places) => places.length), [4, 2], what + ": " + JSON.stringify(now));
+    assert.equal(await rests(h.page), 0, what);
+  };
+  await even("as it was");
+  // Their gesture: the bar chosen, and Delete.
+  for (let i = 0; i < 3; i++) await chord(h.page, ["Shift"], "ArrowRight");
+  // No barline goes, and none is marked as going.
+  const marked = () => h.page.evaluate(() => document.querySelectorAll("#app svg .abcjs-bar.mdm-score-picked, #app svg .abcjs-bar .mdm-score-picked").length);
+  assert.equal(await marked(), 0);
+  const emptied = source.replace("[V:D] A3A A2 | A2", "[V:D] | | A2");
+  await h.page.keyboard.press("Delete");
+  assert.equal(await staged(h.page), emptied);
+  await assertHeadGap(h.page, "the bar emptied");
+  await even("the cursor in the bar");
+  // Delete again: there is nothing in it to take.
+  const sent = (await edits(h.page)).length;
+  await h.page.keyboard.press("Delete");
+  assert.equal((await edits(h.page)).length, sent);
+  // The cursor out of it, the bar is as wide and the others where they were.
+  await h.page.keyboard.press("ArrowRight");
+  assert.equal(await placeText(h.page), "A2");
+  await even("the cursor out of the bar");
+  // A note goes into it.
+  await h.page.keyboard.press("ArrowLeft");
+  await assertHeadGap(h.page, "walked back into");
+  await h.page.keyboard.press("2");
+  assert.match((await staged(h.page)).split("\n")[8], /^\[V:D\] \| [A-Ga-g][,']*4 \| A2 A4 \|/);
+  await chord(h.page, ["Control"], "z");
+  await chord(h.page, ["Control"], "z");
+  assert.equal(await staged(h.page), source);
+  assert.deepEqual(await barPlaces(h.page), was);
+  await h.page.keyboard.press("Escape");
+
+  // A note that is all its bar, with nothing chosen: Delete leaves the
+  // cursor in the bar, Backspace on the note on the left of it, and pressed
+  // again it goes on through the voice.
+  while ((await placeText(h.page)) !== "A6") await h.page.keyboard.press("ArrowRight");
+  const alone = source.replace("A4 | A6 |", "A4 | |");
+  await h.page.keyboard.press("Delete");
+  assert.equal(await staged(h.page), alone);
+  assertGap(await gapAt(h.page), "the note's bar emptied");
+  await even("a note deleted");
+  await chord(h.page, ["Control"], "z");
+  assert.equal(await placeText(h.page), "A6");
+  await h.page.keyboard.press("Backspace");
+  assert.equal(await staged(h.page), alone);
+  assert.equal(await placeText(h.page), "A4");
+  await h.page.keyboard.press("Backspace");
+  await h.page.keyboard.press("Backspace");
+  assert.equal(await staged(h.page), source.replace("| A2 A4 | A6 |", "| | |"));
+  assert.equal(await placeText(h.page), "A2");
+  await even("three Backspaces");
+  for (let i = 0; i < 3; i++) await chord(h.page, ["Control"], "z");
+  assert.equal(await staged(h.page), source);
+  // Over every voice the bar goes, and its barlines are marked with it.
+  while ((await placeText(h.page)) !== "A6") await h.page.keyboard.press("ArrowRight");
+  await chord(h.page, ["Control", "Shift"], "ArrowRight");
+  assert.ok((await marked()) >= 3, "the barlines that go are not marked");
+  await h.page.keyboard.press("Delete");
+  const lines = (await staged(h.page)).split("\n").slice(8);
+  assert.deepEqual(lines, ["[V:D] A3A A2 | A2 A4 | c6 | d6 |", "[V:L] C2 C4 | E6 | C6 | F6 |", "[V:B] A,,6 | E,6 | A,,6 | D,6 |", "[V:D] e6 |]", "[V:L] E6 |]", "[V:B] E,6 |]"]);
+  assert.deepEqual(h.errors, []);
+  await h.close();
 });
 
 // The owner's call of 2026-10-06: "Quiero hacer una distinción entre Delete y

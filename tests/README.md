@@ -11498,6 +11498,27 @@ On the copy: the 32 tests of `webview-editing.test.js` on the alignment, the ind
 
 Decided: IBP1. Left open, in Pending: LAP1 to LAP4.
 
+### A bar emptied in one voice stays where it is (2026-12-17)
+
+The owner, with two pictures of a choir of five voices: the first bar of the upper voice chosen in Score navigation and deleted, and every bar after it drawn a bar early over the other four. "Esto no debería suceder, al borrar se tiene que quedar vacío el compás, sin silencio ni nada más". A bar taken out of one voice alone had brought that voice's bars up since 2026-10-06, by my reading of their "si elimino un compás entero seleccionado con delete los compases que van delante deben venir a ocupar su lugar"; that holds now for a bar that goes from the score.
+
+- A stretch taken out where another voice of the line, not chosen, has a note or a visible rest in the bars it reaches: no barline goes, and a bar it empties is left with nothing between its two barlines (`barsStay` and `emptiedCut` in mdm-bars.js). At the head of a line that is `| |`, with a barline of its own to open it, which is not drawn unless every voice has one (`hideOpenings`). Out of every voice that has something to see there, the bars go as they did, and from the voices with nothing to see in them as well, a rest nobody sees or an empty bar (`unseenCuts`), which were left a bar late.
+- One place, under Delete or Backspace (`takeBarOut`): a note that is all its bar leaves it empty where another voice has a note or a visible rest in it, a rest where another has a note; a bar of nothing but rests still goes from every voice. Delete leaves the cursor in the emptied bar and Backspace takes it on to the left.
+- Delete in an empty bar (`takeEmptyBar`): from every voice, where it is empty in them all; nothing where another has something in it; from its own voice alone where that one has more bars than the others (Alt+B). It went from the cursor's voice alone, so that a second Delete would have undone the first's rule.
+- An empty bar is drawn as a double barline away from the cursor (`tightBars`) in every voice of the line or in none: closed up in one alone, that voice had a bar fewer to `evenBars`, and its bars came early again as the cursor left.
+- The +, the buttons that send a bar up and down, the repeats and the endings find the same bar in every voice by counting the empty ones too (`barsAcross`). On a line with an empty bar in one voice the + had written a bar early in the others, or been refused (read on the engine as it was, 2026-12-17).
+- What Delete would take is marked with no barline where none goes, and with the silent voices' barlines where they do (`cutTakes`).
+
+Tests. `score-bars.test.js`: four new, the owner's score cut to two voices with a stretch at the head, in the middle, at the end, over the whole line and across a barline; the bars of the silent voices; the +, the moves, a repeat and an ending beside an empty bar; and the opening barline. Seven rewritten that held the old rule, two of them the sweeps of every stretch and of every place, which now ask that no bar of any voice moves (`together`, `gridOf`) and whose counts of barlines gone and of lines filled again are lower for it. `webview-score-mode.test.js`: SM144, new, the gesture with its keys, the cursor, the barlines on the screen, a note written into the bar, Backspace on through three bars, the bar out of every voice, and Ctrl+Z; SM96 and SM129 rewritten.
+
+Seen to fail: the new and the rewritten ones on the files as they were, and SM144 with the engine changed and `main.js` not. No mutation round, by the owner's rule for a fix of this size.
+
+Run on this state, in the tree: `score-bars.test.js` whole, 140 of 140; 49 tests of `webview-score-mode.test.js` on Delete, Backspace, stretches, empty bars, barlines, endings and ties, 48 of 49, SM121 failing as it does on this Mac without the change; `test:fast` 493 pass and the 12 the Mac gives on any tree. Not run: the rest of `webview-score-mode.test.js`, the other browser files, the export's. Looked at on the owner's own score in the harness, with the cursor in the bar and out of it; not seen in a VS Code window.
+
+Found by the whole suite run before 0.8.2 (2026-12-18): SM144 declared a second `barlines()` in `webview-score-mode.test.js`, and the second declaration of a function holds the name in the whole file, so eight tests of a line's end and of the + (SM31, SM43, SM47, SM48, SM49, SM50, SM62, SM79) read a list of places per system where they expect a point per barline, and failed on every state from this one on. SM144's helper is `barPlaces()` since; the eight pass, and no other test file declares one name twice.
+
+Left open, in Pending: S1, which this makes easier to meet. The page and the PDF do not fill a short bar, so a bar emptied in one voice still brings that voice's bars early there.
+
 ## Pending
 
 1. A long line of code is whole on both surfaces and each of them now
@@ -12059,6 +12080,8 @@ S1. The barlines of a line are kept together in the editor alone. A bar
     that is the pedal's barline under the third beat of the manuals. To
     match it the page's `renderAbc` and its synth (`mdm.js`, both trees) and
     the PDF's engraving need the same function.
+    Since 2026-12-17 a bar deleted in one voice is left empty (`| |`), which
+    is one key away, and on the page that voice comes a whole bar early.
 S2. The playhead crosses what stands over the staff. Its line runs the
     height abcjs gives the system, which takes in the tempo mark, so on the
     first beat it is drawn through the `♩= 120` (seen on the frames of the

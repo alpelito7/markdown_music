@@ -21068,8 +21068,10 @@
   // Delete with a stretch chosen: the stretch taken out of every voice it
   // is chosen over, with the time it held (the owner's call of 2026-10-04,
   // "se borra toda la selección"; MDM_BARS.pasteMusic with nothing to put
-  // in). A place of another voice that the stretch takes a part of stays,
-  // shorter by that part (stretchCutOf). The cursor comes back where the
+  // in). Where another voice has something in those bars they stay, the ones
+  // emptied with nothing in them (barsStay there), and the cursor comes back
+  // to the first of them. A place of another voice that the stretch takes a
+  // part of stays, shorter by that part (stretchCutOf). The cursor comes back where the
   // stretch began, on whatever now
   // stands there, or on the last place of the voice; under Backspace
   // (`back`) on the place to the left of that, as it goes for one place
@@ -21793,8 +21795,10 @@
   // note. Whatever else the
   // cut takes out of the text, which the engine names from the reckoning
   // the cut itself is made by (MDM_BARS.cutTakes): the barlines inside the
-  // stretch, the one that goes with whole bars, a part's label or a key
-  // written between two of its notes. And the shapes that hang on those,
+  // stretch and the one that goes with whole bars, where bars go at all (a
+  // stretch of some of the voices leaves them where they are, empty, and no
+  // barline is marked), a part's label or a key written between two of its
+  // notes. And the shapes that hang on those,
   // once all a shape hangs on would go (scoreJoins): a beam, a tie, a slur,
   // a tuplet's bracket, a dynamic, a hairpin.
   //
@@ -22885,6 +22889,13 @@
   // either key, which is how a head put on with Enter is taken back; and
   // the first place of a voice has nothing on its left, so the cursor is
   // left on what came into it.
+  //
+  // A note or a rest that is all its bar, beside another voice's music,
+  // leaves the bar empty and where it was (the owner's call of 2026-12-17,
+  // "al borrar se tiene que quedar vacío el compás"): the voice has as many
+  // places as it had, the empty bar standing in the note's. Delete leaves
+  // the cursor in it, and Backspace takes it on to the left as ever, the
+  // engine saying that the bar was emptied (`emptied`) since no count does.
   function takeScoreOut(back) {
     const place = scoreCursorPlace();
     if (!place) {
@@ -22894,8 +22905,10 @@
     }
     if (!window.MDM_BARS || !window.ABCJS) return;
     // Nothing stands at the open end. In a bar with nothing in it the bar
-    // goes, which is one of its barlines (MDM_BARS.takeEmptyBar): the + adds
-    // no rest for Delete to take out with the bar any longer.
+    // goes, which is one of its barlines in each voice (takeEmptyBar in
+    // mdm-bars.js): the + adds no rest for Delete to take out with the bar
+    // any longer. Beside music of another voice the bar stays, and there is
+    // nothing to take out.
     if (place.stop.end) return;
     const source = scoreSource(place.block);
     const gap = !!place.stop.empty;
@@ -22905,7 +22918,8 @@
       return;
     }
     // Nothing to take out is a source as it was, and nothing to write.
-    commitScoreNote(scoreCursor.pos, source, result, 0, back ? place.tracks[place.track].length : null);
+    const emptied = back && !!result.emptied;
+    commitScoreNote(scoreCursor.pos, source, result, emptied ? -1 : 0, back && !emptied ? place.tracks[place.track].length : null);
     // The cursor stands on another place where its own went: the figure
     // kept is that place's, as it is for a place walked onto, so that 0
     // there makes a rest as long as the note it is pressed on.
@@ -22934,7 +22948,8 @@
   // cursor goes a place back where the voice has fewer of them now:
   // Backspace (takeScoreOut). Counted, and not asked of the engine, since
   // fewer places is what a place gone is, whether a note went, a rest, or
-  // the bar it was all of; a chord a head came off is a place still, and
+  // the bar it was all of (one left empty is a place still, and
+  // takeScoreOut steps back from it by `shift`); a chord a head came off is a place still, and
   // its voice has as many as it had.
   //
   // With `keep`, the cursor is kept as it was, a stretch chosen with it, on
