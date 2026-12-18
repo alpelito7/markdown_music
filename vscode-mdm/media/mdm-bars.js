@@ -2327,6 +2327,884 @@
     return { source: out };
   }
 
+  function isRepeat(el, side) {
+    if (!el || el.el_type !== "bar") return false;
+    return side === "start" ? el.type === "bar_left_repeat" || el.type === "bar_dbl_repeat" : el.type === "bar_right_repeat" || el.type === "bar_dbl_repeat";
+  }
+
+  // A repeat put on, or taken off, at one side of the cursor's place:
+  // ---------- A tie put on or taken off ----------
+  //
+  // The score mode's Ctrl+L and Alt+L (main.js), and on a Mac Control+L and
+  // Option+L (sideOf there): the owner's keys of 2026-11-22, after the sheet
+  // of three ways (design/design-tie-keys.html): "si uno está escribiendo la
+  // pieza y está parado en un C de negra, primero el usuario hará option 3
+  // y luego, con el cursor, tendrá que ligar hacia atrás. Esto hace que me
+  // incline más hacia la opción control y option para ligar hacia los
+  // lados", and "me parece más lógico usar L" (the letter Guitar Pro ties
+  // with). The cursor's note tied to the note before it (`side` "before")
+  // or after it ("after") in its voice, across barlines and lines; the same
+  // key where the two are tied already takes the tie off.
+  //
+  // The head at the cursor's step (`step`), as the signs take it; with
+  // `whole`, every head the two have at the same place on the staff, a
+  // chord tied whole, which the editor asks for when a stretch is chosen
+  // (the owner's "que el acorde se ligue si se marca completo con Shift →").
+  // A tie joins only the same note (ABC 2.1, 4.11): one at the same place
+  // on the staff that sounds the same before it is tied, or one with no
+  // sign of its own, which the tie gives the sound of the note it is tied
+  // from. The owner's call of 2026-11-24, after a musician the owner asked
+  // found the sharp on the note tied to redundant: `^F4 | ^F4` and
+  // `^F4 | F4` are both tied, "así el usuario tendrá las dos formas", and
+  // the second sounds one F sharp, as abcjs carries a sign across a barline
+  // to the note tied to, and to it alone (measured on 6.7.0, ligaduras.mdm,
+  // section 6). A sign of its own that sounds otherwise makes it another
+  // note, refused, though abcjs would hold the first over it (`^F4- | =F4`
+  // and `^F4- | _F4` sound one F sharp, measured): the natural too, in the
+  // owner's words "si la nota tiene becuadro, que no deje ligar, el usuario
+  // tiene que quitárselo y entonces podrá ligar". So is a note a key
+  // changed between the two gives another sign (`B4 | [K:F] B4`, on which
+  // abcjs would hold a B natural drawn under the flat, measured), and one
+  // tied on into a note that wears a sign of its own (`^F4 | F4- | =F4`,
+  // where abcjs would sound the natural written as an F sharp). The sound
+  // a tie gives goes to that note alone, each time it is played, and abcjs
+  // holds a tie into an ending into the first note of each ending after it
+  // that opens on the pitch: a head the tie, or the chain it goes on into,
+  // would carry into an ending so is left untied, a note nobody tied not
+  // to be given a sign (`|: G4 ^F4 |1 F8 :|2 F8 |]`, and
+  // `|: G8 | ^F8 | F8- |1 F8 :|2 =F8 |]`, which abcjs would play with the
+  // second ending's F sharp, measured), and the check refuses it besides.
+  // Refused as well where the note beside it is a rest or there is none,
+  // and across a repeat's barline (`:|`, `|:`, `::`), which abcjs plays
+  // wrong (ligaduras.mdm, section 14); into an ending it goes, and abcjs
+  // holds it into each.
+  //
+  // What is written is the tie, and a sign only where a note after the one
+  // tied to would sound otherwise (`^F4- | ^F2 ^F2`, below): a `-` right
+  // after the note's length, where abcjs reads it before a broken rhythm's
+  // mark and before a slur's close (`A->B`, `A2-)`; `A2)-` it warns of), or
+  // after each head's own in a chord where not every head is to be tied
+  // (`[G-Bd]4`), the note it goes into written as a chord of one where it
+  // is a single note, which is how abcjs reads that tie. A verse under it
+  // is left as it is (the owner's "dejar la
+  // letra como está", 2026-11-22), though a note tied to has no syllable
+  // sung of its own: ABC gives one to every note, tied or not (5.1). A tie
+  // taken off takes its `-`, with the dot of a dotted one (`.-`, which abcjs
+  // reads as the second note's text); off a chord tied whole the heads that
+  // stay tied are given a `-` of their own. Where the note tied to sounded
+  // a sign only by the tie, carried from the other side of a barline, the
+  // sign is written on it, so it sounds as it did (writeSign, which keeps
+  // the notes after it in its bar at their pitch).
+  //
+  // With `bare`, a tie taken off a note about to be taken out (untieHead):
+  // nothing is written on that note, and what it sounds is not read back,
+  // the note going.
+  //
+  // A tie refused with heads carried is tried again with the heads that
+  // sound the same alone, and that tie, where it is not refused, is the
+  // one written: the heads tied until this round are tied still where the
+  // ones carried cannot be (a chord whose heads would all be tied, and so
+  // given the chord's one tie, which abcjs holds by pitch into the second
+  // ending's first note, `|: c4 [^F^A]4 |1 [^FA]4 G4 :|2 F4 G4 |]`, where
+  // the F alone had been tied: found by the second reading's second look).
+  // The first refusal is the one said.
+  //
+  // With `drop`, where in `src` the signs stand that the tie being taken
+  // off had put on the notes after the note it tied to (below), as the
+  // editor kept them (scoreTieSigns in main.js): each taken off again where
+  // its note reads the same without it. The owner's ask of 2026-11-24, of
+  // `^F4 | ^F2 F2` tied and the tie taken off: "debe retornar a como estaba
+  // antes a menos que el usuario haya tenido desde el principio el
+  // sostenido puesto en la última nota". A sign the editor does not know
+  // to be the tie's stays, its note sounding the same.
+  //
+  // `at` is a character of the cursor's place. Returns { source, at,
+  // wrote }, `at` where the place begins in the new source and `wrote`
+  // where in it the signs a tie put on stand, or { refused }.
+  function writeTie(A, src, at, step, side, whole, bare, drop) {
+    const out = tieWith(A, src, at, step, side, whole, bare, true, drop);
+    if (!out.refused) return out;
+    const plain = tieWith(A, src, at, step, side, whole, bare, false, drop);
+    return plain.refused ? out : plain;
+  }
+
+  // writeTie's tie, with `carry` the heads a tie can give the sound of the
+  // first to (carryInto) among those it ties.
+  function tieWith(A, src, at, step, side, whole, bare, carry, drop) {
+    if (!A || typeof A.parseOnly !== "function") return refuse("engine");
+    if (side !== "before" && side !== "after") return refuse("notePlace");
+    const tune = parsed(A, src);
+    if (!tune) return refuse("parse");
+    const systems = tune.lines.filter(function (line) {
+      return line.staff;
+    });
+    const found = placeOf(systems, at);
+    if (!found) return refuse("notePlace");
+    const key = found.voice.key;
+    const here = { s: found.system, index: found.index, el: found.voice.elems[found.index] };
+    // A rest of any kind has no pitches (`z`, `x`, `y`, `Z`, measured).
+    if (!here.el.pitches || !here.el.pitches.length) return refuse("notePlace");
+    const near = tieNeighbour(systems, key, here.s, here.index, side);
+    if (!near.el || !near.el.pitches || !near.el.pitches.length) return refuse("tieNext");
+    if (
+      near.bars.some(function (bar) {
+        return isRepeat(bar, "start") || isRepeat(bar, "end");
+      })
+    ) {
+      return refuse("tieRepeat");
+    }
+    const first = side === "after" ? here : near;
+    const second = side === "after" ? near : here;
+    // The heads asked for, by their pitch (abcjs's: the place on the staff,
+    // the voice's octave counted), those the other note has as well.
+    const own = whole
+      ? here.el.pitches
+      : here.el.pitches.filter(function (one) {
+          return one.verticalPos === step;
+        });
+    if (!own.length) return refuse("notePlace");
+    const shared = own
+      .map(function (one) {
+        return one.pitch;
+      })
+      .filter(function (p, i, list) {
+        return (
+          list.indexOf(p) === i &&
+          near.el.pitches.some(function (other) {
+            return other.pitch === p;
+          })
+        );
+      });
+    if (!shared.length) return refuse("tieSame");
+    const tied = first.el.pitches
+      .filter(function (one) {
+        return !!one.startTie;
+      })
+      .map(function (one) {
+        return one.pitch;
+      });
+    const marks = tieMarks(src, first.el);
+    const into = tieMarks(src, second.el);
+    if (!marks || !into) return refuse("noteUnsafe");
+    // The heads that can be tied: one tied already, one that sounds the
+    // same in the two notes now, or one the note tied to wears no sign on,
+    // where the key gives its letter the same sign at both, which the tie
+    // gives the sound of the first (carryInto; `carried`, with the semitones
+    // it moves it by, for the check). The key takes them off where every
+    // one of them is tied, and else ties the rest; so a chord whose heads do
+    // not all sound the same is tied, and taken off again, by the same key.
+    // Where the only heads left out are those the endings would carry the
+    // sound on into, the refusal says the music cannot be kept, the notes
+    // being the same.
+    const carried = [];
+    let endings = false;
+    const candidates = shared.filter(function (p) {
+      if (tied.indexOf(p) >= 0) return true;
+      const a = soundStep(src, systems, key, first, p);
+      const b = soundStep(src, systems, key, second, p);
+      if (a === null || b === null) return false;
+      if (a === b) return true;
+      if (!carry) return false;
+      if (keyStep(systems, key, first, p) !== keyStep(systems, key, second, p)) return false;
+      const into = carryInto(systems, key, second, p, near.bars);
+      if (into === "ending") endings = true;
+      if (into) return false;
+      carried.push({ pitch: p, by: a - b });
+      return true;
+    });
+    if (!candidates.length) return refuse(endings ? "noteUnsafe" : "tieSame");
+    const off = candidates.every(function (p) {
+      return tied.indexOf(p) >= 0;
+    });
+    const chosen = off
+      ? candidates
+      : candidates.filter(function (p) {
+          return tied.indexOf(p) < 0;
+        });
+    // Off a chord chosen whole, every tie it has goes, one that ties a head
+    // to nothing among them (`[GBd]4- [GB]4`).
+    const want = off
+      ? whole
+        ? []
+        : tied.filter(function (p) {
+            return chosen.indexOf(p) < 0;
+          })
+      : tied.concat(chosen);
+    // Where a head is written among its chord's heads: abcjs ends the tie a
+    // head of a chord has of its own on the head written at the same place
+    // in the next chord, whatever its pitch (`[G-Bd]4 [Bd]4` ties the G to
+    // nothing and strikes the B again, measured), where a chord's one tie,
+    // or a single note's, is held into the same pitch wherever it stands.
+    const order = function (m, p) {
+      for (let i = 0; i < m.heads.length; i++) if (m.heads[i].pitch === p) return i;
+      return -1;
+    };
+    // A head tied by a tie of its own, into the head written at its place
+    // in the next note, a single note written as a chord of one.
+    const lined = function (p) {
+      const i = order(marks, p);
+      return i >= 0 && i === order(into, p);
+    };
+    const edits = [];
+    let headTied = false;
+    if (marks.single) {
+      // One head: the tie after the length.
+      if (off) {
+        const head = marks.heads[0];
+        if (!head.tie) return refuse("noteUnsafe");
+        edits.push({ from: head.tie.from, to: head.tie.to + head.tie.tail, insert: "" });
+      } else {
+        edits.push({ from: marks.length, to: marks.length, insert: "-" });
+      }
+    } else if (!off && want.length === marks.heads.length) {
+      // Every head tied now: the chord's one tie after its length, the
+      // heads' own taken off.
+      marks.heads.forEach(function (head) {
+        if (head.tie) edits.push({ from: head.tie.from, to: head.tie.to, insert: "" });
+      });
+      if (!marks.chord) edits.push({ from: marks.length, to: marks.length, insert: "-" });
+    } else if (marks.chord) {
+      // Off a chord tied whole: its tie taken off, and one of the same kind
+      // given to each head that stays tied.
+      if (!off) return refuse("noteUnsafe");
+      edits.push({ from: marks.chord.from, to: marks.chord.to + marks.chord.tail, insert: "" });
+      for (let i = 0; i < marks.heads.length; i++) {
+        const head = marks.heads[i];
+        if (want.indexOf(head.pitch) < 0) continue;
+        if (!lined(head.pitch)) return refuse("tieOrder");
+        edits.push({ from: head.end, to: head.end, insert: marks.chord.text });
+        headTied = true;
+      }
+    } else {
+      for (let i = 0; i < marks.heads.length; i++) {
+        const head = marks.heads[i];
+        const was = tied.indexOf(head.pitch) >= 0;
+        const will = want.indexOf(head.pitch) >= 0;
+        if (will) headTied = true;
+        if (was === will) continue;
+        if (was && !head.tie) return refuse("noteUnsafe");
+        // Put on or taken off, only where abcjs ends it on this note's head:
+        // one the text ties to another head (`[GB-d-]4 [Bd]4`, the B's tie
+        // ended on the d) taken off would leave another note struck again
+        // (found by the second reading).
+        if (!lined(head.pitch)) return refuse("tieOrder");
+        edits.push(was ? { from: head.tie.from, to: head.tie.to, insert: "" } : { from: head.end, to: head.end, insert: "-" });
+      }
+    }
+    // abcjs reads a head's own tie into a single note only where the note
+    // is written as a chord of one (`[G-Bd]4 [G]4`; into `G4` the G is
+    // struck again, measured on 6.7.0), which it reads and draws as the
+    // note: so written.
+    if (headTied && into.single && !off) {
+      const parts = noteParts(src, second.el);
+      if (!parts) return refuse("noteUnsafe");
+      if (src.charAt(parts.from) !== "[") {
+        edits.push({ from: parts.from, to: parts.from, insert: "[" });
+        edits.push({ from: parts.body, to: parts.body, insert: "]" });
+      }
+    }
+    if (!edits.length) return refuse("noteUnsafe");
+    let out = apply(src, edits);
+    if (out === null) return refuse("noteUnsafe");
+    // A tie taken off: the note tied to keeps the sign the tie carried to
+    // it, written on it.
+    let signed = false;
+    if (off && !bare) {
+      for (let i = 0; i < chosen.length; i++) {
+        const p = chosen[i];
+        const was = soundStep(src, systems, key, first, p);
+        const now = parsed(A, out);
+        const lines = now
+          ? now.lines.filter(function (line) {
+              return line.staff;
+            })
+          : null;
+        const voice = lines && lines[second.s] ? voiceIn(lines[second.s], key) : null;
+        const el = voice ? voice.elems[second.index] : null;
+        if (!el || el.el_type !== "note" || !el.pitches) return refuse("noteUnsafe");
+        const head = el.pitches.filter(function (one) {
+          return one.pitch === p;
+        })[0];
+        if (!head) return refuse("noteUnsafe");
+        const is = soundStep(out, lines, key, { s: second.s, index: second.index, el: el }, p);
+        if (was === null || is === null) return refuse("noteUnsafe");
+        if (was === is) continue;
+        const sign = STEP_SIGN[was];
+        if (sign !== "^" && sign !== "_" && sign !== "=") return refuse("noteUnsafe");
+        const put = writeSign(A, out, el.startChar, head.verticalPos, sign);
+        if (put.refused) return refuse("noteUnsafe");
+        out = put.source;
+        signed = true;
+      }
+    }
+    // A head tied into that wears a sign of its own: abcjs sounds that sign
+    // on the note alone, and not on the notes after it in its bar, which
+    // read it before the tie, as a reader reads them (`^F4- | ^F2 F2` plays
+    // the last F natural, `=F4- | =F2 F2` in G the last F sharp, measured
+    // on 6.7.0). The owner's B of 2026-11-24 ("aplica B"), over A
+    // (`^F4- | F2 ^F2`, the sign moved off the note tied to) and the
+    // refusal it had until then: the sign stays where it was written, and
+    // is written as well on the first note after it in its bar at that
+    // pitch with none of its own (`^F4- | ^F2 ^F2`), where what that note
+    // reads with the tie on is another (nextReader). A bar that runs on into
+    // the next line, and the first notes of other endings the tie is held
+    // into, are left to the check, which refuses them. Where the signs are
+    // written is handed back (`wrote`), for the tie taken off to take them
+    // back (`drop`).
+    const wrote = [];
+    if (off && !bare && drop && drop.length) {
+      // Where each stands in the text the tie came off: the one stretch
+      // that changed, the tie's mark and a sign the note tied to was
+      // given, lies before the notes after it.
+      let head = 0;
+      while (head < src.length && head < out.length && src.charCodeAt(head) === out.charCodeAt(head)) head++;
+      let tail = 0;
+      while (tail < src.length - head && tail < out.length - head && src.charCodeAt(src.length - 1 - tail) === out.charCodeAt(out.length - 1 - tail)) tail++;
+      const marks = drop
+        .map(function (d) {
+          return d < head ? d : d >= src.length - tail ? d + out.length - src.length : -1;
+        })
+        .filter(function (d) {
+          return d >= 0;
+        })
+        .sort(function (x, y) {
+          return y - x;
+        });
+      for (let n = 0; n < marks.length; n++) {
+        const now = parsed(A, out);
+        const lines = now
+          ? now.lines.filter(function (one) {
+              return one.staff;
+            })
+          : null;
+        const voice = lines && lines[second.s] ? voiceIn(lines[second.s], key) : null;
+        if (!voice) break;
+        const elems = voice.elems;
+        const run = runOf(out, elems, second.index);
+        if (!run) break;
+        for (let k = run.indexOf(second.index) + 1; k < run.length; k++) {
+          const el = elems[run[k]];
+          if (el.el_type !== "note" || el.rest || !el.pitches) continue;
+          const one = el.pitches.filter(function (h) {
+            const text = chosen.indexOf(h.pitch) >= 0 && h.accidental ? headText(out, el, h.pitch) : null;
+            return !!text && text.from === marks[n] && text.sign !== "";
+          })[0];
+          if (!one) continue;
+          const text = headText(out, el, one.pitch);
+          if (readsAt(lines, key, second.s, elems, run, run[k], one.pitch, -1) === SIGN_STEP[text.sign]) {
+            out = apply(out, [{ from: text.from, to: text.from + text.sign.length, insert: "" }]);
+            if (out === null) return refuse("noteUnsafe");
+            signed = true;
+          }
+          break;
+        }
+      }
+    }
+    if (!off) {
+      const line = voiceIn(systems[second.s], key);
+      const elems = line ? line.elems : [];
+      const run = runOf(src, elems, second.index);
+      for (let i = 0; i < chosen.length && run; i++) {
+        const p = chosen[i];
+        const own = (second.el.pitches || []).filter(function (one) {
+          return one.pitch === p;
+        })[0];
+        if (!own || !own.accidental) continue;
+        const text = SIGN_TEXT[own.accidental];
+        if (text === undefined) return refuse("noteUnsafe");
+        const next = nextReader(systems, key, second.s, elems, run, second.index, p);
+        if (next.later < 0 || next.reads === SIGN_STEP[text]) continue;
+        const now = parsed(A, out);
+        const lines = now
+          ? now.lines.filter(function (one) {
+              return one.staff;
+            })
+          : null;
+        const voice = lines && lines[second.s] ? voiceIn(lines[second.s], key) : null;
+        const el = voice ? voice.elems[next.later] : null;
+        const at = el && el.el_type === "note" ? headText(out, el, p) : null;
+        if (!at || at.sign !== "") return refuse("noteUnsafe");
+        out = apply(out, [{ from: at.from, to: at.from, insert: text }]);
+        if (out === null) return refuse("noteUnsafe");
+        for (let w = 0; w < wrote.length; w++) if (wrote[w] >= at.from) wrote[w] += text.length;
+        wrote.push(at.from);
+        signed = true;
+      }
+    }
+    const check = verifyTie(A, src, out, {
+      key: key,
+      first: { s: first.s, index: first.index },
+      second: { s: second.s, index: second.index },
+      tied: want,
+      changed: chosen.length,
+      on: !off,
+      carried: off ? [] : carried,
+      signed: signed,
+      bare: !!bare,
+    });
+    if (check) return refuse(check);
+    const after = parsed(A, out);
+    const lines = after
+      ? after.lines.filter(function (line) {
+          return line.staff;
+        })
+      : null;
+    const voice = lines && lines[here.s] ? voiceIn(lines[here.s], key) : null;
+    const el = voice ? voice.elems[here.index] : null;
+    if (!el) return refuse("noteUnsafe");
+    return { source: out, at: el.startChar, wrote: wrote };
+  }
+
+  // Whether a tie can give the head at the pitch `p` of a note the sound
+  // of the note before it, `bars` the barlines between the two: "" where it
+  // can; "sign" where the head wears a sign of its own or a note it is tied
+  // on into does, or where a tie of the chain ends on nothing, on a rest or
+  // on a note without the pitch, which leaves nothing to say the chain is
+  // one note; and "ending" where the chain goes into an ending and an
+  // ending after it opens on the pitch (endingOn), which abcjs ties into as
+  // well.
+  function carryInto(systems, key, note, p, bars) {
+    const opens = function (list) {
+      return (list || []).some(function (bar) {
+        return !!bar.startEnding;
+      });
+    };
+    let at = note;
+    let opener = opens(bars) ? note : null;
+    for (let guard = 0; guard < 4096; guard++) {
+      const head = (at.el.pitches || []).filter(function (one) {
+        return one.pitch === p;
+      })[0];
+      if (!head || head.accidental) return "sign";
+      if (!head.startTie) return opener && endingOn(systems, key, opener, p) ? "ending" : "";
+      const next = tieNeighbour(systems, key, at.s, at.index, "after");
+      if (!next.el || !next.el.pitches) return "sign";
+      if (!opener && opens(next.bars)) opener = next;
+      at = next;
+    }
+    return "sign";
+  }
+
+  // Whether an ending after the one the note `opener` opens begins on a
+  // note with a head at the pitch `p`, up to the next start of a repeat:
+  // the endings abcjs holds a tie into the first of them on into.
+  function endingOn(systems, key, opener, p) {
+    let s = opener.s;
+    let i = opener.index;
+    let ending = false;
+    for (;;) {
+      const voice = voiceIn(systems[s], key);
+      const elems = voice ? voice.elems : [];
+      i += 1;
+      if (i >= elems.length) {
+        s += 1;
+        if (s >= systems.length) return false;
+        i = -1;
+        continue;
+      }
+      const el = elems[i];
+      if (el.el_type === "bar") {
+        if (isRepeat(el, "start")) return false;
+        if (el.startEnding) ending = true;
+      } else if (el.el_type === "note") {
+        if (
+          ending &&
+          (el.pitches || []).some(function (one) {
+            return one.pitch === p;
+          })
+        ) {
+          return true;
+        }
+        ending = false;
+      }
+    }
+  }
+
+  // The step the key in force at a note gives the pitch `p`, whatever its
+  // bar wears (carriedIn, read with no bar).
+  function keyStep(systems, key, note, p) {
+    const voice = voiceIn(systems[note.s], key);
+    return carriedIn(systems, key, note.s, voice ? voice.elems : [], [], note.index, p);
+  }
+
+  // The note next to the element `index` of a voice on the system `s`,
+  // before it or after it, across its barlines and its lines: { s, index,
+  // el, bars }, `bars` the barlines between the two, `el` null where the
+  // voice ends first. A rest is a note here, for the caller to refuse.
+  function tieNeighbour(systems, key, s, index, side) {
+    const step = side === "after" ? 1 : -1;
+    const bars = [];
+    let line = s;
+    let i = index;
+    for (;;) {
+      const voice = voiceIn(systems[line], key);
+      const elems = voice ? voice.elems : [];
+      i += step;
+      if (i < 0 || i >= elems.length) {
+        line += step;
+        if (line < 0 || line >= systems.length) return { el: null, bars: bars };
+        const next = voiceIn(systems[line], key);
+        i = step > 0 ? -1 : next ? next.elems.length : 0;
+        continue;
+      }
+      const el = elems[i];
+      if (el.el_type === "bar") bars.push(el);
+      else if (el.el_type === "note") return { s: line, index: i, el: el, bars: bars };
+    }
+  }
+
+  // The step from its letter that the head of a note at the pitch `p`
+  // sounds with: its own sign; where it is tied from the note before it,
+  // that note's, which abcjs carries across the tie (`^F4- | F8` sounds an
+  // F sharp, measured); else the one the last head of that pitch wears
+  // before it in its bar, the bar read back across a line it runs on from
+  // (`c2 ^F2 F4` over `F4 G4 |]` sounds both F's sharp), or else the key's
+  // (carriedIn). Null for a sign this does not read (a quarter tone).
+  // With `untied`, as the head would sound with no tie into it.
+  function soundStep(src, systems, key, note, p, untied) {
+    const head = (note.el.pitches || []).filter(function (one) {
+      return one.pitch === p;
+    })[0];
+    if (!head) return null;
+    if (head.accidental) {
+      const text = SIGN_TEXT[head.accidental];
+      return text === undefined ? null : SIGN_STEP[text];
+    }
+    if (head.endTie && !untied) {
+      const from = tieNeighbour(systems, key, note.s, note.index, "before");
+      const held =
+        from.el &&
+        (from.el.pitches || []).some(function (one) {
+          return one.pitch === p && !!one.startTie;
+        });
+      if (held) return soundStep(src, systems, key, from, p);
+    }
+    let s = note.s;
+    let elems = (voiceIn(systems[s], key) || { elems: [] }).elems;
+    let run = runOf(src, elems, note.index);
+    if (!run) return null;
+    let upTo = note.index;
+    for (;;) {
+      const sign = signIn(elems, run, upTo, p);
+      if (sign !== null) return sign;
+      // The bar begun on the line above, where this line opens on no
+      // barline and that one closed on none.
+      if (s === 0 || run[0] !== firstPlace(elems) || elems.some(function (el, i) {
+        return i < run[0] && el.el_type === "bar";
+      })) break;
+      const above = voiceIn(systems[s - 1], key);
+      if (!above || !above.elems.length || above.elems[above.elems.length - 1].el_type === "bar") break;
+      s -= 1;
+      elems = above.elems;
+      const runs = barsOf(elems, voiceOn(src, elems));
+      if (!runs.length) break;
+      run = runs[runs.length - 1];
+      upTo = elems.length;
+    }
+    return carriedIn(systems, key, note.s, (voiceIn(systems[note.s], key) || { elems: [] }).elems, [], note.index, p);
+  }
+
+  // The bar of a voice's line the element `index` is in, as barsOf reads
+  // them, or null.
+  function runOf(src, elems, index) {
+    let run = null;
+    barsOf(elems, voiceOn(src, elems)).forEach(function (bar) {
+      if (bar.indexOf(index) >= 0) run = bar;
+    });
+    return run;
+  }
+
+  // The first note of a voice's line, by its index, or -1.
+  function firstPlace(elems) {
+    for (let i = 0; i < elems.length; i++) if (elems[i].el_type === "note") return i;
+    return -1;
+  }
+
+  // The step the last head of the pitch `p` wears before the element
+  // `upTo` in the bar `run`, or null where none wears one.
+  function signIn(elems, run, upTo, p) {
+    let carried = null;
+    run.forEach(function (i) {
+      const el = elems[i];
+      if (i >= upTo || el.el_type !== "note" || el.rest || !el.pitches) return;
+      el.pitches.forEach(function (one) {
+        if (one.pitch === p && one.accidental && SIGN_TEXT[one.accidental]) carried = SIGN_STEP[SIGN_TEXT[one.accidental]];
+      });
+    });
+    return carried;
+  }
+
+  // Where a note's ties are written: { length, single, chord, heads }.
+  // `length` is where its length ends, which a tie goes after; `chord` the
+  // tie after a chord's length, `{ from, to, text }`, or null; `heads` the
+  // heads in the order written, each `{ pitch, end, tie }`, `pitch` as
+  // abcjs numbers it, `end` where the head's own length ends inside the
+  // chord's brackets, and `tie` its own tie, or null; for a single note,
+  // its tie after the length. A tie is `-` or the dotted `.-`, with the
+  // spaces abcjs lets stand before it (`A2 -A2`, which ABC does not). Null
+  // for a text this does not read, as headText.
+  function tieMarks(src, el) {
+    let parts = noteParts(src, el);
+    // A note a dotted tie is written into: abcjs counts the `.-` as its
+    // text, before the note.
+    const lead = parts ? null : /^[ \t]*\.?-/.exec(src.slice(el.startChar, el.endChar));
+    if (lead) parts = noteParts(src, { startChar: el.startChar + lead[0].length, endChar: el.endChar });
+    if (!parts || !el.pitches || !el.pitches.length) return null;
+    // `tail`, the space after a tie that stands between two (`A2 - A2`),
+    // taken off with it.
+    const mark = function (from) {
+      const m = /^[ \t]*(\.?-)/.exec(src.slice(from));
+      if (!m) return null;
+      const to = from + m[0].length;
+      const at = to - m[1].length;
+      const tail = /[ \t]/.test(src.charAt(at - 1)) && /[ \t]/.test(src.charAt(to)) ? 1 : 0;
+      return { from: at, to: to, text: m[1], tail: tail };
+    };
+    const chord = src.charAt(parts.from) === "[";
+    if (!chord) {
+      if (el.pitches.length !== 1) return null;
+      return { length: parts.length, single: true, chord: null, heads: [{ pitch: el.pitches[0].pitch, end: parts.length, tie: mark(parts.length) }] };
+    }
+    const base = parts.from + 1;
+    const text = src.slice(base, parts.body - 1);
+    const pattern = /\s*(?:\^\^|\^|__|_|=)?([A-Ga-g])([,']*)([0-9]*(?:\/[0-9]*)*)(\.?-)?\s*/y;
+    const heads = [];
+    let i = 0;
+    while (i < text.length) {
+      pattern.lastIndex = i;
+      const m = pattern.exec(text);
+      if (!m || !m[0].length) return null;
+      let pitch = "CDEFGAB".indexOf(m[1].toUpperCase()) + (m[1] === m[1].toLowerCase() ? 7 : 0);
+      for (let k = 0; k < m[2].length; k++) pitch += m[2].charAt(k) === "'" ? 7 : -7;
+      const lead = m[0].length - m[0].replace(/^\s+/, "").length;
+      const tail = m[0].length - m[0].replace(/\s+$/, "").length;
+      const stop = base + i + m[0].length - tail;
+      const end = m[4] ? stop - m[4].length : stop;
+      heads.push({ pitch: pitch, end: end, tie: m[4] ? { from: end, to: stop, text: m[4], tail: 0 } : null, from: base + i + lead });
+      i += m[0].length;
+    }
+    // The heads written matched to abcjs's pitches by the one shift between
+    // the two (the voice's octave), as headText matches them.
+    const read = el.pitches
+      .map(function (one) {
+        return one.pitch;
+      })
+      .sort(function (a, b) {
+        return a - b;
+      });
+    const written = heads
+      .map(function (one) {
+        return one.pitch;
+      })
+      .sort(function (a, b) {
+        return a - b;
+      });
+    if (written.length !== read.length) return null;
+    const shift = read[0] - written[0];
+    for (let k = 0; k < read.length; k++) if (read[k] - written[k] !== shift) return null;
+    for (let k = 1; k < written.length; k++) if (written[k] === written[k - 1]) return null;
+    heads.forEach(function (one) {
+      one.pitch += shift;
+    });
+    return { length: parts.length, single: false, chord: mark(parts.length), heads: heads };
+  }
+
+  // Every strike the synth plays, track by track, in the order they sound:
+  // { pitch, start, duration }, in whole notes. Null where the synth cannot
+  // read the tune.
+  function strikesOf(A, src) {
+    const tune = parsed(A, src);
+    if (!tune) return null;
+    try {
+      const played = tune.setUpAudio({ chordsOff: true });
+      return (played.tracks || []).map(function (track) {
+        return track
+          .filter(function (event) {
+            return event.cmd === "note";
+          })
+          .map(function (event) {
+            return { pitch: event.pitch, start: event.start, duration: event.duration };
+          });
+      });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // A voice's item as it reads with its ties left out: what a tie written
+  // changes of it, and nothing else.
+  function untied(item) {
+    const value = JSON.parse(item);
+    (value.pitches || []).forEach(function (one) {
+      delete one.startTie;
+      delete one.endTie;
+    });
+    return JSON.stringify(value);
+  }
+
+  // Null when a tie went on or came off as it should, or why it did not:
+  // every other voice reads as it did; the voice reads as it did but for the
+  // ties of the two notes (the element `index` of the system `s` of each,
+  // `first` the one the tie goes from), and with `signed`, the signs a tie
+  // taken off had written; the first ties exactly the heads `tied` names,
+  // by their pitch; every note sounds as it did, but for the strikes the tie
+  // takes away (`on`) or gives back, each held by the strike before it at
+  // its pitch (the next ending's first note among them, which abcjs ties
+  // into as well), and of as many pitches as `changed` heads changed their
+  // tie; with `carried`, the heads a tie put on gives the sound of the
+  // first ({ pitch, by }), each held instead by a strike `by` semitones
+  // from it, at one pitch however many times it is played, and the first
+  // note of no other ending newly held into at that pitch (one the endings
+  // held into already writeTie keeps out); nothing new is warned of, and
+  // every line has the bars it had.
+  function verifyTie(A, before, after, plan) {
+    const was = reading(A, before, true);
+    const now = reading(A, after, true);
+    if (!was || !now) return "parse";
+    const keys = Object.keys(was.voices).sort();
+    if (keys.join() !== Object.keys(now.voices).sort().join()) return "noteUnsafe";
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i] !== plan.key && was.voices[keys[i]].join("\n") !== now.voices[keys[i]].join("\n")) return "noteUnsafe";
+    }
+    const a = was.voices[plan.key];
+    const b = now.voices[plan.key];
+    if (a.length !== b.length) return "noteUnsafe";
+    const x = placeIndex(was.at[plan.key], { s: plan.first.s, first: plan.first.index });
+    const y = placeIndex(was.at[plan.key], { s: plan.second.s, first: plan.second.index });
+    if (x < 0 || y < 0 || x === y) return "noteUnsafe";
+    if (placeIndex(now.at[plan.key], { s: plan.first.s, first: plan.first.index }) !== x) return "noteUnsafe";
+    // The first note of an ending: abcjs marks the end of a tie on it too,
+    // where the tie before the endings is held into each of them.
+    const opens = [];
+    for (let j = 1; j < a.length; j++) {
+      const prev = JSON.parse(a[j - 1]);
+      if (prev.el_type === "bar" && prev.startEnding && JSON.parse(a[j]).el_type === "note") opens.push(j);
+    }
+    const carried = plan.on ? plan.carried || [] : [];
+    const moving = carried.map(function (one) {
+      return one.pitch;
+    });
+    for (let j = 0; j < a.length; j++) {
+      if (a[j] === b[j]) continue;
+      // The first note of another ending that abcjs now holds a head the
+      // tie gives a sound into: that note would sound it too, with no sign
+      // to say so (`|: G4 ^F4- |1 F8 :|2 F8 |]` plays both endings' F sharp,
+      // measured on 6.7.0, and marks the end of a tie on the first note of
+      // the second whatever its pitch).
+      if (moving.length && j !== y && opens.indexOf(j) >= 0) {
+        const had = JSON.parse(a[j]).pitches || [];
+        const has = JSON.parse(b[j]).pitches || [];
+        const held = has.some(function (one) {
+          return (
+            !!one.endTie &&
+            moving.indexOf(one.pitch) >= 0 &&
+            !had.some(function (other) {
+              return other.pitch === one.pitch && !!other.endTie;
+            })
+          );
+        });
+        if (held) return "noteUnsafe";
+      }
+      const loose = j === x || j === y || opens.indexOf(j) >= 0;
+      const p = loose ? untied(a[j]) : a[j];
+      const q = loose ? untied(b[j]) : b[j];
+      if (p === q) continue;
+      if (!plan.signed || unsigned(p) !== unsigned(q)) return "noteUnsafe";
+    }
+    const ties = (JSON.parse(b[x]).pitches || [])
+      .filter(function (one) {
+        return !!one.startTie;
+      })
+      .map(function (one) {
+        return one.pitch;
+      })
+      .sort();
+    if (ties.join() !== plan.tied.slice().sort().join()) return "noteUnsafe";
+    // What sounds, strike by strike in each track: the same, but for the
+    // strikes the tie takes away (or, taken off, gives back), each of them
+    // held instead by the strike of the same pitch that ends as it begins,
+    // made that much longer (or shorter), no two by the same one. So a note
+    // tied to sounds on at the pitch it is tied to, whatever abcjs carries
+    // across the tie (a strike of another pitch held into it would be a sign
+    // changed), but for a head the plan names among `carried`: that one is
+    // held by a strike `by` semitones from its own, once each time the
+    // passage is played (`|: c4 ^F4- | F4 G4 :|]`, twice), as many pitches
+    // moved as there are such heads, each by one shift. A tie into the
+    // endings is held into each of them, as abcjs plays it.
+    // With `bare`, a tie taken off a note that is then taken out: what that
+    // note sounds is its own to lose, and what is left is read back as it
+    // goes (takeOut).
+    if (!plan.bare) {
+      const heard = strikesOf(A, before);
+      const heardNow = strikesOf(A, after);
+      if (!heard || !heardNow || heard.length !== heardNow.length) return "noteUnsafe";
+      let changed = 0;
+      const pitches = [];
+      const shifts = carried.map(function (one) {
+        return one.by;
+      });
+      // The pitch each strike moved was struck at, and by how much.
+      const moved = {};
+      for (let t = 0; t < heard.length; t++) {
+        // `apart` the strikes with the tie off, `joined` with it on.
+        const apart = plan.on ? heard[t] : heardNow[t];
+        const joined = plan.on ? heardNow[t] : heard[t];
+        const same = function (list, one) {
+          return list.filter(function (other) {
+            return other.pitch === one.pitch && Math.abs(other.start - one.start) < EPS;
+          })[0];
+        };
+        const gone = [];
+        const pairs = [];
+        apart.forEach(function (one) {
+          const other = same(joined, one);
+          if (!other) gone.push(one);
+          else pairs.push({ apart: one, joined: other });
+        });
+        if (pairs.length !== joined.length) return "noteUnsafe";
+        const longer = pairs.filter(function (pair) {
+          return Math.abs(pair.apart.duration - pair.joined.duration) >= EPS;
+        });
+        if (longer.length !== gone.length) return "noteUnsafe";
+        const used = [];
+        for (let i = 0; i < gone.length; i++) {
+          const strike = gone[i];
+          const by = longer.filter(function (pair) {
+            return (
+              (pair.apart.pitch === strike.pitch || shifts.indexOf(pair.apart.pitch - strike.pitch) >= 0) &&
+              Math.abs(pair.apart.start + pair.apart.duration - strike.start) < EPS &&
+              Math.abs(pair.joined.duration - pair.apart.duration - strike.duration) < EPS
+            );
+          });
+          if (by.length !== 1 || used.indexOf(by[0]) >= 0) return "noteUnsafe";
+          used.push(by[0]);
+          const shift = by[0].apart.pitch - strike.pitch;
+          if (shift === 0) continue;
+          if (strike.pitch in moved && moved[strike.pitch] !== shift) return "noteUnsafe";
+          moved[strike.pitch] = shift;
+        }
+        changed += gone.length;
+        gone.forEach(function (strike) {
+          if (pitches.indexOf(strike.pitch) < 0) pitches.push(strike.pitch);
+        });
+      }
+      // Every head whose tie changed, held or struck again, and no other: a
+      // tie written that abcjs ends on another head (in a chord, the head at
+      // the same place; found by the second reading of 2026-11-22) is one
+      // that holds nothing, or the wrong note.
+      if (!changed || pitches.length !== plan.changed) return "noteUnsafe";
+      if (Object.keys(moved).length !== carried.length) return "noteUnsafe";
+    }
+    const t0 = parsed(A, before);
+    const t1 = parsed(A, after);
+    if (!t0 || !t1) return "parse";
+    if ((t1.warnings || []).length > (t0.warnings || []).length) return "noteUnsafe";
+    const bars = systemBars(before, A, plan.key);
+    const next = systemBars(after, A, plan.key);
+    if (!bars || !next || bars.join() !== next.join()) return "noteUnsafe";
+    return null;
+  }
+
   // ---------- A bar with nothing in it, drawn tight ----------
   //
   // Two plain barlines with nothing between them (`C | | G`) are drawn by
@@ -2903,7 +3781,21 @@
   // (tests/README.md); the rule a barline put in keeps, which is refused
   // where it would stop a sign from carrying (insertBar).
   //
-  // Refused on a head tied to another, which would be left tying two
+  // A head held into by a tie from the note before it at its pitch is the
+  // owner's ask of 2026-11-24, of `^F4- | ^F2 ^F2` with the cursor on the
+  // note tied to: "debo poder con Shift up quitar la alteración". abcjs
+  // sounds what the tie carries to such a head whatever it wears
+  // (`^F8- | =F8` plays one F sharp, measured), so a sign that says that
+  // sound, or none, is the reader's to choose, the two forms a tie is put
+  // on with (writeTie): the key takes off a sign there, and puts on one
+  // that says what the tie carries, and refuses any other, which would
+  // tie two notes. Its notes after it in the bar read none of it in abcjs:
+  // a sign put on is written as well on the first of them that reads
+  // another (nextReader), as a tie put on writes it (`^F4- | F2 F2` with
+  // the sharp put on the second F is `^F4- | ^F2 =F2`); one taken off
+  // leaves them as they are, sounding as they did.
+  //
+  // Refused on any other head tied to another, which would be left tying two
   // pitches, as writeNote refuses a length there; and where the head is not
   // written plainly enough to find (a chord with two heads at one pitch, a
   // quarter tone). Read back with abcjs: the voice reads as it did but for
@@ -2939,13 +3831,15 @@
           return one.verticalPos === step;
         })[0];
     if (!pitch) return refuse("notePlace");
-    if (pitch.startTie || pitch.endTie) return refuse("noteTie");
+    const held = heldInto(systems, found.voice.key, found.system, found.index, pitch);
+    if ((pitch.startTie || pitch.endTie) && !held) return refuse("noteTie");
     const had = pitch.accidental ? SIGN_TEXT[pitch.accidental] : "";
     if (had === undefined) return refuse("noteUnsafe");
     const own = headText(src, el, pitch.pitch);
     if (!own || own.sign !== had) return refuse("noteUnsafe");
     const now = had === sign ? "" : sign;
     const edits = [{ from: own.from, to: own.from + had.length, insert: now }];
+    if (held) return heldSign(A, src, systems, found, pitch, had, sign, own);
 
     // The notes after it in its bar that read the sign it leaves: as long
     // as the head sounds as it did, so do they; else the first of them is
@@ -2990,6 +3884,57 @@
     return { source: out, at: el.startChar };
   }
 
+  // writeSign's sign on a head held into by a tie, `had` the sign it wears
+  // ("" for none), `sign` the key's and `own` where its sign is written. A
+  // double sign the tie carries stays: taken off, the tie could not be
+  // taken off after it, nor the sign put back, no key writing a double one
+  // (`^^F4- | ^^F2`: found by the second reading of 2026-11-24). A sign put
+  // on in a bar that runs on into the next line, where nothing after it on
+  // this one, a note to write on or a sign of a note's or a grace note's
+  // own, says what the notes there read, is refused: the reading back hears
+  // the music and not the page, and an F on the next line read with the
+  // sharp would sound natural.
+  function heldSign(A, src, systems, found, pitch, had, sign, own) {
+    const key = found.voice.key;
+    const s = found.system;
+    const elems = found.voice.elems;
+    const first = found.index;
+    const el = elems[first];
+    const from = tieNeighbour(systems, key, s, first, "before");
+    const carried = soundStep(src, systems, key, from, pitch.pitch);
+    if (carried === null) return refuse("noteUnsafe");
+    const now = had === sign ? "" : sign;
+    if (now !== "" && SIGN_STEP[now] !== carried) return refuse("noteTie");
+    const edits = [{ from: own.from, to: own.from + had.length, insert: now }];
+    let mended = -1;
+    if (now !== "") {
+      const run = runOf(src, elems, first);
+      if (!run) return refuse("noteUnsafe");
+      const next = nextReader(systems, key, s, elems, run, first, pitch.pitch);
+      const after = s + 1 < systems.length ? voiceIn(systems[s + 1], key) : null;
+      const runsOn =
+        !!after &&
+        after.elems.length > 0 &&
+        after.elems[0].el_type !== "bar" &&
+        !elems.slice(run[run.length - 1] + 1).some(function (one) {
+          return one.el_type === "bar";
+        });
+      if (next.later < 0 && !next.decided && runsOn) return refuse("noteUnsafe");
+      if (next.later >= 0 && next.reads !== SIGN_STEP[now]) {
+        const text = headText(src, elems[next.later], pitch.pitch);
+        const put = STEP_SIGN[next.reads];
+        if (!text || text.sign !== "" || !put) return refuse("noteUnsafe");
+        edits.push({ from: text.from, to: text.from, insert: put });
+        mended = next.later;
+      }
+    }
+    const out = apply(src, edits);
+    if (out === null) return refuse("noteUnsafe");
+    const check = verifySign(A, src, out, { key: key, s: s, first: first, mended: mended, step: pitch.verticalPos, sign: now, at: el.startChar });
+    if (check) return refuse(check);
+    return { source: out, at: el.startChar };
+  }
+
   // The step from its letter a head of the pitch `p` sounds with where it
   // wears no sign of its own, just before the element `first` of `run`, its
   // bar: the sign the last head of that pitch before it in the bar wears,
@@ -3014,6 +3959,81 @@
       if (String(a.note).toLowerCase() === letter) step = SIGN_STEP[SIGN_TEXT[a.acc]] || 0;
     });
     return step;
+  }
+
+  // Whether the head `one` of the element `n` of a voice on the system `s`
+  // is held into by a tie from the note before it at its pitch, whose sign
+  // abcjs passes over for the rest of the bar (`^F4- | ^F2 F2` plays the
+  // last F natural, measured on 6.7.0); one marked so after a tie from
+  // another pitch (`f2- ^F2`) keeps its sign for the bar (measured: found
+  // by the second reading's sweep of 2026-11-24).
+  function heldInto(systems, key, s, n, one) {
+    if (!one.endTie) return false;
+    const from = tieNeighbour(systems, key, s, n, "before");
+    return (
+      !!from.el &&
+      (from.el.pitches || []).some(function (other) {
+        return other.pitch === one.pitch && !!other.startTie;
+      })
+    );
+  }
+
+  // The step a head or a grace note's sign says, or null for none, and for
+  // a quarter tone.
+  function signStep(one) {
+    return one.accidental && SIGN_TEXT[one.accidental] !== undefined ? SIGN_STEP[SIGN_TEXT[one.accidental]] : null;
+  }
+
+  // The step a head of the pitch `p` of the element `upTo` of a voice's
+  // bar `run` reads, its own sign left aside, as abcjs reads it: the last
+  // sign at the pitch before it in the bar, on a grace note (its own among
+  // them, which come before it) or on a head no tie from its pitch reaches
+  // (heldInto), the element `skip` passed over as well, or else the key in
+  // force at it. A sign holds across a key changed in the bar (`_F [K:G] F`
+  // plays both F flat, measured), so the key is read only where no sign is.
+  function readsAt(systems, key, s, elems, run, upTo, p, skip) {
+    let reads = null;
+    run.forEach(function (n) {
+      const el = elems[n];
+      if (n > upTo || el.el_type !== "note" || el.rest) return;
+      (el.gracenotes || []).forEach(function (one) {
+        if (one.pitch === p && signStep(one) !== null) reads = signStep(one);
+      });
+      if (n === upTo || n === skip) return;
+      (el.pitches || []).forEach(function (one) {
+        if (one.pitch === p && !heldInto(systems, key, s, n, one) && signStep(one) !== null) reads = signStep(one);
+      });
+    });
+    return reads !== null ? reads : keyStep(systems, key, { s: s, index: upTo }, p);
+  }
+
+  // After a head of the pitch `p` of the element `index` of a voice's bar
+  // `run` whose sign abcjs passes over, being held into by a tie: the first
+  // note after it in the bar at that pitch with no sign of its own, past a
+  // note held into by a tie from its pitch and past a key changed, and what
+  // that note reads (readsAt, the head passed over), { later, reads,
+  // decided }; `later` -1 where there is none, and `decided` where that is
+  // because a grace note or a note before it wears a sign at the pitch,
+  // which it reads instead (`{=F}F2`), and the notes after it with it.
+  function nextReader(systems, key, s, elems, run, index, p) {
+    for (let k = run.indexOf(index) + 1; k < run.length; k++) {
+      const el = elems[run[k]];
+      if (el.el_type !== "note" || el.rest || !el.pitches) continue;
+      if (
+        (el.gracenotes || []).some(function (one) {
+          return one.pitch === p && signStep(one) !== null;
+        })
+      ) {
+        return { later: -1, reads: null, decided: true };
+      }
+      const head = el.pitches.filter(function (one) {
+        return one.pitch === p;
+      })[0];
+      if (!head || heldInto(systems, key, s, run[k], head)) continue;
+      if (head.accidental) return { later: -1, reads: null, decided: true };
+      return { later: run[k], reads: readsAt(systems, key, s, elems, run, run[k], p, index), decided: true };
+    }
+    return { later: -1, reads: null, decided: false };
   }
 
   // The key a voice is in at its element `e` of the system `s`: the last one
@@ -3679,9 +4699,24 @@
   // it (a chord symbol over it, a decoration), and the space after it, or
   // the space before it at the end of a line; and what the verses under
   // the line gave it (wordsCut). A slur that opens or closes on it is
-  // refused, and so is a tie; anything else it held together with the
-  // music around it (a note of a tuplet, of a broken rhythm) the reading
-  // back finds changed, and refuses.
+  // refused; anything else it held together with the music around it (a
+  // note of a tuplet, of a broken rhythm) the reading back finds changed,
+  // and refuses.
+  //
+  // A tie into the head or out of it goes with it, the owner's ask of
+  // 2026-11-22 ("si doy fn delete quiero que borre la nota y la
+  // ligadura", and "borran la nota como si el dibujito de la ligadura no
+  // existiera, por lo que sobrevivirá la otra nota"): the tie out of it
+  // taken off as its key takes it off (writeTie, which writes on the note
+  // it tied the sign the tie carried to it, so that the note left sounds
+  // as it did), the tie into it with nothing written on the head, which
+  // goes (`bare`: no courtesy natural left after it), and then the head
+  // taken out of what that leaves, the changes checked each on its own and
+  // handed back as one.
+  // Refused, as a tie was until then ("A tie crosses here"), where the tie
+  // cannot be taken off so (writeTie's refusals: a tie across a repeat's
+  // barline, a head's own tie in a chord abcjs ends elsewhere), and where a
+  // head of a chord goes and another head of it is tied (writeNote).
   //
   // The only place of its bar takes the bar with it (the owner's "si hay un
   // silencio que llena todo el compás y se da delete, el compás se borra"),
@@ -3695,7 +4730,7 @@
   // that took the index of the one that went begins (-1 for none), or the
   // place's own for a head, and `same` with it where there was no head to
   // take; or { refused }.
-  function takeOut(A, src, at, step) {
+  function takeOut(A, src, at, step, untied) {
     if (!A || typeof A.parseOnly !== "function") return refuse("engine");
     const tune = parsed(A, src);
     if (!tune) return refuse("parse");
@@ -3712,14 +4747,25 @@
     if (el.rest && !/^(?:rest|whole|multimeasure)$/.test(el.rest.type)) return refuse("notePlace");
     const heads = el.rest ? [] : el.pitches || [];
     if (!el.rest) {
+      const head = heads.filter(function (pitch) {
+        return pitch.verticalPos === step;
+      })[0];
+      if (head && (head.startTie || head.endTie) && !untied) {
+        const loose = untieHead(A, src, systems, found, head, step);
+        if (loose.refused) return loose;
+        return takeOut(A, loose.source, loose.at, step, true);
+      }
       // No head at the step, which writeNote says as `same`, or a chord,
       // which keeps the heads it has left.
       const there = heads.some(function (pitch) {
         return pitch.verticalPos === step;
       });
       if (!there || heads.length > 1) return writeNote(A, src, at, { step: step, off: true });
-      // A tie would be left tying what is no longer the same note.
+      // A tie would be left tying what is no longer the same note: but the
+      // ties taken off above (`untied`), where what is left is one to
+      // nothing, which goes with the place's own text.
       if (
+        !untied &&
         heads.some(function (pitch) {
           return !!pitch.startTie || !!pitch.endTie;
         })
@@ -3771,6 +4817,49 @@
     const check = verifyOut(A, src, out, { s: s, key: key, voices: [{ key: key, removed: [first], eased: words.eased }], bars: 0 });
     if (check) return refuse(wordsBelow(src, elems, music) ? "noteLyrics" : check);
     return { source: out, at: placeAfter(A, out, systems, key, s, first) };
+  }
+
+  // The ties of the head `head` of the place `found`, at the step `step`,
+  // taken off before it is taken out (takeOut): the one into it from the
+  // note before, which abcjs marks on whatever note follows a tie and is
+  // this head's only where that note ties its pitch; and the one out of it
+  // into the note after, where that note has its pitch, a tie to nothing
+  // going with the place's own text. The one out of it first where the
+  // head wears no sign and the tie into it gives it its sound, so that the
+  // sign written on the note after is the one the head sounds while still
+  // tied into: the other way round, the middle of `^F8- | F8- | F8` taken
+  // out left `^F8 | F8`, the last F natural (found by the second reading
+  // of 2026-11-24). Elsewhere the one into it first, as until then, the
+  // check of the one out of it reading the text that leaves (a chain of a
+  // head's own ties through chords of one, taken off the other way round,
+  // was let through with strikes over one another: found by the same
+  // reading). Returns { source, at }, `at` where the place begins in it,
+  // or { refused }.
+  function untieHead(A, src, systems, found, head, step) {
+    const key = found.voice.key;
+    let now = src;
+    let at = found.voice.elems[found.index].startChar;
+    const has = function (near, tied) {
+      return (
+        !!near.el &&
+        (near.el.pitches || []).some(function (one) {
+          return one.pitch === head.pitch && (!tied || !!one.startTie);
+        })
+      );
+    };
+    const into = !!head.endTie && has(tieNeighbour(systems, key, found.system, found.index, "before"), true);
+    const outOf = !!head.startTie && has(tieNeighbour(systems, key, found.system, found.index, "after"), false);
+    if (head.endTie && !into) return refuse("noteTie");
+    const place = { s: found.system, index: found.index, el: found.voice.elems[found.index] };
+    const given = into && outOf && !head.accidental && soundStep(src, systems, key, place, head.pitch) !== soundStep(src, systems, key, place, head.pitch, true);
+    const steps = given ? ["after", "before"] : (into ? ["before"] : []).concat(outOf ? ["after"] : []);
+    for (let i = 0; i < steps.length; i++) {
+      const off = writeTie(A, now, at, step, steps[i], false, steps[i] === "before");
+      if (off.refused) return refuse("noteTie");
+      now = off.source;
+      at = off.at;
+    }
+    return { source: now, at: at };
   }
 
   // The bar that the place `found` is all of, in the bar `b` of its line,
@@ -5021,6 +6110,17 @@
     barAccidental: "An accidental would stop carrying",
     barTuplet: "A tuplet would be cut",
     barRhythm: "A broken rhythm would be cut",
+    // A tie put on or taken off (writeTie), my wording of 2026-11-22 until
+    // the owner chooses: no note beside the cursor's on that side (a rest,
+    // or the end of its voice), none of the same note there, and a repeat's
+    // barline between the two.
+    tieNext: "No note to tie to",
+    tieSame: "Not the same note",
+    tieRepeat: "A repeat is in the way",
+    // A head of a chord whose own tie abcjs would end on another head, the
+    // one written at its place in the next chord (found by the second
+    // reading of 2026-11-22): mine as well.
+    tieOrder: "The chords' notes don't line up",
   };
 
   function reasonText(reason) {
@@ -5176,6 +6276,7 @@
     unitAt: unitAt,
     takeOut: takeOut,
     restMusic: restMusic,
+    writeTie: writeTie,
     reasonText: reasonText,
     // The checks every move and every bar added pass before they are handed
     // out, for the tests to put to work on their own (score-bars.test.js).
@@ -5185,6 +6286,7 @@
     verifySign: verifySign,
     verifyInsert: verifyInsert,
     verifyBar: verifyBar,
+    verifyTie: verifyTie,
     verifyPaste: verifyPaste,
     verifyOut: verifyOut,
     verifyRests: verifyRests,

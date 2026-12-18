@@ -8634,13 +8634,15 @@ test("the score panel stands down the right edge on the outline's ground, its fi
         ["score-note-1", "score-note-2", "score-note-3", "score-note-4", "score-note-5", "score-note-6", "score-note-7"],
         ["score-rest", "score-chord", "score-take-out"],
         ["score-dot", "score-sharp", "score-flat", "score-natural"],
+        ["score-tie-before", "score-tie-after"],
       ],
       side + ": the pad"
     );
-    assert.deepEqual(alone.pad.flat().map((k) => k.cap), ["1", "2", "3", "4", "5", "6", "7", "0", "Enter", "Delete", ".", "Shift+\u2191", "Shift+\u2193", "Shift+\u2191+\u2193"], side + ": the keys under the glyphs");
+    assert.deepEqual(alone.pad.flat().map((k) => k.cap), ["1", "2", "3", "4", "5", "6", "7", "0", "Enter", "Delete", ".", "Shift+\u2191", "Shift+\u2193", "Shift+\u2191+\u2193", "Ctrl+L", "Alt+L"], side + ": the keys under the glyphs");
     for (const run of alone.pad) assert.equal(new Set(run.map((k) => k.top)).size, 1, side + ": a run of the pad is not one row");
     assert.ok(alone.pad[1][0].top > alone.pad[0][0].top, side + ": the rest is not under the figures");
     assert.ok(alone.pad[2][0].top > alone.pad[1][0].top, side + ": the dot is not under the rest");
+    assert.ok(alone.pad[3][0].top > alone.pad[2][0].top, side + ": the ties are not under the dot");
     for (const k of alone.pad.flat()) {
       assert.deepEqual(k.glyph, [15, 15, alone.brass], side + ": " + k.name + " is not a glyph of the bar's, 15px in the brass");
       assert.ok(k.w >= 30 && k.h === 42, side + ": " + k.name + " is " + k.w + " by " + k.h);

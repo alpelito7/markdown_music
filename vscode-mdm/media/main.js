@@ -21692,7 +21692,7 @@
   // What the engine says to a change asked of a source: a move of bars
   // (MDM_BARS.moveBars), a bar added (MDM_BARS.addBar), a note written
   // (MDM_BARS.writeNote), a dot put on or taken off (MDM_BARS.dotNote), a
-  // sign (MDM_BARS.writeSign), a place put in (MDM_BARS.insertPlace) or taken
+  // sign (MDM_BARS.writeSign), a tie (MDM_BARS.writeTie), a place put in (MDM_BARS.insertPlace) or taken
   // out (MDM_BARS.takeOut), a barline put in (MDM_BARS.insertBar), a bar with
   // nothing in it taken out (MDM_BARS.takeEmptyBar), music pasted or a
   // stretch taken out
@@ -21708,7 +21708,8 @@
   function scoreRunKey(source, action) {
     const more = action.pastes ? JSON.stringify(action.pastes) : action.ats ? action.ats.join() : "";
     const own = action.own === undefined ? "" : JSON.stringify(action.own);
-    return [source, action.kind, action.at, action.direction || action.where, action.step, action.duration, action.rest, action.sign, more, own].join("\u0000");
+    const drop = action.drop && action.drop.length ? action.drop.join(",") : "";
+    return [source, action.kind, action.at, action.direction || action.where, action.step, action.duration, action.rest, action.sign, action.whole ? 1 : 0, more, own, drop].join("\u0000");
   }
   function scoreEditRun(source, action) {
     const key = scoreRunKey(source, action);
@@ -21722,6 +21723,8 @@
         result = window.MDM_BARS.dotNote(window.ABCJS, source, action.at);
       } else if (action.kind === "sign") {
         result = window.MDM_BARS.writeSign(window.ABCJS, source, action.at, action.step, action.sign);
+      } else if (action.kind === "tie") {
+        result = window.MDM_BARS.writeTie(window.ABCJS, source, action.at, action.step, action.where, !!action.whole, false, action.drop);
       } else if (action.kind === "out") {
         result = window.MDM_BARS.takeOut(window.ABCJS, source, action.at, action.step);
       } else if (action.kind === "insert") {
@@ -21898,11 +21901,17 @@
     map(scoreCursor);
     map(scorePlayFrom);
     map(scorePause);
+    // The records of the signs a tie wrote, shared between steps, each
+    // moved once.
+    const records = new Set([scoreTieSigns]);
     scoreUndo.concat(scoreRedo).forEach(function (entry) {
       map(entry);
       map(entry.cursor);
       map(entry.cursorAfter);
+      records.add(entry.tieSigns);
+      records.add(entry.tieSignsAfter);
     });
+    records.forEach(map);
   }
 
   // CodeMirror's undo and redo refuse a read-only state, and the frozen
@@ -21939,6 +21948,11 @@
     // it: none, rather than one left on whatever now has the bar's index.
     if (entry.added && !entry.cursor) scoreCursor = null;
     else if (entry.cursor) scoreCursor = Object.assign({}, entry.cursor);
+    if ("tieSigns" in entry) scoreTieSigns = entry.tieSigns;
+    // A step taken back is a change: the tie key pressed after it takes a
+    // tie off, and gives back no text from before it (found by the second
+    // reading of 2026-11-24, a reader's sharp lost so).
+    scoreLastTie = null;
     if (entry.added) scoreCursorMoved();
     settleScoreEdit();
     return true;
@@ -21957,6 +21971,8 @@
     }
     const cursor = entry.cursorAfter || entry.cursor;
     if (cursor) scoreCursor = Object.assign({}, cursor);
+    if ("tieSignsAfter" in entry) scoreTieSigns = entry.tieSignsAfter;
+    scoreLastTie = null;
     if (entry.added) scoreCursorMoved();
     settleScoreEdit();
     return true;
@@ -22263,12 +22279,24 @@
   // fewer places is what a place gone is, whether a note went, a rest, or
   // the bar it was all of; a chord a head came off is a place still, and
   // its voice has as many as it had.
-  function commitScoreNote(pos, before, result, shift, had) {
+  //
+  // With `keep`, the cursor is kept as it was, a stretch chosen with it, on
+  // the source written: a tie (scoreTies), which leaves every place where
+  // it was.
+  function commitScoreNote(pos, before, result, shift, had, keep) {
     const change = scoreEditChange(pos, before, result.source);
-    if (!change) return;
+    if (!change) return null;
     const was = Object.assign({}, scoreCursor);
     const entry = recordScoreEdit(pos, scoreCursor, false);
+    entry.tieSigns = scoreTieSigns;
+    // Read before the edit is written, whose dispatch moves the record's
+    // widget with every place the mode keeps (mapScorePlaces); the record
+    // of another score is left to that.
+    const mine = !!scoreTieSigns && scoreTieSigns.pos === pos;
+    const kept = tieSignsOf(pos, before);
     const now = writeScoreEdit(pos, change);
+    if (mine) scoreTieSigns = mapTieSigns(kept, before, result.source, now);
+    entry.tieSignsAfter = scoreTieSigns;
     const visual = blockVisual(scoreBlockAt(now));
     const tracks = visual ? scoreTracks(visual) : [];
     const track = Math.min(was.track, tracks.length - 1);
@@ -22277,10 +22305,12 @@
       const back = typeof had === "number" && list.length < had ? 1 : 0;
       const index = Math.max(0, Math.min(was.stop + (shift || 0) - back, list.length - 1));
       scoreCursor = { pos: now, track: track, stop: index, step: clampStep(list[index], was.step), anchor: null };
+      if (keep) scoreCursor = Object.assign({}, was, { pos: now });
     }
     entry.cursorAfter = scoreCursor ? Object.assign({}, scoreCursor) : null;
     scoreCursorMoved();
     settleScoreEdit();
+    return entry;
   }
 
   // Ctrl or Alt and a figure's key, or 0: a note of that figure at the
@@ -22981,6 +23011,8 @@
     scoreFigure = null;
     scoreSignPress = null;
     scoreLastToggle = null;
+    scoreLastTie = null;
+    scoreTieSigns = null;
     scorePause = null;
     scorePlayFrom = null;
     scoreStopKind = null;
@@ -23375,6 +23407,141 @@
     scoreLastToggle = back ? null : { kind: sign, pos: scoreCursor.pos, before: base, after: result.source, at: result.at, step: place.step };
   }
 
+  // Ctrl+L and Alt+L, and on a Mac Control+L and Option+L (sideOf): the
+  // cursor's note tied to the note on its left or on its right, or the tie
+  // there taken off (MDM_BARS.writeTie). The owner's keys of 2026-11-22,
+  // after the sheet of three ways (design/design-tie-keys.html): "me inclina
+  // más hacia la opción control y option para ligar hacia los lados", the
+  // note put in with Option and a figure's key having the cursor on it, to
+  // be tied back to the one before it, and "me parece más lógico usar L".
+  // The head at the cursor's step, as the signs take it. With a stretch
+  // chosen, its first place tied to the left or its last to the right,
+  // whole, every head the two notes have in common: "que el acorde se ligue
+  // si se marca completo con Shift →", the first Shift with an arrow
+  // choosing the cursor's place alone (moveScoreCursor). The stretch stays
+  // chosen, for the other side to be tied as well. Nothing where the cursor
+  // stands on no head, on a rest or at the open end, as for the signs, and
+  // the music stopped and nothing written while it sounds. A refusal says
+  // why over the score. The cursor stays on its place and its step.
+  function scoreTies(side) {
+    if (scoreSoundingHere()) {
+      scoreTakeFromPlayer();
+      return;
+    }
+    const place = scoreCursorPlace();
+    if (!place) {
+      if (!scoreCursor) startScoreCursor();
+      else bringScoreBack();
+      return;
+    }
+    if (!window.MDM_BARS || !window.ABCJS) return;
+    const chosen = scoreChosen(place);
+    let stop = place.stop;
+    if (chosen.length) {
+      const own = chosen.filter(function (part) {
+        return part.track === place.head.track;
+      })[0];
+      if (!own || !own.stops.length) return;
+      stop = side === "before" ? own.stops[0] : own.stops[own.stops.length - 1];
+    } else if (stop.steps.indexOf(place.step) < 0) {
+      return;
+    }
+    if (unwritten(stop) || stop.rest) return;
+    const source = scoreSource(place.block);
+    // Pressed again where nothing else changed, the text it had comes back
+    // whole: a note written as a chord of one to be tied into (writeTie),
+    // and the space round a tie taken off, are as they were (found by the
+    // second reading of 2026-11-22). A record of its own and not the signs'
+    // (scoreLastToggle), on whose text a sign would be written.
+    const kind = side + (chosen.length ? " whole" : "");
+    const last = scoreLastTie;
+    const back =
+      last && last.kind === kind && last.pos === scoreCursor.pos && last.after === source && last.at === place.stop.from && last.step === place.step
+        ? { source: last.before }
+        : null;
+    const kept = tieSignsOf(scoreCursor.pos, source);
+    const result = back || scoreEditRun(source, { kind: "tie", at: stop.from, step: place.step, where: side, whole: chosen.length > 0, drop: kept });
+    if (result.refused) {
+      scoreNotice(place.block, window.MDM_BARS.reasonText(result.refused));
+      return;
+    }
+    const step = commitScoreNote(scoreCursor.pos, source, result, 0, undefined, true);
+    const now = scoreCursorPlace();
+    scoreLastTie = back || !now ? null : { kind: kind, pos: scoreCursor.pos, before: source, after: scoreSource(now.block), at: now.stop.from, step: now.step, signs: kept };
+    if (!step) return;
+    // The signs the tie wrote; and the text the key gives back takes back
+    // what was kept of it, which the text it is given back from no longer
+    // says. Kept on the edit's step of Ctrl+Y as well.
+    const signs = back ? last.signs || [] : tieSignsOf(scoreCursor.pos, result.source).concat(result.wrote || []);
+    if (signs.length) scoreTieSigns = { pos: scoreCursor.pos, source: back ? last.before : result.source, signs: signs };
+    else if (scoreTieSigns && scoreTieSigns.pos === scoreCursor.pos) scoreTieSigns = null;
+    step.tieSignsAfter = scoreTieSigns;
+  }
+  let scoreLastTie = null;
+
+  // The signs a tie put on the notes after the note it tied to, so that it
+  // sounds as it did (MDM_BARS.writeTie's `wrote`, `^F4- | ^F2 ^F2` from
+  // `^F4 | ^F2 F2`), for the tie taken off to take them back (its `drop`):
+  // the owner's ask of 2026-11-24, "debe retornar a como estaba antes a
+  // menos que el usuario haya tenido desde el principio el sostenido puesto
+  // en la última nota". The text cannot tell a sign the tie wrote from one
+  // the reader did, so the editor keeps where they stand: { pos, source,
+  // signs }, the score's widget, its text, and the characters in it; one
+  // score's at a time, the last a tie wrote signs in (a tie that writes
+  // none in another score leaves it: found by the second reading). Moved through the edits of
+  // commitScoreNote in that score, the keys that write on a note, a sign
+  // one of them reaches let go; kept on each of their steps of Ctrl+Z
+  // and Ctrl+Y as it was before the edit and after it, and given back with
+  // the step (undoScoreEdit, redoScoreEdit). Any other change of the text
+  // (typed in its source, a bar moved, a stretch pasted) leaves it naming
+  // another text, and unread; it goes when the mode is left, with the
+  // steps it was kept on (a Ctrl+Z out of the mode, which does not give it
+  // back, would leave it naming a text a reader's sign is in: found by the
+  // second reading), and with the page. A sign the editor
+  // does not know of stays, saying what its note sounds: the limit the
+  // owner was told of, and agreed to, "sí, es eso".
+  let scoreTieSigns = null;
+  function tieSignsOf(pos, source) {
+    const kept = scoreTieSigns;
+    return kept && kept.pos === pos && kept.source === source ? kept.signs : [];
+  }
+  // The signs `kept` moved through an edit of the text `before` into
+  // `after`, by the one stretch that differs, read from either end: a sign
+  // the two readings move differently, in a text that repeats itself
+  // around the edit (`^F2 ^F2 ^F2` with a note taken out, which either F
+  // may be), is let go, as is one inside the stretch (found by the second
+  // reading of 2026-11-24, which had a reader's sharp named so and taken
+  // off).
+  function mapTieSigns(kept, before, after, now) {
+    if (!kept.length) return null;
+    const most = Math.min(before.length, after.length);
+    const ends = function (fromStart) {
+      let head = 0;
+      let tail = 0;
+      if (fromStart) {
+        while (head < most && before.charCodeAt(head) === after.charCodeAt(head)) head++;
+        while (tail < most - head && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail++;
+      } else {
+        while (tail < most && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail++;
+        while (head < most - tail && before.charCodeAt(head) === after.charCodeAt(head)) head++;
+      }
+      return { head: head, tail: tail };
+    };
+    const one = ends(true);
+    const two = ends(false);
+    const move = function (at, e) {
+      if (at < e.head) return at;
+      if (at >= before.length - e.tail) return at + after.length - before.length;
+      return -1;
+    };
+    const signs = [];
+    kept.forEach(function (at) {
+      const a = move(at, one);
+      if (a >= 0 && a === move(at, two)) signs.push(a);
+    });
+    return signs.length ? { pos: now, source: after, signs: signs } : null;
+  }
+
   // The keys of the signs, the owner's of 2026-11-16: Shift with Up a sharp,
   // with Down a flat, "y arriba y abajo a la vez (becuadro)". The two arrows
   // come down one after the other however together they are pressed, so a
@@ -23711,6 +23878,20 @@
       takeScoreKey(e);
       // A barline put in is one press, as a note written is.
       if (!e.repeat) scoreAddsBarline(barSide);
+      return;
+    }
+    // Ctrl+L and Alt+L tie the cursor's note to the one on its left and to
+    // the one on its right (scoreTies), and on a Mac Control+L and Option+L
+    // (sideOf): the owner's keys of 2026-11-22. By the L of the reader's
+    // layout, as B is read (letterKey); not with Shift, nor with AltGr.
+    // Alt+T, the letter first put to the owner, opens VS Code's Terminal
+    // menu on Windows and Linux, where no menu opens with L.
+    const tieSide = letterKey(e, "l") && !e.shiftKey && !keyState(e, "AltGraph") ? sideOf(e) : "";
+    if (tieSide) {
+      takeScoreKey(e);
+      // Held down is one press: its repeats would put the tie on and take
+      // it off again.
+      if (!e.repeat) scoreTies(tieSide);
       return;
     }
     // Ctrl with Up and Down (the owner's asks of 2026-10-02, the third
@@ -25175,6 +25356,13 @@
     '<svg viewBox="0 0 16 16"><path d="M10.9 2.5h1.3v11h-1.3zM13.6 2.5h1.3v11h-1.3z"/><path d="M4 5.4h1.3v2H7.3v1.3H5.3v2H4v-2H2V7.4h2z"/></svg>';
   const BAR_AFTER_ICON =
     '<svg viewBox="0 0 16 16"><path d="M1.1 2.5h1.3v11H1.1zM3.8 2.5h1.3v11H3.8z"/><path d="M10.7 5.4H12v2h2v1.3h-2v2h-1.3v-2h-2V7.4h2z"/></svg>';
+  // A tie put on: a head, and the tie reaching from it to the side it goes
+  // to, under it as a tie is drawn under heads whose stems go up (mine,
+  // 2026-11-22, S26 of tests/README.md).
+  const TIE_BEFORE_ICON =
+    '<svg viewBox="0 0 16 16"><path d="M9.65 7.855A2.5 1.8 -20 1 0 14.35 6.145A2.5 1.8 -20 1 0 9.65 7.855z"/><path d="M1.2 9.6C3.8 13 8.4 13 11 9.9C8.4 11.9 3.8 11.9 1.2 9.6z"/></svg>';
+  const TIE_AFTER_ICON =
+    '<svg viewBox="0 0 16 16"><path d="M1.65 7.855A2.5 1.8 -20 1 0 6.35 6.145A2.5 1.8 -20 1 0 1.65 7.855z"/><path d="M14.8 9.6C12.2 13 7.6 13 5 9.9C7.6 11.9 12.2 11.9 14.8 9.6z"/></svg>';
   // Play/pause: the triangle and the two bars of the player's own button,
   // which wears one or the other by whether the tune sounds, side by side
   // here, since Space does both and the row is named for both (the owner's
@@ -26040,7 +26228,7 @@
     // An entry of the pad on the score panel, where the rest of the roster
     // stands as rows.
     // In the run of the pad `run` says: 0 the figures, 1 the rest, the chord
-    // and what takes out, 2 the dot and the signs.
+    // and what takes out, 2 the dot and the signs, 3 the ties.
     const pad = function (entry, run) {
       entry.pad = true;
       entry.run = run || 0;
@@ -26198,6 +26386,41 @@
         pad(signEntry("score-sharp", "Sharp", "^", { key: "Shift-ArrowUp" }, SHARP_ICON), 2),
         pad(signEntry("score-flat", "Flat", "_", { key: "Shift-ArrowDown" }, FLAT_ICON), 2),
         pad(signEntry("score-natural", "Natural", "=", { key: "Shift-ArrowUp", with: "ArrowDown" }, NATURAL_ICON), 2),
+        "|",
+        // Ctrl+L and Alt+L, the owner's keys of 2026-11-22: the cursor's note
+        // tied to the one on its left and to the one on its right
+        // (scoreTies), on a Mac Control+L and Option+L (sideOf). The names
+        // are mine, after the bars' (S26 of tests/README.md).
+        pad(
+          Object.assign(
+            command(
+              "score-tie-before",
+              "Tie to the left",
+              "Mod-l",
+              function () {
+                scoreTies("before");
+              },
+              TIE_BEFORE_ICON
+            ),
+            { bind: { key: "Mod-l", mac: "Ctrl-l" } }
+          ),
+          3
+        ),
+        pad(
+          Object.assign(
+            command(
+              "score-tie-after",
+              "Tie to the right",
+              "Alt-l",
+              function () {
+                scoreTies("after");
+              },
+              TIE_AFTER_ICON
+            ),
+            { bind: { key: "Alt-l" } }
+          ),
+          3
+        ),
       ]),
       // Ctrl+B and Alt+B: a barline to the left and to the right of the
       // cursor's place, as for a note (scoreKeys), and on a Mac Control+B and
@@ -26360,6 +26583,8 @@
       row("score-sharp"),
       row("score-flat"),
       row("score-natural"),
+      "|",
+      pair("score-keys-ties", "Tie to the left/right", "score-tie-before", "score-tie-after"),
       { title: "Bars" },
       pair("score-keys-bars", "Add bar to the left/right", "score-bar-before", "score-bar-after"),
       { title: "Move" },

@@ -7200,6 +7200,9 @@ const MENUS = {
         "score-sharp",
         "score-flat",
         "score-natural",
+        "|",
+        "score-tie-before",
+        "score-tie-after",
       ],
     ],
     ["score-bars", ["score-bar-before", "score-bar-after"]],
@@ -7415,8 +7418,8 @@ test("every row says its name, and the key it shares with the keyboard as the pl
 // the chord and what takes out as keys of its pad, and the rest as the rows
 // they are in the menu; the legends are not there, being a help and no
 // buttons. On Keys, every one of them as a line, but the seven figures,
-// which are one line there, as the two sides of a barline are (SM119
-// holds that face whole). Whatever stands in
+// which are one line there, as the two sides of a tie and of a barline
+// are (SM119 holds that face whole). Whatever stands in
 // two places says the same in both.
 const SCORE_ROWS = [
   // name, what it says, its keys on a PC and on a Mac, whether it has a
@@ -7441,6 +7444,8 @@ const SCORE_ROWS = [
   ["score-sharp", "Sharp", "Shift+\u2191", "\u21e7\u2191", true, "pad"],
   ["score-flat", "Flat", "Shift+\u2193", "\u21e7\u2193", true, "pad"],
   ["score-natural", "Natural", "Shift+\u2191+\u2193", "\u21e7\u2191+\u2193", true, "pad"],
+  ["score-tie-before", "Tie to the left", "Ctrl+L", "\u2303L", true, "pad"],
+  ["score-tie-after", "Tie to the right", "Alt+L", "\u2325L", true, "pad"],
   ["score-bar-before", "Add bar to the left", "Ctrl+B", "\u2303B", true, "command"],
   ["score-bar-after", "Add bar to the right", "Alt+B", "\u2325B", true, "command"],
   ["score-keys-across", "Move left/right", "\u2190 \u2192", "\u2190 \u2192", false, "legend"],
@@ -7490,9 +7495,9 @@ test("the rows under Notes, Bars and Move and select name the keys of the score 
       }
       // And on its Keys face, a line that says the same, but a figure's.
       const line = lines.find((l) => l.line === row[0]);
-      // The figures are one line there, and the two sides of a barline one
-      // line (SM119 reads those).
-      if (/^score-(note|bar)-/.test(row[0])) assert.equal(line, undefined, row[0] + " is a line of its own on the Keys face");
+      // The figures are one line there, and the two sides of a tie and of
+      // a barline one line each (SM119 reads those).
+      if (/^score-(note|tie|bar)-/.test(row[0])) assert.equal(line, undefined, row[0] + " is a line of its own on the Keys face");
       else {
         assert.ok(line, row[0] + " is not on the Keys face");
         assert.deepEqual([line.name, line.key, line.glyph], [s.name, s.key, s.glyph], row[0] + " does not say on the Keys face what it says in the menu");

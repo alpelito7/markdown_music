@@ -381,7 +381,7 @@ test("the README shows the score mode's clip at the head of Score navigation, af
     .join(" ")
     .split(/\s+/)
     .filter((w) => /[A-Za-z0-9]/.test(w)).length;
-  assert.ok(words <= 294, `Score navigation has ${words} words; it was written with 230 on 2026-10-05, the keys of its table among them, had 235 once the drag of a line's end was named, 250 with Ctrl+B and Alt+B, a barline and a bar beside a selection (2026-11-08 and 2026-11-22), 277 with the dot and the signs (2026-11-16), and has 294 since the Mac's keys for the left and the right (2026-11-21)`);
+  assert.ok(words <= 319, `Score navigation has ${words} words; it was written with 230 on 2026-10-05, the keys of its table among them, had 235 once the drag of a line's end was named, 250 with Ctrl+B and Alt+B, a barline and a bar beside a selection (2026-11-08 and 2026-11-22), 277 with the dot and the signs (2026-11-16), 294 with the Mac's keys for the left and the right (2026-11-21), and has 319 since the ties (2026-11-24)`);
 });
 
 // The table under the clip names the keys the mode answers to, and is not
@@ -427,6 +427,19 @@ test("the README names B with a selection for a bar beside it, in the row of the
   assert.equal(bar.length, 1);
   assert.match(bar[0], /, or after it\. With a selection, a bar before it or after it, in its parts\. \|$/);
   assert.match(mode.text, /On a Mac, `Control` is the key for the left and `Option` the one for the right\./);
+});
+
+// The ties, the owner's keys of 2026-11-22: Ctrl+L and Alt+L, the note
+// tied to the one before it or after it, a chord selected tied whole, and
+// the same key taking the tie off. One row of the table, under the signs'.
+test("the README's table of Score navigation names Ctrl+L and Alt+L for a tie, a chord selected tied whole, and the same key taking it off", () => {
+  const mode = readmeSection(read(EXT, "README.md"), "Score navigation");
+  assert.ok(mode, "the README has no Score navigation section");
+  const rows = mode.text.split("\n").filter((l) => /^\| `/.test(l));
+  const ties = rows.filter((l) => /\bTie\b/.test(l));
+  assert.equal(ties.length, 1, "no one row of the table ties");
+  assert.match(ties[0], /^\| `Ctrl\+L` `Alt\+L` \| Tie the cursor's note to the one before it, or after it; with a chord selected, the whole chord\. Pressed again, taken off\. \|$/);
+  assert.equal(rows.indexOf(ties[0]), rows.findIndex((l) => /sharp/.test(l)) + 1, "the row of the ties is not under the signs'");
 });
 
 // The takes, as tools/demo-clips/clips.js holds them, whether the README
