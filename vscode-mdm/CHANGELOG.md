@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.8.2
+
+- In Score navigation, Ctrl+L ties the cursor's note to the note before it
+  and Alt+L to the one after it (Control and Option on a Mac), across
+  barlines and lines, or takes the tie off; Delete takes a tied note out
+  with its tie.
+- Every key of Score navigation now writes only what it names: a sign, a
+  tie, a figure, the dot, 0, Delete, a note put in or pasted and the bar
+  keys leave the other notes as they are written, and a verse stays as it
+  is. A bar emptied in one part stays empty where another part has music
+  in it, instead of bringing that part's later bars up a bar early.
+- The lit notes, the progress bar and the playing cursor follow the turns
+  of a repeat as they sound, endings for turns 1 and 3 included, in the
+  editor and on the exported page.
+- The rows of a score end at the edge of the column, as the prose does,
+  and the last row where its music ends unless that is close to the edge.
+  Full-width systems in the Score menu is ticked for that; unticked, the
+  rows end where the longest one ends (`mdm.scoreRows`). Nothing is scaled:
+  a row that needs more than the column runs past it. A bar emptied in one
+  part is drawn and played on the exported page as in the editor, and the
+  bar numbers count it.
+- The `:::` lines of a div are out of sight while no caret is in the div,
+  with a brass bar beside its lines; a click or the arrows bring them back.
+  Code the page prints nothing for (an empty div, a page break, a comment,
+  a link's definition, raw TeX) is out of sight as well, behind a sign in
+  the right margin, and is drawn in the face and size of a comment wherever
+  it shows. Show code, a row of the Page menu, keeps all of it in view
+  (`mdm.code`).
+- Text takes the colour the document gives it, by `style="color: …"` or by
+  a class its own `<style>` colours; a span, a link or a code span the size
+  its style writes (`[text]{style="font-size: 0.85em"}`); and a div the
+  left margin its style writes (`::: {style="margin-left: 2em"}`). In the
+  editor as on the exported page.
+- The Paragraph menu has one Heading row, one Alignment row (left, centred
+  and right) and one Indent row (Increase and Decrease indent), each
+  opening its own rows, and they work in a list too. Quarto block, after
+  Code block, writes a `::: {}` div with the caret between the braces
+  (Ctrl+Shift+Q, Cmd+Option+Q on a Mac), and is a button of the row of
+  favorites. A `- `, `1. ` or `> ` typed at the head of a line leaves its
+  words where they stand until the caret leaves the line.
+- Alt+Z (Option+Z on a Mac) wraps the lines of every card at the column: a
+  block of code and the open source of a score, an equation, a table and
+  the header, in the editor and on the exported page (Wrap code in the Page
+  menu, `mdm.codeWrap`).
+- No heading draws a rule under it, and neither does the title.
+- The rows of `aligned` and the other formulas of several lines stand as
+  far apart as LaTeX sets them.
+- Quarto's `{{< meta key >}}` is drawn as the page prints the header's
+  value, and the other shortcodes as code.
+- The page's 100% is what 90% drew in 0.8.1, in the editor and on the
+  exported page.
+- The arrow keys stop on a rule's line and show its source. While nobody
+  is in the document, the controls that work where the caret is are
+  greyed.
+
 ## 0.8.1
 
 - The page has a zoom, from 50% to 300%: the Zoom row of the Page menu and
